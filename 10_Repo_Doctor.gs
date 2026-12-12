@@ -1,0 +1,184 @@
+/**
+ * 役割: 医師情報（常勤・定期非常勤）の動的取得、医師マスタ照合、招待医師補完、メールアドレス双方更新
+ * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 02_SheetResolver.gs, 10_Repo_SheetInit.gs
+ */
+const RepoDoctor = (() => {
+  /** 対象年度の「常勤◯年度」「定期非常勤◯年度」シートから医師シフト元データを取得する */
+  function loadDoctorShiftRecords(period, ssOpt) {
+    const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
+    const cfg = RepoSheetInit.readSettingsMap(ss);
+    const url = cfg[Config.SETTING_KEYS.URL_DOCTOR_INFO];
+    const schema = Config.EXTERNAL_SCHEMA.DOCTOR_INFO;
+
+    const records = [];
+    const warnings = [];
+
+    [
+      { kind: 'DOCTOR_FULLTIME', label: '常勤' },
+      { kind: 'DOCTOR_PARTTIME', label: '定期非常勤' }
+    ].forEach(({ kind, label }) => {
+      const res = SheetResolver.resolvePeriodMaster(url, kind, period.fiscalYear, period.term, schema);
+      if (!res.ok) {
+        warnings.push(`${label}: ${res.reason}`);
+        return;
+      }
+      const vals = res.sheet.getDataRange().getDisplayValues();
+      const col = res.layout.colMap;
+
+      for (let r = res.layout.headerRowIndex + 1; r < vals.length; r++) {
+        const row = vals[r];
+        const name = UtilText.cleanText(row[col.name]);
+        const note = UtilText.cleanText(row[col.note]);
+        if (!name && !note) continue;
+
+        const rawDept = UtilText.cleanText(row[col.dept]);
+        const dept = rawDept.includes('内科') ? '内科' : '小児科';
+        const joinDate = col.joinDate !== undefined ? UtilDate.toYmd(row[col.joinDate]) : '';
+        const leaveDate = col.leaveDate !== undefined ? UtilDate.toYmd(row[col.leaveDate]) : '';
+        const licenseNo = col.licenseNo !== undefined ? UtilText.cleanText(row[col.licenseNo]) : '';
+
+        records.push({
+          sourceSheet: res.sheetName,
+          rowNumber: r + 1,
+          empType: label,
+          licenseNo,
+          name: name || `(氏名空欄:${r + 1}行目)`,
+          dept,
+          joinDate,
+          leaveDate,
+          note
+        });
+      }
+    });
+
+    return { records, warnings };
+  }
+
+  /** 医師マスタを読み込み、医籍番号をキーとする辞書を返す（医籍番号空欄のダミー行は自動除外） */
+  function loadDoctorMasterMap(ssOpt) {
+    const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
+    const cfg = RepoSheetInit.readSettingsMap(ss);
+    const res = SheetResolver.resolveGeneralMaster(
+      cfg[Config.SETTING_KEYS.URL_DOCTOR_MASTER],
+      Config.EXTERNAL_SCHEMA.DOCTOR_MASTER
+    );
+    if (!res.ok) throw new Error(`医師マスタ読込エラー: ${res.reason}`);
+
+    const vals = res.sheet.getDataRange().getDisplayValues();
+    const col = res.layout.colMap;
+    const map = {};
+
+    for (let r = res.layout.headerRowIndex + 1; r < vals.length; r++) {
+      const row = vals[r];
+      const lic = UtilText.cleanText(row[col.licenseNo]);
+      if (!lic) continue;
+
+      const name = UtilText.cleanText(row[col.name]);
+      const email = UtilText.cleanText(row[col.email]);
+      const rawDept = col.dept !== undefined ? UtilText.cleanText(row[col.dept]) : '';
+      let inferredDept = '';
+      if (rawDept.includes('小児科')) inferredDept = '小児科';
+      else if (rawDept.includes('内科')) inferredDept = '内科';
+
+      map[lic] = {
+        licenseNo: lic,
+        name,
+        email,
+        rawDept,
+        inferredDept,
+        rowNumber: r + 1
+      };
+    }
+    return { map, sheet: res.sheet, colMap: col };
+  }
+
+  /**
+   * 招待医師シートに入力された医籍番号をもとに、医師マスタから氏名・メールアドレス（未入力なら診療科も）を一括補完する
+   */
+  function enrichInvitedDoctorsFromMaster(ssOpt) {
+    const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
+    const invSh = ss.getSheetByName(Config.SHEETS.INVITED);
+    if (!invSh || invSh.getLastRow() < 2) {
+      return { total: 0, updated: 0, notFound: [] };
+    }
+
+    const { map: masterMap } = loadDoctorMasterMap(ss);
+    const range = invSh.getRange(2, 1, invSh.getLastRow() - 1, 7);
+    const rows = range.getValues();
+    const todayStr = UtilDate.toSlashYmd(new Date());
+    let updated = 0;
+    const notFound = [];
+
+    const newRows = rows.map(row => {
+      const lic = UtilText.cleanText(row[0]);
+      if (!lic) return row;
+      const m = masterMap[lic];
+      if (!m) {
+        notFound.push(lic);
+        return row;
+      }
+      let changed = false;
+      const next = [...row];
+      next[0] = lic;
+      if (!UtilText.cleanText(next[1]) && m.name) { next[1] = m.name; changed = true; }
+      if (!UtilText.cleanText(next[3]) && m.inferredDept) { next[3] = m.inferredDept; changed = true; }
+      if (!UtilText.cleanText(next[4]) && m.email) { next[4] = m.email; changed = true; }
+      if (!UtilText.cleanText(next[5])) { next[5] = todayStr; changed = true; }
+      if (next[6] === '' || next[6] === null) { next[6] = true; changed = true; }
+      if (changed) updated++;
+      return next;
+    });
+
+    range.setValues(newRows);
+    invSh.getRange(2, 7, newRows.length, 1).insertCheckboxes();
+    return { total: newRows.filter(r => r[0]).length, updated, notFound };
+  }
+
+  /**
+   * 医師本人による画面からのメールアドレス変更時、招待医師シートと医師マスタの双方を同時更新する
+   */
+  function updateDoctorEmailBoth(licenseNo, newEmail, ssOpt) {
+    const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
+    const cleanLic = UtilText.cleanText(licenseNo);
+    const cleanMail = UtilText.cleanText(newEmail);
+    if (!cleanLic || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanMail)) {
+      throw new Error('有効なメールアドレスを入力してください。');
+    }
+
+    let oldEmail = '';
+    let updatedInvited = false;
+    let updatedMaster = false;
+
+    // 1. 招待医師シートの更新
+    const invSh = ss.getSheetByName(Config.SHEETS.INVITED);
+    if (invSh && invSh.getLastRow() >= 2) {
+      const vals = invSh.getRange(2, 1, invSh.getLastRow() - 1, 5).getValues();
+      for (let i = 0; i < vals.length; i++) {
+        if (UtilText.cleanText(vals[i][0]) === cleanLic) {
+          oldEmail = UtilText.cleanText(vals[i][4]);
+          invSh.getRange(i + 2, 5).setValue(cleanMail);
+          updatedInvited = true;
+          break;
+        }
+      }
+    }
+
+    // 2. 医師マスタ側の動的列更新
+    const { map, sheet: masterSheet, colMap } = loadDoctorMasterMap(ss);
+    const target = map[cleanLic];
+    if (target && colMap.email !== undefined) {
+      if (!oldEmail) oldEmail = target.email;
+      masterSheet.getRange(target.rowNumber, colMap.email + 1).setValue(cleanMail);
+      updatedMaster = true;
+    }
+
+    return { oldEmail, newEmail: cleanMail, updatedInvited, updatedMaster };
+  }
+
+  return Object.freeze({
+    loadDoctorShiftRecords,
+    loadDoctorMasterMap,
+    enrichInvitedDoctorsFromMaster,
+    updateDoctorEmailBoth
+  });
+})();

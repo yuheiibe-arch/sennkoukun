@@ -1,0 +1,222 @@
+<script>
+const App = (() => {
+  const CLIENT_TOKEN_KEY = 'CAPS_PREENTRY_CLIENT_TOKEN_V1';
+  const SESSION_KEY = 'CAPS_PREENTRY_SESSION_V1';
+
+  const state = {
+    step: 'auth',
+    layoutMode: 'pc',
+    clientToken: '',
+    sessionToken: '',
+    doctor: null,
+    period: null,
+    stopAccept: false,
+    monthlyLimit: 80,
+    builtAt: '',
+    holidayMap: {},
+    cards: [],
+    myPage: { months: [], entries: [], activeCommitments: [] },
+    cart: [],
+    cartDrawerOpen: false,
+    lastReceipt: null,
+    pendingCalls: 0
+  };
+
+  function setLoading(isLoading, message) {
+    if (isLoading) state.pendingCalls++;
+    else state.pendingCalls = Math.max(0, state.pendingCalls - 1);
+
+    const active = state.pendingCalls > 0;
+    const track = document.getElementById('topProgressTrack');
+    const card = document.getElementById('globalLoadingCard');
+    const txt = document.getElementById('globalLoadingText');
+    if (track) track.classList.toggle('active', active);
+    if (card) {
+      card.style.display = active ? 'flex' : 'none';
+      if (active && txt && message) txt.textContent = message;
+    }
+  }
+
+  function getOrCreateClientToken() {
+    try {
+      let tok = window.localStorage.getItem(CLIENT_TOKEN_KEY);
+      if (!tok) {
+        tok = 'tok_' + Math.random().toString(36).slice(2) + '_' + Date.now().toString(36);
+        window.localStorage.setItem(CLIENT_TOKEN_KEY, tok);
+      }
+      return tok;
+    } catch (e) {
+      return 'tok_mem_' + Date.now().toString(36);
+    }
+  }
+
+  async function callServer(fnName, args, loadingMsg) {
+    setLoading(true, loadingMsg || '処理を実行しています...');
+    try {
+      return await new Promise((resolve, reject) => {
+        const runner = google.script.run
+          .withSuccessHandler(res => resolve(res))
+          .withFailureHandler(err => reject(err));
+        runner[fnName].apply(runner, args || []);
+      });
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function esc(s) {
+    return String(s === null || s === undefined ? '' : s)
+      .replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function fmtYen(n) {
+    return (n === null || n === undefined || isNaN(Number(n))) ? '' : Number(n).toLocaleString('ja-JP');
+  }
+
+  function hasHourOverlapClient(sA, eA, sB, eB) {
+    const setA = new Set();
+    for (let h = Number(sA); h < Number(eA); h++) {
+      if (h >= 13 && h < 15) continue;
+      setA.add(h);
+    }
+    for (let h = Number(sB); h < Number(eB); h++) {
+      if (h >= 13 && h < 15) continue;
+      if (setA.has(h)) return true;
+    }
+    return false;
+  }
+
+  function applyLayoutClass() {
+    document.body.classList.remove('force-pc', 'force-sp');
+    if (state.layoutMode === 'sp') document.body.classList.add('force-sp');
+    else document.body.classList.add('force-pc');
+
+    const btn = document.getElementById('layoutToggleBtn');
+    if (btn) {
+      btn.textContent = state.layoutMode === 'sp' ? 'パソコン表示へ切替' : 'スマートフォン表示へ切替';
+    }
+  }
+
+  function setPreferredEnvironment(env) {
+    state.layoutMode = env === 'sp' ? 'sp' : 'pc';
+    applyLayoutClass();
+    if (state.step === 'search') SearchFilter.renderCalendar();
+  }
+
+  function toggleLayoutMode() {
+    setPreferredEnvironment(state.layoutMode === 'sp' ? 'pc' : 'sp');
+  }
+
+  function updateBanner() {
+    const b = document.getElementById('globalBanner');
+    if (!state.period) { b.style.display = 'none'; return; }
+    const msgs = [];
+    if (!state.period.isOpen) msgs.push(`現在は先行応募の公開期間外です（対象：${state.period.periodLabel}）。`);
+    if (state.stopAccept) msgs.push('現在、新規応募の受付を一時停止しております。');
+    if (msgs.length > 0) {
+      b.style.display = 'block';
+      b.textContent = msgs.join(' ／ ');
+    } else {
+      b.style.display = 'none';
+    }
+  }
+
+  function switchStep(stepName) {
+    state.step = stepName;
+    document.querySelectorAll('.step-panel').forEach(el => { el.style.display = 'none'; });
+    const target = document.getElementById('step-' + stepName);
+    if (target) target.style.display = 'block';
+
+    const showCartBar = Boolean(state.doctor) && (stepName === 'search' || stepName === 'mypage');
+    document.getElementById('floatingCartBar').style.display = showCartBar ? 'block' : 'none';
+
+    if (stepName === 'mypage') MyPageView.render();
+    if (stepName === 'search') SearchFilter.renderAll();
+    if (stepName === 'confirm') CartView.renderConfirm();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function goHome() {
+    if (state.doctor) switchStep('search');
+    else switchStep('auth');
+  }
+
+  function logout() {
+    state.sessionToken = '';
+    state.doctor = null;
+    state.cart = [];
+    try { window.sessionStorage.removeItem(SESSION_KEY); } catch (e) {}
+    document.getElementById('headerUserArea').style.display = 'none';
+    document.getElementById('floatingCartBar').style.display = 'none';
+    switchStep('auth');
+  }
+
+  async function refreshPortalData() {
+    const res = await callServer('api_getDoctorPortalData', [state.sessionToken, state.clientToken], '空き枠とご応募状況を読み込んでいます...');
+    if (!res || !res.ok) {
+      if (res && res.sessionExpired) logout();
+      throw new Error((res && res.message) || 'データの取得に失敗しました。');
+    }
+    state.period = res.period;
+    state.stopAccept = Boolean(res.stopAccept);
+    state.monthlyLimit = Number(res.monthlyLimit) || 80;
+    state.builtAt = res.builtAt || '';
+    state.holidayMap = res.holidayMap || {};
+    state.cards = res.cards || [];
+    state.myPage = res.myPage || { months: [], entries: [], activeCommitments: [] };
+    if (res.doctor) state.doctor = res.doctor;
+
+    if (typeof CartView !== 'undefined' && CartView.restoreDraftIfAvailable) {
+      CartView.restoreDraftIfAvailable();
+    }
+
+    document.getElementById('headerPeriodText').textContent = state.period ? state.period.periodLabel : '';
+    updateBanner();
+    CartView.renderFloatingCart();
+    if (state.step === 'search') SearchFilter.renderAll();
+    if (state.step === 'mypage') MyPageView.render();
+  }
+
+  function handleBeforeUnload(ev) {
+    const hasUnsaved = Boolean(state.doctor) && (state.cart.length > 0 || state.step !== 'auth');
+    if (!hasUnsaved) return;
+    ev.preventDefault();
+    ev.returnValue = '入力内容が失われます。';
+    return '入力内容が失われます。';
+  }
+
+  async function init() {
+    state.clientToken = getOrCreateClientToken();
+    const initialSp = window.innerWidth <= 760;
+    state.layoutMode = initialSp ? 'sp' : 'pc';
+    if (typeof AuthView !== 'undefined' && AuthView.selectDeviceEnv) {
+      AuthView.selectDeviceEnv(state.layoutMode);
+    } else {
+      applyLayoutClass();
+    }
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
+    try {
+      const boot = await callServer('api_getPublicBootstrap', [], '募集期間を確認しています...');
+      if (boot && boot.ok && boot.period) {
+        state.period = boot.period;
+        state.stopAccept = Boolean(boot.stopAccept);
+        state.monthlyLimit = Number(boot.monthlyLimit) || 80;
+        document.getElementById('headerPeriodText').textContent = boot.period.periodLabel;
+        updateBanner();
+      }
+    } catch (e) {
+      // 初期ブートストラップ失敗時もログイン画面を表示して続行
+    }
+    switchStep('auth');
+  }
+
+  window.addEventListener('DOMContentLoaded', init);
+
+  return {
+    state, esc, fmtYen, hasHourOverlapClient, callServer,
+    setPreferredEnvironment, switchStep, goHome, logout, refreshPortalData, toggleLayoutMode
+  };
+})();
+</script>

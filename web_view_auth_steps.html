@@ -1,0 +1,89 @@
+<!-- 1: 医籍番号認証・ご利用環境選択 -->
+<section id="step-auth" class="card-panel step-panel">
+  <div class="official-badge-bar">
+    <img id="authCardLogoImg" class="official-card-logo" alt="キャップスクリニック ロゴ" style="display:none;">
+    <div>
+      <div class="official-org-name">キャップスクリニック 先行応募メニュー</div>
+      <div class="official-org-sub">ご招待医師さま専用 応募フォーム</div>
+    </div>
+  </div>
+
+  <h1 class="page-heading">先行応募 医師ログイン</h1>
+  <p class="page-lead">ご利用環境をお選びのうえ、ご招待された医師ご本人さまの医籍番号（半角数字6桁）を入力してください。</p>
+
+  <div class="device-choice-block">
+    <div class="field-label">ご利用環境を選択してください</div>
+    <div class="device-choice-row" role="radiogroup" aria-label="ご利用環境を選択してください">
+      <button type="button" id="envChoicePcBtn" class="device-choice-btn active" onclick="AuthView.selectDeviceEnv('pc')">
+        <strong>パソコンでご利用</strong>
+        <span>広い画面で一覧・カレンダーを確認</span>
+      </button>
+      <button type="button" id="envChoiceSpBtn" class="device-choice-btn" onclick="AuthView.selectDeviceEnv('sp')">
+        <strong>スマートフォンでご利用</strong>
+        <span>縦画面で押しやすく表示</span>
+      </button>
+    </div>
+  </div>
+
+  <form onsubmit="AuthView.handleLogin(event)" class="auth-form">
+    <div class="field-label">医籍番号（6桁）</div>
+    <div id="pinBoxes" class="pin-grid" role="group" aria-label="医籍番号6桁">
+      <input type="text" inputmode="numeric" maxlength="1" class="pin-digit" data-idx="0" autocomplete="off" aria-label="医籍番号1桁目">
+      <input type="text" inputmode="numeric" maxlength="1" class="pin-digit" data-idx="1" autocomplete="off" aria-label="医籍番号2桁目">
+      <input type="text" inputmode="numeric" maxlength="1" class="pin-digit" data-idx="2" autocomplete="off" aria-label="医籍番号3桁目">
+      <input type="text" inputmode="numeric" maxlength="1" class="pin-digit" data-idx="3" autocomplete="off" aria-label="医籍番号4桁目">
+      <input type="text" inputmode="numeric" maxlength="1" class="pin-digit" data-idx="4" autocomplete="off" aria-label="医籍番号5桁目">
+      <input type="text" inputmode="numeric" maxlength="1" class="pin-digit" data-idx="5" autocomplete="off" aria-label="医籍番号6桁目">
+    </div>
+    <div id="authError" class="alert-box error" style="display:none;"></div>
+    <button id="loginSubmitBtn" type="submit" class="btn-primary full-w">認証して次へ進む</button>
+  </form>
+  <p class="helper-note">5回連続で誤入力された場合はセキュリティのため30分間ロックされます。<br>表示・応募可能な地域および診療科はご登録内容に限られます。</p>
+</section>
+
+<!-- 2: 事前同意 -->
+<section id="step-consent" class="card-panel step-panel" style="display:none;">
+  <h1 class="page-heading">先行応募に関する事前同意</h1>
+  <p class="page-lead">ご応募の前に以下の注意事項を必ずご確認ください。</p>
+  <div class="consent-box">
+    <ul class="consent-list">
+      <li>月間80時間以内での採用となります。今後上限を超えるスポットでの追加ご勤務を今後制限させていただく可能性がございます。</li>
+      <li>ご希望が重複した場合は調整のうえ、採用させていただきます。</li>
+      <li>ご希望に添えない場合があります。</li>
+      <li>先行応募は弊社にてこれまで患者様、スタッフの評価も含め特別にご案内しております。他言無用でお願いします。</li>
+      <li>今後のご勤務評価によって次年度はご案内しない可能性がございます。</li>
+      <li>常勤含む人事異動により、状況に応じて、先行応募であってもご勤務を他拠点等に変更させていただく可能性がございます。</li>
+    </ul>
+  </div>
+  <label class="check-row consent-check">
+    <input id="consentCheckbox" type="checkbox" onchange="AuthView.syncConsentButton()">
+    <span>上記の注意事項を確認し、同意します。</span>
+  </label>
+  <div class="btn-row">
+    <button type="button" class="btn-secondary" onclick="App.switchStep('auth')">戻る</button>
+    <button id="consentNextBtn" type="button" class="btn-primary" disabled onclick="App.switchStep('profile')">同意して医師情報確認へ</button>
+  </div>
+</section>
+
+<!-- 3: 医師情報の確認・メールアドレス変更 -->
+<section id="step-profile" class="card-panel step-panel" style="display:none;">
+  <h1 class="page-heading">医師情報の確認</h1>
+  <p class="page-lead">結果メールの送付先となるご登録情報をご確認ください。</p>
+  <div class="profile-summary">
+    <div class="profile-item"><span class="p-label">医籍番号</span><span id="profLicense" class="p-val"></span></div>
+    <div class="profile-item"><span class="p-label">氏名</span><span id="profName" class="p-val"></span></div>
+    <div class="profile-item"><span class="p-label">対象地域・診療科</span><span id="profScope" class="p-val"></span></div>
+  </div>
+
+  <div class="email-box">
+    <label class="field-label" for="profEmailInput">ご登録メールアドレス</label>
+    <input id="profEmailInput" type="email" class="text-input" placeholder="example@domain.jp">
+    <p class="helper-note">メールアドレスを変更する場合は書き換えてお進みください（医師マスタ・招待リストへ反映されます）。<br>ドクターサイト側の登録メールアドレスも変更が必要な場合は、あわせてドクターサイトよりご連絡をお願いいたします。</p>
+  </div>
+
+  <div id="profileError" class="alert-box error" style="display:none;"></div>
+  <div class="btn-row">
+    <button type="button" class="btn-secondary" onclick="App.switchStep('consent')">戻る</button>
+    <button id="profileConfirmBtn" type="button" class="btn-primary" onclick="AuthView.handleConfirmProfile()">この内容で確認して進む</button>
+  </div>
+</section>

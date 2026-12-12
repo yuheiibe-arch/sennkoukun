@@ -1,0 +1,99 @@
+<script>
+const AdminMailStats = (() => {
+  const { data, esc, showNotice, runServer, load } = AdminCore;
+
+  function renderMail() {
+    const mt = data.mailTargets;
+    if (!mt) return;
+    document.getElementById('adminStaffSelect').innerHTML =
+      (mt.staffList || ['事務局担当']).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
+
+    const pkgs = mt.packages || [];
+    document.getElementById('mailDoctorTableBody').innerHTML = pkgs.map((p, idx) => {
+      const rowCls = p.existingDraftId ? 'row-confirmed' : '';
+      const chk = data.selectedLicenses.has(p.licenseNo) ? 'checked' : '';
+      const docEntries = data.entries.filter(e => e.licenseNo === p.licenseNo && (e.status === '確定' || e.status === '見送り'));
+      const applyDate = docEntries[0] ? docEntries[0].submittedAt : '—';
+      const confEntry = docEntries.find(e => e.status === '確定');
+      const confirmDate = confEntry ? (confEntry.mailAt || '確定済み') : '—';
+      const stLabel = p.existingDraftId ? '下書き作成済み' : '未作成';
+
+      return `<tr class="${rowCls}" onclick="AdminMailStats.selectIdx(${idx})" style="cursor:pointer;">
+        <td onclick="event.stopPropagation();"><input type="checkbox" ${chk} onchange="AdminMailStats.toggleSelect('${esc(p.licenseNo)}', this.checked)"></td>
+        <td><strong>${esc(p.name)}</strong></td>
+        <td>${esc(applyDate)}</td>
+        <td>${esc(confirmDate)}</td>
+        <td>採用 ${p.adoptedCount}件 ／ 見送り ${p.rejectedCount}件</td>
+        <td>${stLabel}</td>
+      </tr>`;
+    }).join('');
+
+    if (pkgs.length > 0) selectIdx(0);
+  }
+
+  function selectIdx(idx) {
+    const pkgs = (data.mailTargets && data.mailTargets.packages) || [];
+    if (!pkgs[idx]) return;
+    data.activeMailIdx = idx;
+    const p = pkgs[idx];
+    const edited = data.mailEdits[p.licenseNo];
+    document.getElementById('mailSubjectInput').value = edited ? edited.subject : p.subject;
+    document.getElementById('mailBodyInput').value = edited ? edited.body : p.body;
+  }
+
+  function cacheEdit() {
+    const pkgs = (data.mailTargets && data.mailTargets.packages) || [];
+    const p = pkgs[data.activeMailIdx];
+    if (!p) return;
+    data.mailEdits[p.licenseNo] = {
+      subject: document.getElementById('mailSubjectInput').value,
+      body: document.getElementById('mailBodyInput').value
+    };
+  }
+
+  function toggleSelect(lic, checked) {
+    if (checked) data.selectedLicenses.add(lic);
+    else data.selectedLicenses.delete(lic);
+  }
+
+  async function createDrafts() {
+    const staff = document.getElementById('adminStaffSelect').value;
+    const res = await runServer('admin_createMailDrafts', [staff]);
+    showNotice(`${res.count} 名分の送信下書きを作成しました。`);
+    await load(data.selectedYmd);
+  }
+
+  async function sendSelected() {
+    const staff = document.getElementById('adminStaffSelect').value;
+    if (!confirm('選択した医師へ結果メールを一括送信します。よろしいですか？')) return;
+    const res = await runServer('admin_sendApprovedDrafts', [staff]);
+    showNotice(`${res.sentMailCount} 通の結果メールを送信しました。`);
+    await load(data.selectedYmd);
+  }
+
+  function renderStats() {
+    const st = data.statistics;
+    if (!st) return;
+    const s = st.summary;
+    document.getElementById('statsKpiGrid').innerHTML = `
+      <div class="kpi-box"><div class="kpi-label">先行応募時間合計（希望全体）</div><div class="kpi-val">${s.totalAppliedHours} 時間</div></div>
+      <div class="kpi-box"><div class="kpi-label">確定時間合計</div><div class="kpi-val">${s.totalConfirmedHours} 時間</div></div>
+      <div class="kpi-box"><div class="kpi-label">月間平均確定時間（全体）</div><div class="kpi-val">${s.monthlyAvgConfirmedAll} 時間／月</div></div>
+      <div class="kpi-box"><div class="kpi-label">応募医師あたり平均確定時間</div><div class="kpi-val">${s.avgConfirmedPerDoctor} 時間</div></div>
+    `;
+    document.getElementById('statsTableBody').innerHTML = (st.doctors || []).map(d => `
+      <tr>
+        <td><strong>${esc(d.name)}</strong></td>
+        <td>${esc(d.area)}・${esc(d.dept)}</td>
+        <td>${d.appliedHours} 時間</td>
+        <td>${d.appliedMonthlyAvg} 時間／月</td>
+        <td>${d.confirmedHours} 時間</td>
+        <td>${d.confirmedMonthlyAvg} 時間／月</td>
+        <td>${d.adoptionRatePct}%</td>
+      </tr>
+    `).join('');
+  }
+
+  return { renderMail, selectIdx, cacheEdit, toggleSelect, createDrafts, sendSelected, renderStats };
+})();
+</script>

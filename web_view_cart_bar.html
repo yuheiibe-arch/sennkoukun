@@ -1,0 +1,18 @@
+<div id="floatingCartBar" class="floating-cart" style="display:none;">
+  <div id="cartDrawer" class="cart-drawer" style="display:none;"></div>
+  <div class="floating-cart-inner">
+    <div class="cart-info">
+      <div class="cart-count-line">
+        選択中：<strong id="cartCountText">0</strong> 枠（<span id="cartHoursText">0</span>時間）
+        <button type="button" id="mobileInspectBtn" class="btn-outline-sm sp-inspect-btn" onclick="CartView.toggleDrawer()">選んだ拠点・枠を確認</button>
+        <button type="button" class="link-inline pc-inspect-link" onclick="CartView.toggleDrawer()">選択一覧を見る</button>
+        <span id="draftSaveStatus" class="draft-status-text"></span>
+      </div>
+      <div id="cartMonthMeters" class="cart-meters"></div>
+    </div>
+    <div class="btn-row-inline">
+      <button type="button" class="btn-secondary sm-btn" onclick="CartView.saveDraftNow()">一時保存</button>
+      <button id="goConfirmBtn" type="button" class="btn-primary" disabled onclick="App.switchStep('confirm')">確認画面へ進む</button>
+    </div>
+  </div>
+</div>

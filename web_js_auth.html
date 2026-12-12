@@ -1,0 +1,197 @@
+<script>
+const AuthView = (() => {
+  let selectedEnv = 'pc';
+
+  const PREF_PALETTES = {
+    '東京':   { primary: '#D9044B', dark: '#A80038', soft: '#FDE8F0' },
+    '神奈川': { primary: '#0F5298', dark: '#0A3666', soft: '#E6F0FA' },
+    '埼玉':   { primary: '#1B7A43', dark: '#11522C', soft: '#E7F6EC' },
+    '千葉':   { primary: '#0E7490', dark: '#094E61', soft: '#E5F6FA' },
+    '茨城':   { primary: '#B45309', dark: '#7C3705', soft: '#FEF3E2' },
+    '大阪':   { primary: '#1E4E8C', dark: '#143663', soft: '#E8F0FA' }
+  };
+
+  function getPinInputs() {
+    return Array.from(document.querySelectorAll('#pinBoxes .pin-digit'));
+  }
+
+  function readPinValue() {
+    return getPinInputs().map(el => el.value.replace(/[^0-9]/g, '')).join('');
+  }
+
+  function syncPinStyles() {
+    getPinInputs().forEach(el => {
+      el.classList.toggle('filled', Boolean(el.value));
+    });
+  }
+
+  function initPinInputs() {
+    const inputs = getPinInputs();
+    inputs.forEach((el, idx) => {
+      el.addEventListener('input', () => {
+        const digits = el.value.replace(/[^0-9]/g, '');
+        if (digits.length > 1) {
+          digits.slice(0, 6).split('').forEach((ch, offset) => {
+            if (inputs[idx + offset]) inputs[idx + offset].value = ch;
+          });
+          const nextIdx = Math.min(inputs.length - 1, idx + digits.length);
+          inputs[nextIdx].focus();
+          syncPinStyles();
+          return;
+        }
+        el.value = digits;
+        syncPinStyles();
+        if (digits && idx < inputs.length - 1) {
+          inputs[idx + 1].focus();
+        }
+      });
+
+      el.addEventListener('keydown', ev => {
+        if (ev.key === 'Backspace' && !el.value && idx > 0) {
+          inputs[idx - 1].value = '';
+          inputs[idx - 1].focus();
+          syncPinStyles();
+        } else if (ev.key === 'ArrowLeft' && idx > 0) {
+          inputs[idx - 1].focus();
+        } else if (ev.key === 'ArrowRight' && idx < inputs.length - 1) {
+          inputs[idx + 1].focus();
+        }
+      });
+
+      el.addEventListener('paste', ev => {
+        ev.preventDefault();
+        const text = (ev.clipboardData && ev.clipboardData.getData('text')) || '';
+        const digits = text.replace(/[^0-9]/g, '').slice(0, 6).split('');
+        if (digits.length === 0) return;
+        inputs.forEach((box, i) => { box.value = digits[i] || ''; });
+        syncPinStyles();
+        const focusTarget = inputs[Math.min(inputs.length - 1, digits.length - 1)];
+        if (focusTarget) focusTarget.focus();
+      });
+    });
+  }
+
+  function selectDeviceEnv(env) {
+    selectedEnv = env === 'sp' ? 'sp' : 'pc';
+    document.getElementById('envChoicePcBtn').classList.toggle('active', selectedEnv === 'pc');
+    document.getElementById('envChoiceSpBtn').classList.toggle('active', selectedEnv === 'sp');
+    App.setPreferredEnvironment(selectedEnv);
+  }
+
+  function applyPrefTheme(prefOrArea) {
+    const root = document.documentElement;
+    let pal = PREF_PALETTES[prefOrArea];
+    if (!pal) {
+      pal = prefOrArea === '関西' ? PREF_PALETTES['大阪'] : PREF_PALETTES['東京'];
+    }
+    root.style.setProperty('--primary', pal.primary);
+    root.style.setProperty('--primary-dark', pal.dark);
+    root.style.setProperty('--primary-soft', pal.soft);
+    root.style.setProperty('--accent-bar', pal.primary);
+  }
+
+  async function handleLogin(ev) {
+    ev.preventDefault();
+    const errBox = document.getElementById('authError');
+    const btn = document.getElementById('loginSubmitBtn');
+    const pin = readPinValue();
+    errBox.style.display = 'none';
+
+    if (pin.length !== 6) {
+      errBox.textContent = '医籍番号は半角数字6桁で入力してください（現在 ' + pin.length + ' 桁です）。';
+      errBox.style.display = 'block';
+      const firstEmpty = getPinInputs().find(el => !el.value) || getPinInputs()[0];
+      if (firstEmpty) firstEmpty.focus();
+      return;
+    }
+
+    btn.disabled = true;
+
+    try {
+      App.setPreferredEnvironment(selectedEnv);
+      const res = await App.callServer(
+        'api_login',
+        [pin, App.state.clientToken],
+        '医籍番号を照合しています...'
+      );
+      if (!res || !res.ok) {
+        errBox.textContent = (res && res.message) || '認証に失敗しました。';
+        errBox.style.display = 'block';
+        return;
+      }
+      App.state.sessionToken = res.sessionToken;
+      App.state.doctor = res.doctor;
+      applyPrefTheme(res.doctor.area);
+
+      document.getElementById('headerDoctorBadge').textContent =
+        `${res.doctor.name} 先生（${res.doctor.area}・${res.doctor.dept}）`;
+      document.getElementById('headerUserArea').style.display = 'flex';
+
+      document.getElementById('consentCheckbox').checked = false;
+      syncConsentButton();
+      App.switchStep('consent');
+    } catch (err) {
+      errBox.textContent = err.message || '通信エラーが発生しました。';
+      errBox.style.display = 'block';
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function syncConsentButton() {
+    document.getElementById('consentNextBtn').disabled = !document.getElementById('consentCheckbox').checked;
+  }
+
+  function prepareProfileStep() {
+    const d = App.state.doctor;
+    if (!d) return;
+    document.getElementById('profLicense').textContent = d.licenseNo;
+    document.getElementById('profName').textContent = `${d.name} 先生`;
+    document.getElementById('profScope').textContent = `${d.area} ／ ${d.dept}`;
+    document.getElementById('profEmailInput').value = d.email || '';
+    document.getElementById('profileError').style.display = 'none';
+  }
+
+  async function handleConfirmProfile() {
+    const emailVal = document.getElementById('profEmailInput').value.trim();
+    const errBox = document.getElementById('profileError');
+    const btn = document.getElementById('profileConfirmBtn');
+    errBox.style.display = 'none';
+    btn.disabled = true;
+
+    try {
+      const mailRes = await App.callServer(
+        'api_confirmDoctorEmail',
+        [App.state.sessionToken, App.state.clientToken, emailVal],
+        'ご登録情報を確認しています...'
+      );
+      if (!mailRes || !mailRes.ok) {
+        errBox.textContent = (mailRes && mailRes.message) || 'メールアドレスの確認に失敗しました。';
+        errBox.style.display = 'block';
+        return;
+      }
+      App.state.doctor.email = mailRes.email;
+      applyPrefTheme(App.state.doctor.area);
+      if (mailRes.changed) alert(mailRes.message);
+      await App.refreshPortalData();
+      SearchFilter.resetAll();
+      App.switchStep('search');
+    } catch (err) {
+      errBox.textContent = err.message || '通信エラーが発生しました。';
+      errBox.style.display = 'block';
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  const origSwitch = App.switchStep;
+  App.switchStep = function(stepName) {
+    if (stepName === 'profile') prepareProfileStep();
+    origSwitch(stepName);
+  };
+
+  window.addEventListener('DOMContentLoaded', initPinInputs);
+
+  return { selectDeviceEnv, applyPrefTheme, handleLogin, syncConsentButton, handleConfirmProfile };
+})();
+</script>

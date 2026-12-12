@@ -1,0 +1,97 @@
+<script>
+const AdminCore = (() => {
+  const data = {
+    period: null,
+    monthlyLimit: 80,
+    selectedYmd: '',
+    entries: [],
+    timetable: [],
+    statistics: null,
+    mailTargets: null,
+    activeMailIdx: 0,
+    mailEdits: {},
+    selectedLicenses: new Set()
+  };
+
+  function esc(s) {
+    return String(s === null || s === undefined ? '' : s)
+      .replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function showNotice(msg) {
+    const el = document.getElementById('statusNotice');
+    el.style.display = 'block';
+    el.textContent = msg;
+  }
+
+  function runServer(fn, args) {
+    return new Promise((resolve, reject) => {
+      const r = google.script.run.withSuccessHandler(resolve).withFailureHandler(reject);
+      r[fn].apply(r, args || []);
+    });
+  }
+
+  async function load(ymdOpt) {
+    const res = await runServer('admin_getWorkbenchPayload', [ymdOpt || '']);
+    data.period = res.period;
+    data.monthlyLimit = res.monthlyLimit || 80;
+    data.selectedYmd = res.selectedYmd;
+    data.entries = res.entries || [];
+    data.timetable = res.timetable || [];
+    data.statistics = res.statistics;
+    data.mailTargets = res.mailTargets;
+
+    if (res.savedDraft) {
+      data.mailEdits = res.savedDraft.mailEdits || {};
+      data.selectedLicenses = new Set(res.savedDraft.selectedLicenses || []);
+    }
+
+    document.getElementById('wbPeriodLabel').textContent =
+      `対象期間：${res.period.periodLabel} ／ 月間上限：${data.monthlyLimit}時間`;
+    document.getElementById('ttDateInput').value = data.selectedYmd;
+
+    const banner = document.getElementById('overLimitBanner');
+    if (res.overLimitAlerts && res.overLimitAlerts.length > 0) {
+      banner.style.display = 'block';
+      banner.textContent = '月間80時間超過の注意：' + res.overLimitAlerts.join(' ／ ');
+    } else {
+      banner.style.display = 'none';
+    }
+
+    AdminTimetable.render();
+    AdminTimetable.renderEntries();
+    AdminMailStats.renderMail();
+    AdminMailStats.renderStats();
+  }
+
+  function switchTab(tab) {
+    ['timetable', 'mail', 'stats'].forEach(t => {
+      document.getElementById('tab-' + t).classList.toggle('active', t === tab);
+      document.getElementById('panel-' + t).style.display = t === tab ? 'block' : 'none';
+    });
+  }
+
+  async function reloadForDate() {
+    const ymd = document.getElementById('ttDateInput').value;
+    if (ymd) await load(ymd);
+  }
+
+  async function saveDraft(silent) {
+    AdminMailStats.cacheEdit();
+    const res = await runServer('admin_saveWorkbenchDraft', [{
+      mailEdits: data.mailEdits,
+      selectedLicenses: Array.from(data.selectedLicenses)
+    }]);
+    if (!silent) showNotice(`作業内容を一時保存しました（保存時刻：${res.savedAt}）。`);
+  }
+
+  async function archiveBoard() {
+    if (!confirm('現在の募集枠一覧を次年度案内用の保存シートとして作成しますか？')) return;
+    const res = await runServer('admin_archiveBoard', []);
+    showNotice(`保存シート「${res.archiveName}」（${res.rowCount} 件）を作成しました。`);
+  }
+
+  window.addEventListener('DOMContentLoaded', () => load(''));
+  return { data, esc, showNotice, runServer, load, switchTab, reloadForDate, saveDraft, archiveBoard };
+})();
+</script>

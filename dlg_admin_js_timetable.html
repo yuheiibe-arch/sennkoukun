@@ -1,0 +1,74 @@
+<script>
+const AdminTimetable = (() => {
+  const { data, esc, showNotice, runServer, load } = AdminCore;
+
+  function render() {
+    const areaFilter = document.getElementById('ttAreaFilter').value;
+    const rows = data.timetable.filter(r => !areaFilter || r.area === areaFilter);
+    const hours = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+
+    let html = '<table class="tt-table"><thead><tr><th class="tt-base-col">拠点名（診療科）</th>';
+    hours.forEach(h => { html += `<th>${h}:00</th>`; });
+    html += '</tr></thead><tbody>';
+
+    rows.forEach(b => {
+      html += `<tr><td class="tt-base-col">${esc(b.displayName)}<br><span class="tt-meta">${esc(b.area)}・${b.closeHour}時閉院</span></td>`;
+      hours.forEach(h => {
+        if (h >= b.closeHour) { html += '<td class="closed-cell">閉院</td>'; return; }
+        const existingHit = b.slot1.concat(b.slot2).filter(s => h >= s.startHour && h < s.endHour);
+        const appHit = b.applications.filter(a => h >= a.startHour && h < a.endHour);
+
+        let cellHtml = '';
+        existingHit.forEach(s => {
+          const isPartTime = String(s.empType || '').indexOf('非常勤') !== -1;
+          const cls = isPartTime ? 'lane-parttime' : 'lane-fulltime';
+          const label = isPartTime ? '定期非常勤' : '常勤';
+          cellHtml += `<div class="lane-bar ${cls}">${label}：${esc(s.doctorName)}</div>`;
+        });
+        appHit.forEach(a => {
+          const cls = a.status === '確定' ? 'lane-app-confirmed' : 'lane-app-pending';
+          const tag = a.status === '確定' ? '確定' : '先行応募';
+          cellHtml += `<div class="lane-bar ${cls}">${tag}：${esc(a.doctorName)}</div>`;
+        });
+        html += `<td>${cellHtml || '<span class="tt-empty">空き</span>'}</td>`;
+      });
+      html += '</tr>';
+    });
+
+    html += '</tbody></table>';
+    document.getElementById('timetableContainer').innerHTML = html;
+  }
+
+  function renderEntries() {
+    const ymd = document.getElementById('ttDateInput').value;
+    const list = data.entries.filter(e => !ymd || e.ymd === ymd || data.entries.length <= 40);
+    document.getElementById('entriesTableBody').innerHTML = list.map(e => {
+      const rowCls = e.status === '確定' ? 'row-confirmed' : (e.status === '見送り' ? 'row-rejected' : (e.hasOverlap ? 'row-overlap' : ''));
+      const overTag = e.monthlyConfirmedHours > data.monthlyLimit ? '（上限超過）' : '';
+      const confDate = e.status === '確定' ? (e.confirmedAt || e.mailAt || '確定済み') : '—';
+      return `<tr class="${rowCls}">
+        <td><input type="checkbox" class="entry-chk" value="${esc(e.entryId)}"></td>
+        <td>${esc(e.ymd)}（${esc(e.dowJa)}）</td>
+        <td>${esc(e.base)}（${esc(e.dept)}）</td>
+        <td>${e.startHour}:00〜${e.endHour}:00（${e.hours}時間）</td>
+        <td>${esc(e.name)}</td>
+        <td>${e.monthlyConfirmedHours}時間${overTag}</td>
+        <td>${esc(e.submittedAt)}</td>
+        <td>${esc(confDate)}</td>
+        <td>${esc(e.status)}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  async function applyBulkStatus(newStatus) {
+    const checkedIds = Array.from(document.querySelectorAll('.entry-chk:checked')).map(cb => cb.value);
+    if (checkedIds.length === 0) { alert('対象となる応募行にチェックを入れてください。'); return; }
+    const updates = checkedIds.map(entryId => ({ entryId, status: newStatus }));
+    const res = await runServer('admin_batchUpdateStatuses', [updates, false]);
+    showNotice(`${res.changedCount} 件の応募状態を「${newStatus}」に更新し、募集枠一覧へ反映しました。`);
+    await load(data.selectedYmd);
+  }
+
+  return { render, renderEntries, applyBulkStatus };
+})();
+</script>

@@ -1,0 +1,138 @@
+/**
+ * 役割: 応募者専用サイト・管理者専用サイトの全画面ルーティング（doGet）と api_* 入口関数
+ * 依存するファイル: 00_Config.gs, 30_Svc_Auth.gs, 30_Svc_Slots.gs, 30_Svc_Entry.gs
+ */
+
+function includeHtml(filename) {
+  return HtmlService.createHtmlOutputFromFile(filename).getContent();
+}
+
+function getLogoDataUrlFromDrive() {
+  const candidateIds = [
+    '17vn-u7Rrg8GZ3CZ3bNsxCsifXjy72xlm',
+    '1N-4aZWM-SJteiHmWAK1xCXp_zjabe_Vg'
+  ];
+  for (let i = 0; i < candidateIds.length; i++) {
+    try {
+      const file = DriveApp.getFileById(candidateIds[i]);
+      const blob = file.getBlob();
+      const mime = blob.getContentType() || 'image/png';
+      const b64 = Utilities.base64Encode(blob.getBytes());
+      if (b64 && b64.length > 0) {
+        return `data:${mime};base64,${b64}`;
+      }
+    } catch (e) {
+      // 次の候補IDへフォールバック
+    }
+  }
+  return '';
+}
+
+function doGet(e) {
+  const paramView = (e && e.parameter && (e.parameter.view || e.parameter.role || e.parameter.mode))
+    ? String(e.parameter.view || e.parameter.role || e.parameter.mode).toLowerCase()
+    : 'applicant';
+
+  if (paramView === 'admin') {
+    const adminTpl = HtmlService.createTemplateFromFile('dlg_admin');
+    return adminTpl.evaluate()
+      .setTitle('先行応募 管理者サイト')
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  }
+
+  const tpl = HtmlService.createTemplateFromFile('web_index');
+  tpl.appTitle = Config.APP_TITLE;
+  tpl.branding = Config.BRANDING;
+  tpl.forcedView = paramView;
+  tpl.logoDataUrl = getLogoDataUrlFromDrive();
+  return tpl.evaluate()
+    .setTitle(Config.APP_TITLE)
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+function api_getPublicBootstrap() {
+  const ctx = SvcSlots.getCurrentContext();
+  return {
+    ok: true,
+    appTitle: Config.APP_TITLE,
+    branding: Config.BRANDING,
+    period: ctx.period,
+    stopAccept: ctx.stopAccept,
+    monthlyLimit: ctx.monthlyLimit,
+    rules: {
+      prefOrder: Config.RULES.PREF_ORDER,
+      accessFallbackUrl: Config.DEFAULT_URLS.ACCESS_FALLBACK
+    }
+  };
+}
+
+function api_login(licenseNo, clientToken) {
+  try {
+    return SvcAuth.loginWithLicenseNo(licenseNo, clientToken);
+  } catch (err) {
+    return { ok: false, message: err.message || '認証処理中にエラーが発生しました。' };
+  }
+}
+
+function api_confirmDoctorEmail(sessionToken, clientToken, email) {
+  try {
+    return SvcAuth.confirmOrUpdateEmail(sessionToken, clientToken, email);
+  } catch (err) {
+    return { ok: false, message: err.message || 'メールアドレス更新中にエラーが発生しました。' };
+  }
+}
+
+function api_getDoctorPortalData(sessionToken, clientToken) {
+  try {
+    const doctor = SvcAuth.verifySession(sessionToken, clientToken);
+    const slotRes = SvcSlots.getSlotsForDoctor(doctor.area, doctor.dept);
+    const myPage = SvcEntry.buildMyPageData(doctor);
+    return {
+      ok: true,
+      doctor: {
+        licenseNo: doctor.licenseNo,
+        name: doctor.name,
+        area: doctor.area,
+        dept: doctor.dept,
+        email: doctor.email
+      },
+      period: slotRes.period,
+      stopAccept: slotRes.stopAccept,
+      monthlyLimit: slotRes.monthlyLimit,
+      builtAt: slotRes.builtAt,
+      holidayMap: slotRes.holidayMap,
+      cards: slotRes.cards,
+      myPage
+    };
+  } catch (err) {
+    return { ok: false, sessionExpired: true, message: err.message || 'データの取得に失敗しました。' };
+  }
+}
+
+function api_geocodeOrigin(sessionToken, clientToken, queryText) {
+  try {
+    SvcAuth.verifySession(sessionToken, clientToken);
+    const loc = SvcSlots.geocodeTransientQuery(queryText);
+    return { ok: true, origin: loc };
+  } catch (err) {
+    return { ok: false, message: err.message || '位置情報の取得に失敗しました。' };
+  }
+}
+
+function api_submitEntries(sessionToken, clientToken, cartItems) {
+  try {
+    return SvcEntry.submitCartEntries(sessionToken, clientToken, cartItems);
+  } catch (err) {
+    return { ok: false, message: err.message || '応募送信中にエラーが発生しました。' };
+  }
+}
+
+function api_withdrawEntry(sessionToken, clientToken, entryId) {
+  try {
+    return SvcEntry.withdrawEntry(sessionToken, clientToken, entryId);
+  } catch (err) {
+    return { ok: false, message: err.message || '取り下げ処理中にエラーが発生しました。' };
+  }
+}

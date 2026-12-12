@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <style>
+    body { font-family: 'Segoe UI', 'Hiragino Sans', Meiryo, sans-serif; margin: 0; padding: 16px; color: #202124; background: #F8FAFC; font-size: 13px; }
+    .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #fff; padding: 12px 16px; border-radius: 8px; border: 1px solid #DADCE0; margin-bottom: 12px; }
+    select, button { font-size: 13px; padding: 7px 14px; border-radius: 6px; }
+    select { border: 1px solid #DADCE0; }
+    .btn { border: none; cursor: pointer; font-weight: 600; }
+    .btn-primary { background: #0A68B4; color: #fff; }
+    .btn-send { background: #188038; color: #fff; }
+    .btn-sub { background: #E8EAED; color: #3C4043; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .warn { background: #FCE8E6; color: #C5221F; padding: 10px 12px; border-radius: 6px; margin-bottom: 10px; }
+    .status { background: #E6F4EA; color: #137333; padding: 10px 12px; border-radius: 6px; margin-bottom: 10px; display: none; }
+    table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #DADCE0; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid #E8EAED; text-align: left; }
+    th { background: #E8F0FE; font-weight: 600; }
+    .badge-ok { color: #137333; background: #E6F4EA; padding: 2px 8px; border-radius: 12px; font-size: 11px; }
+    .preview-box { margin-top: 12px; background: #fff; border: 1px solid #DADCE0; border-radius: 8px; padding: 12px; max-height: 210px; overflow-y: auto; white-space: pre-wrap; font-family: monospace; font-size: 12px; }
+    .footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
+  </style>
+</head>
+<body>
+  <div id="warnBox" class="warn" style="display:none;"></div>
+  <div id="statusBox" class="status"></div>
+
+  <div class="bar">
+    <div>
+      <label>署名担当者：</label>
+      <select id="staffSelect" onchange="reloadTargets()"></select>
+    </div>
+    <div>
+      <button id="btnDraft" class="btn btn-primary" onclick="createDrafts()">① Gmail下書きを一括作成</button>
+    </div>
+  </div>
+
+  <div id="listArea">読み込み中...</div>
+  <div id="previewArea" class="preview-box" style="display:none;"></div>
+
+  <div class="footer">
+    <button class="btn btn-sub" onclick="google.script.host.close()">閉じる（下書きのまま残す）</button>
+    <button id="btnSend" class="btn btn-send" onclick="confirmAndSend()" disabled>② 確認して一括送信する</button>
+  </div>
+
+  <script>
+    let currentData = null;
+
+    function init() {
+      google.script.run.withSuccessHandler(renderData).withFailureHandler(showErr).dlg_getMailTargets('');
+    }
+
+    function reloadTargets() {
+      const staff = document.getElementById('staffSelect').value;
+      document.getElementById('listArea').textContent = '再集計中...';
+      google.script.run.withSuccessHandler(renderData).withFailureHandler(showErr).dlg_getMailTargets(staff);
+    }
+
+    function renderData(res) {
+      currentData = res;
+      const sel = document.getElementById('staffSelect');
+      sel.innerHTML = '';
+      res.staffList.forEach(name => {
+        const opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = name;
+        if (name === res.selectedStaff) opt.selected = true;
+        sel.appendChild(opt);
+      });
+
+      const warn = document.getElementById('warnBox');
+      if (!res.relayConfigured) {
+        warn.style.display = 'block';
+        warn.textContent = '⚠️ 設定シートの「URL_CAPSメール送信API」またはメニュー「メール連携の秘密鍵設定」が未完了のため、通信前に設定してください（プレビュー確認は可能です）。';
+      } else {
+        warn.style.display = 'none';
+      }
+
+      if (!res.packages || res.packages.length === 0) {
+        document.getElementById('listArea').innerHTML = '<p>現在、未送信の「確定」「見送り」データはありません。</p>';
+        document.getElementById('btnDraft').disabled = true;
+        document.getElementById('btnSend').disabled = true;
+        return;
+      }
+
+      const allDrafted = res.packages.every(p => Boolean(p.existingDraftId));
+      document.getElementById('btnDraft').disabled = !res.relayConfigured;
+      document.getElementById('btnSend').disabled = !(res.relayConfigured && allDrafted);
+
+      let html = '<table><thead><tr><th>医師名</th><th>宛先 (To)</th><th>採用</th><th>見送り</th><th>下書き状態</th><th>本文確認</th></tr></thead><tbody>';
+      res.packages.forEach((p, idx) => {
+        const st = p.existingDraftId ? '<span class="badge-ok">下書き作成済</span>' : '未作成';
+        html += `<tr>
+          <td>${esc(p.name)} 先生</td>
+          <td>${esc(p.to || '⚠️未登録')}</td>
+          <td>${p.adoptedCount} 件</td>
+          <td>${p.rejectedCount} 件</td>
+          <td>${st}</td>
+          <td><button class="btn btn-sub" style="padding:3px 9px;font-size:11px;" onclick="showPreview(${idx})">プレビュー</button></td>
+        </tr>`;
+      });
+      html += '</tbody></table>';
+      document.getElementById('listArea').innerHTML = html;
+      showPreview(0);
+    }
+
+    function showPreview(idx) {
+      if (!currentData || !currentData.packages[idx]) return;
+      const p = currentData.packages[idx];
+      const box = document.getElementById('previewArea');
+      box.style.display = 'block';
+      box.textContent = `【宛先】 ${p.to}\n【件名】 ${p.subject}\n----------------------------------------\n${p.body}`;
+    }
+
+    function createDrafts() {
+      const staff = document.getElementById('staffSelect').value;
+      document.getElementById('btnDraft').disabled = true;
+      showStatus('doctor-support@caps365.jp のGmailに下書きを作成しています...');
+      google.script.run.withSuccessHandler(res => {
+        showStatus(`✅ ${res.count} 名分のGmail下書きを作成しました。内容を確認し、問題なければ「② 確認して一括送信する」を押してください。`);
+        reloadTargets();
+      }).withFailureHandler(showErr).dlg_createDrafts(staff);
+    }
+
+    function confirmAndSend() {
+      const cnt = currentData ? currentData.packages.length : 0;
+      if (!confirm(`下書き作成済みの ${cnt} 名へ doctor-support@caps365.jp から結果メールを一括送信します。\n（送信すると医師のマイページにも確定・お見送り結果が公開されます）\n\n送信してよろしいですか？`)) return;
+      const staff = document.getElementById('staffSelect').value;
+      document.getElementById('btnSend').disabled = true;
+      showStatus('結果メールを送信中です...');
+      google.script.run.withSuccessHandler(res => {
+        showStatus(`✅ ${res.sentMailCount} 通の結果メールを送信しました（対象 ${res.updatedEntryCount} 枠を送信済に更新）。`);
+        reloadTargets();
+      }).withFailureHandler(showErr).dlg_sendDrafts(staff);
+    }
+
+    function showStatus(msg) {
+      const b = document.getElementById('statusBox');
+      b.style.display = 'block';
+      b.textContent = msg;
+    }
+
+    function showErr(err) {
+      alert('エラー: ' + (err.message || err));
+      document.getElementById('btnDraft').disabled = false;
+    }
+
+    function esc(s) {
+      return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    init();
+  </script>
+</body>
+</html>

@@ -1,0 +1,61 @@
+<script>
+const MyPageView = (() => {
+  function render() {
+    const mp = App.state.myPage || { months: [], entries: [] };
+    const periodLabel = (App.state.period && App.state.period.periodLabel) || '';
+    document.getElementById('mypagePeriodTitle').textContent = `${periodLabel} の応募状況（月間上限: ${App.state.monthlyLimit || 80}時間）`;
+
+    const meterGrid = document.getElementById('mypageMonthMeterGrid');
+    meterGrid.innerHTML = (mp.months || []).map(m =>
+      `<div class="month-box">
+        <div class="month-box-title">${m.monthNum}月</div>
+        <div class="month-box-stat">確定 ${m.confirmedHours}h ／ 審査中 ${m.pendingHours}h</div>
+        <div class="month-box-rem">残り ${m.remainHours}h</div>
+      </div>`
+    ).join('');
+
+    const listEl = document.getElementById('mypageEntryList');
+    if (!mp.entries || mp.entries.length === 0) {
+      listEl.innerHTML = '<p class="helper-inline">まだ応募履歴はありません。「＋ 追加で応募する」から空き枠をお選びください。</p>';
+      return;
+    }
+
+    listEl.innerHTML = mp.entries.map(e => {
+      const actionBtn = e.canWithdraw
+        ? `<button type="button" class="btn-ghost-sm danger" onclick="MyPageView.withdraw('${App.esc(e.entryId)}')">取り下げる</button>`
+        : '';
+      return `<div class="entry-row">
+        <div>
+          <strong>${App.esc(e.ymd)}（${App.esc(e.dowJa)}）</strong> 【${App.esc(e.displayName)}】 ${App.esc(e.startHour)}:00-${App.esc(e.endHour)}:00（${e.hours}h）
+          <div class="wage-sub">受付ID: ${App.esc(e.receiptId)} ／ ${App.esc(e.wageDetail || '')}</div>
+        </div>
+        <div class="btn-row-inline">
+          <span class="st-badge st-${App.esc(e.visibleStatus)}">${App.esc(e.visibleStatus)}</span>
+          ${actionBtn}
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  async function withdraw(entryId) {
+    if (!confirm('この審査中の応募枠を取り下げますか？\n（取り下げると結果メールには記載されません）')) return;
+    try {
+      const res = await App.callServer('api_withdrawEntry', [
+        App.state.sessionToken, App.state.clientToken, entryId
+      ]);
+      if (!res || !res.ok) {
+        alert((res && res.message) || '取り下げに失敗しました。');
+        return;
+      }
+      if (res.myPage) App.state.myPage = res.myPage;
+      alert(res.message || '取り下げました。');
+      render();
+      if (App.state.step === 'search') SearchView.renderCards(false);
+    } catch (err) {
+      alert(err.message || '通信エラーが発生しました。');
+    }
+  }
+
+  return { render, withdraw };
+})();
+</script>

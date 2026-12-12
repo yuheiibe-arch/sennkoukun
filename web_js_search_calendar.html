@@ -1,0 +1,134 @@
+<script>
+const SearchCalendar = (() => {
+  const DOW_LABELS = ['日', '月', '火', '水', '木', '金', '土'];
+
+  function getCartYmdSet() {
+    const s = new Set();
+    (App.state.cart || []).forEach(it => {
+      if (it && it.ymd) s.add(it.ymd);
+    });
+    return s;
+  }
+
+  function getSlotYmdSet() {
+    const s = new Set();
+    (App.state.cards || []).forEach(c => {
+      if (c && c.ymd) s.add(c.ymd);
+    });
+    return s;
+  }
+
+  function formatYmd(y, m1to12, d) {
+    const mm = String(m1to12).padStart(2, '0');
+    const dd = String(d).padStart(2, '0');
+    return `${y}-${mm}-${dd}`;
+  }
+
+  function buildTargetMonths(sfState) {
+    const months = (App.state.period && Array.isArray(App.state.period.months) && App.state.period.months.length > 0)
+      ? App.state.period.months
+      : ['2026-10', '2026-11', '2026-12', '2027-01', '2027-02', '2027-03'];
+
+    if (sfState.calendarSpan === '1m') {
+      const idx = Math.max(0, Math.min(months.length - 1, sfState.monthOffset));
+      return [months[idx]];
+    }
+    return months;
+  }
+
+  function render(sfState) {
+    const area = document.getElementById('calendarArea');
+    if (!area) return;
+
+    const slotYmds = getSlotYmdSet();
+    const cartYmds = getCartYmdSet();
+    const months = buildTargetMonths(sfState);
+    const isSingle = sfState.calendarSpan === '1m';
+    const allMonths = (App.state.period && App.state.period.months) || months;
+
+    let html = '';
+    if (isSingle) {
+      const prevDisabled = sfState.monthOffset <= 0 ? 'disabled' : '';
+      const nextDisabled = sfState.monthOffset >= allMonths.length - 1 ? 'disabled' : '';
+      html += `<div class="single-month-nav">
+        <button type="button" class="btn-outline-sm" ${prevDisabled} onclick="SearchFilter.shiftMonth(-1)">前の月</button>
+        <span class="single-month-caption">${App.esc(months[0] || '')}</span>
+        <button type="button" class="btn-outline-sm" ${nextDisabled} onclick="SearchFilter.shiftMonth(1)">次の月</button>
+      </div>`;
+    }
+
+    html += `<div class="${isSingle ? 'month-grid-1' : 'months-grid-6'}">`;
+
+    months.forEach(ym => {
+      const parts = ym.split('-');
+      const year = Number(parts[0]);
+      const month = Number(parts[1]);
+      const firstDow = new Date(year, month - 1, 1).getDay();
+      const daysInMonth = new Date(year, month, 0).getDate();
+
+      html += `<div class="month-card">
+        <div class="month-card-head"><span>${year}年${month}月</span></div>
+        <table class="cal-table">
+          <thead>
+            <tr>
+              <th class="sun">日</th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th class="sat">土</th>
+            </tr>
+          </thead>
+          <tbody>`;
+
+      let day = 1;
+      for (let row = 0; row < 6; row++) {
+        if (day > daysInMonth) break;
+        html += '<tr>';
+        for (let col = 0; col < 7; col++) {
+          if ((row === 0 && col < firstDow) || day > daysInMonth) {
+            html += '<td></td>';
+          } else {
+            const ymd = formatYmd(year, month, day);
+            const hasSlot = slotYmds.has(ymd);
+            const isSel = sfState.selectedDates.has(ymd);
+            const hasCart = cartYmds.has(ymd);
+            const holInfo = App.state.holidayMap && App.state.holidayMap[ymd];
+            const isHol = Boolean(holInfo) || col === 0;
+
+            const clsList = ['cal-day-btn'];
+            if (hasSlot) clsList.push('has-slot');
+            if (isSel) clsList.push('selected');
+            if (hasCart) clsList.push('has-cart');
+            if (isHol) clsList.push('hol-text');
+
+            const titleAttr = hasCart
+              ? `title="${ymd}（応募枠を選択済み）"`
+              : (holInfo ? `title="${ymd}（${holInfo}）"` : `title="${ymd}"`);
+
+            html += `<td><button type="button" class="${clsList.join(' ')}" ${titleAttr}
+              onclick="SearchFilter.toggleDate('${ymd}')">${day}</button></td>`;
+            day++;
+          }
+        }
+        html += '</tr>';
+      }
+
+      html += '</tbody></table></div>';
+    });
+
+    html += '</div>';
+    area.innerHTML = html;
+  }
+
+  function renderDow(sfState) {
+    const area = document.getElementById('dowSelectorArea');
+    if (!area) return;
+    area.innerHTML = DOW_LABELS.map((label, idx) => {
+      const checked = sfState.selectedDows.has(idx) ? 'checked' : '';
+      const activeCls = sfState.selectedDows.has(idx) ? 'active' : '';
+      return `<label class="dow-chip ${activeCls}">
+        <input type="checkbox" value="${idx}" ${checked} onchange="SearchFilter.toggleDow(${idx})">
+        <span>${label}曜日</span>
+      </label>`;
+    }).join('');
+  }
+
+  return { DOW_LABELS, render, renderDow };
+})();
+</script>

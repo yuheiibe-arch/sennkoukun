@@ -1,0 +1,102 @@
+<style>
+  .sp-inspect-btn { display: none; }
+  .pc-inspect-link { display: inline; }
+
+  .cards-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; width: 100%; }
+  .slot-card {
+    min-width: 0; background: #fff; border: 1.5px solid #D9044B; border-left: 6px solid #D9044B;
+    border-radius: var(--radius); padding: 15px 16px; display: flex; flex-direction: column; justify-content: space-between; gap: 12px;
+  }
+  .slot-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .slot-date-line { font-weight: 700; font-size: 15px; }
+  .slot-date-line.hol { color: var(--danger); }
+  .slot-base-title { font-size: 16px; font-weight: 700; color: #9E0035; margin-top: 2px; }
+  .slot-meta-line { font-size: 12px; color: var(--text-sub); margin-top: 3px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .pref-tag { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #D9044B; color: #FFFFFF; }
+  .badge-new { background: #E6F4EA; color: #137333; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+  .badge-dist { background: #FADCE7; color: #9E0035; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+  .badge-prov { background: var(--warn-bg); color: var(--warn-text); font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+  .wage-summary-box { background: #FADCE7; border-radius: 8px; padding: 9px 12px; font-size: 12px; }
+  .wage-main { font-weight: 700; font-size: 13px; color: #9E0035; }
+  .wage-sub { color: var(--text-main); margin-top: 2px; }
+  .prov-ref-note { color: var(--warn-text); font-size: 11px; font-weight: 600; margin-top: 3px; }
+  .time-btn-grid { display: flex; flex-wrap: wrap; gap: 7px; }
+  .time-opt-btn { border: 1.5px solid #D9044B; background: #fff; color: #9E0035; border-radius: 8px; padding: 7px 12px; font-size: 12px; font-weight: 600; cursor: pointer; text-align: left; line-height: 1.35; }
+  .time-opt-btn.single-choice-tab { border-radius: 8px 8px 0 0; border-bottom-width: 3px; padding: 8px 14px; }
+  .time-opt-btn:hover { background: #D9044B; color: #fff; }
+  .opt-wage-mini { display: block; font-size: 10px; opacity: 0.9; margin-top: 2px; font-weight: 500; }
+  .slot-card-foot { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid #FADCE7; padding-top: 10px; font-size: 12px; gap: 8px; flex-wrap: wrap; }
+  .access-link { color: #9E0035; font-weight: 700; text-decoration: none; }
+  .access-link:hover { text-decoration: underline; }
+  .access-muted { color: #94A3B8; }
+
+  .slot-card.pref-tokyo { background: #FFF9FB; border-color: #D9044B; border-left-color: #D9044B; }
+  .slot-card.pref-tokyo .slot-base-title, .slot-card.pref-tokyo .wage-main, .slot-card.pref-tokyo .access-link { color: #9E0035; }
+  .slot-card.pref-tokyo .pref-tag, .slot-card.pref-tokyo .time-opt-btn:hover { background: #D9044B; color: #FFFFFF; }
+  .slot-card.pref-tokyo .wage-summary-box, .slot-card.pref-tokyo .badge-dist { background: #FADCE7; color: #9E0035; }
+  .slot-card.pref-tokyo .time-opt-btn { border-color: #D9044B; color: #9E0035; }
+  .slot-card.pref-tokyo .slot-card-foot { border-top-color: #FADCE7; }
+
+  .slot-card.pref-kanagawa { background: #F7FBFF; border-color: #0F5298; border-left-color: #0F5298; }
+  .slot-card.pref-kanagawa .slot-base-title, .slot-card.pref-kanagawa .wage-main, .slot-card.pref-kanagawa .access-link { color: #093563; }
+  .slot-card.pref-kanagawa .pref-tag, .slot-card.pref-kanagawa .time-opt-btn:hover { background: #0F5298; color: #FFFFFF; }
+  .slot-card.pref-kanagawa .wage-summary-box, .slot-card.pref-kanagawa .badge-dist { background: #D9EBFC; color: #093563; }
+  .slot-card.pref-kanagawa .time-opt-btn { border-color: #0F5298; color: #093563; }
+  .slot-card.pref-kanagawa .slot-card-foot { border-top-color: #D9EBFC; }
+
+  .slot-card.pref-saitama { background: #F7FCF9; border-color: #1B7A43; border-left-color: #1B7A43; }
+  .slot-card.pref-saitama .slot-base-title, .slot-card.pref-saitama .wage-main, .slot-card.pref-saitama .access-link { color: #0F4E29; }
+  .slot-card.pref-saitama .pref-tag, .slot-card.pref-saitama .time-opt-btn:hover { background: #1B7A43; color: #FFFFFF; }
+  .slot-card.pref-saitama .wage-summary-box, .slot-card.pref-saitama .badge-dist { background: #D6F2E0; color: #0F4E29; }
+  .slot-card.pref-saitama .time-opt-btn { border-color: #1B7A43; color: #0F4E29; }
+  .slot-card.pref-saitama .slot-card-foot { border-top-color: #D6F2E0; }
+
+  .slot-card.pref-chiba { background: #F6FCFE; border-color: #0E7490; border-left-color: #0E7490; }
+  .slot-card.pref-chiba .slot-base-title, .slot-card.pref-chiba .wage-main, .slot-card.pref-chiba .access-link { color: #08495C; }
+  .slot-card.pref-chiba .pref-tag, .slot-card.pref-chiba .time-opt-btn:hover { background: #0E7490; color: #FFFFFF; }
+  .slot-card.pref-chiba .wage-summary-box, .slot-card.pref-chiba .badge-dist { background: #D4F1F8; color: #08495C; }
+  .slot-card.pref-chiba .time-opt-btn { border-color: #0E7490; color: #08495C; }
+  .slot-card.pref-chiba .slot-card-foot { border-top-color: #D4F1F8; }
+
+  .slot-card.pref-ibaraki { background: #FFFBF4; border-color: #B45309; border-left-color: #B45309; }
+  .slot-card.pref-ibaraki .slot-base-title, .slot-card.pref-ibaraki .wage-main, .slot-card.pref-ibaraki .access-link { color: #753404; }
+  .slot-card.pref-ibaraki .pref-tag, .slot-card.pref-ibaraki .time-opt-btn:hover { background: #B45309; color: #FFFFFF; }
+  .slot-card.pref-ibaraki .wage-summary-box, .slot-card.pref-ibaraki .badge-dist { background: #FDE8C8; color: #753404; }
+  .slot-card.pref-ibaraki .time-opt-btn { border-color: #B45309; color: #753404; }
+  .slot-card.pref-ibaraki .slot-card-foot { border-top-color: #FDE8C8; }
+
+  .slot-card.pref-osaka { background: #F7FAFF; border-color: #1E4E8C; border-left-color: #1E4E8C; }
+  .slot-card.pref-osaka .slot-base-title, .slot-card.pref-osaka .wage-main, .slot-card.pref-osaka .access-link { color: #13335C; }
+  .slot-card.pref-osaka .pref-tag, .slot-card.pref-osaka .time-opt-btn:hover { background: #1E4E8C; color: #FFFFFF; }
+  .slot-card.pref-osaka .wage-summary-box, .slot-card.pref-osaka .badge-dist { background: #DCE8F9; color: #13335C; }
+  .slot-card.pref-osaka .time-opt-btn { border-color: #1E4E8C; color: #13335C; }
+  .slot-card.pref-osaka .slot-card-foot { border-top-color: #DCE8F9; }
+
+  .floating-cart { position: fixed; bottom: 0; left: 0; right: 0; background: #FFFFFF; border-top: 2px solid var(--primary); box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.1); z-index: 50; }
+  .floating-cart-inner { max-width: 1280px; margin: 0 auto; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .cart-meters { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+  .meter-chip { font-size: 11px; padding: 2px 8px; border-radius: 6px; background: #F8FAFC; border: 1px solid #CBD5E1; }
+  .meter-chip.over { background: var(--danger-bg); color: var(--danger); border-color: #F5C2C0; font-weight: 700; }
+  .cart-drawer { max-width: 1280px; margin: 0 auto; max-height: 240px; overflow-y: auto; border-bottom: 1px solid var(--border); padding: 12px 16px; background: #FDF8FA; }
+  .cart-item-row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px solid #E2E8F0; font-size: 12px; gap: 8px; flex-wrap: wrap; }
+
+  .month-meter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .month-box { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; background: #FDF8FA; }
+  .month-box-title { font-weight: 700; font-size: 14px; margin-bottom: 4px; }
+  .month-box-stat { font-size: 12px; color: var(--text-sub); }
+  .month-box-rem { font-size: 13px; font-weight: 700; color: var(--primary-dark); margin-top: 4px; }
+  .month-box-wage { font-size: 13px; font-weight: 700; color: var(--text-main); margin-top: 6px; }
+  .month-box-note { font-size: 11px; color: var(--text-sub); margin-top: 3px; }
+  .over-warn-text { color: var(--danger); font-size: 11px; font-weight: 700; margin-top: 4px; }
+
+  .entry-row { display: flex; justify-content: space-between; align-items: center; padding: 11px 14px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; gap: 10px; flex-wrap: wrap; }
+  .st-badge { padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+  .st-確定 { background: var(--ok-bg); color: var(--ok-text); }
+  .st-審査中 { background: var(--warn-bg); color: var(--warn-text); }
+  .st-お見送り { background: #F1F5F9; color: #475569; }
+  .st-取り下げ { background: #F8FAFC; color: #94A3B8; text-decoration: line-through; }
+
+  .complete-box { text-align: center; padding: 24px 10px; }
+  .complete-icon { display: inline-block; padding: 6px 16px; border-radius: 999px; background: var(--ok-bg); color: var(--ok-text); font-size: 14px; font-weight: 700; margin: 0 auto 12px; }
+  .pagination-bar { text-align: center; margin: 16px 0; }
+</style>

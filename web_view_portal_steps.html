@@ -1,0 +1,165 @@
+<!-- 4: マイページ -->
+<section id="step-mypage" class="step-panel" style="display:none;">
+  <div class="card-panel">
+    <div class="panel-head-flex">
+      <div>
+        <h1 class="page-heading">マイページ・応募状況</h1>
+        <p id="mypagePeriodTitle" class="page-lead"></p>
+      </div>
+      <div class="btn-row-inline">
+        <button type="button" class="btn-secondary" onclick="App.refreshPortalData()">最新情報に更新</button>
+        <button type="button" class="btn-primary" onclick="App.switchStep('search')">追加で応募する</button>
+      </div>
+    </div>
+    <div id="mypageMonthMeterGrid" class="month-meter-grid"></div>
+  </div>
+
+  <div class="card-panel">
+    <h2 class="section-title">ご応募一覧</h2>
+    <p class="helper-note" style="margin-top:0;margin-bottom:12px;">確定済み枠のキャンセルやお問い合わせ・確認をご希望の場合は、ドクターサイトよりご連絡をお願いいたします。</p>
+    <div id="mypageEntryList"></div>
+  </div>
+</section>
+
+<!-- 5・6: 空き枠検索・絞り込み・ソート・カード一覧＆時間選択（PCサイドバー対応） -->
+<section id="step-search" class="step-panel" style="display:none;">
+  <div class="search-layout-grid">
+    <div class="search-main-col">
+      <div class="search-panel">
+        <div class="search-top-bar">
+          <span class="search-badge">キャップスクリニック 先行応募メニュー</span>
+          <span id="resultCountLabel" class="result-count">条件を選択して「検索する」を押してください</span>
+          <span id="cacheTimeLabel" class="cache-time"></span>
+        </div>
+
+        <div class="filter-block">
+          <div class="filter-label-col">日程</div>
+          <div class="filter-body-col">
+            <div class="cal-toolbar">
+              <div class="mode-tabs">
+                <button type="button" id="tabCalMode" class="tab-btn active" onclick="SearchFilter.setDateTab('cal')">カレンダーで指定</button>
+                <button type="button" id="tabDowMode" class="tab-btn" onclick="SearchFilter.setDateTab('dow')">曜日で指定</button>
+              </div>
+              <div class="view-span-switch">
+                <button type="button" id="span6mBtn" class="span-btn active" onclick="SearchFilter.setCalendarSpan('6m')">6ヶ月一覧</button>
+                <button type="button" id="span1mBtn" class="span-btn" onclick="SearchFilter.setCalendarSpan('1m')">1ヶ月単一</button>
+                <button type="button" class="link-reset" onclick="SearchFilter.clearDates()">クリア</button>
+              </div>
+            </div>
+            <div class="cal-legend-bar">
+              <span class="legend-item"><i class="legend-swatch has-slot"></i>空き枠あり</span>
+              <span class="legend-item"><i class="legend-swatch selected"></i>検索対象に選択中</span>
+              <span class="legend-item"><i class="legend-swatch has-cart"></i>応募枠を選択済みの日</span>
+            </div>
+            <div id="calendarArea"></div>
+            <div id="dowSelectorArea" style="display:none;" class="dow-area"></div>
+          </div>
+        </div>
+
+        <div class="filter-block">
+          <div class="filter-label-col">勤務地</div>
+          <div class="filter-body-col">
+            <div id="prefFilterChips" class="chip-group"></div>
+            <div class="base-select-row">
+              <button type="button" class="btn-outline-sm" onclick="SearchFilter.toggleBasePicker()">拠点を選択・絞り込み</button>
+              <span id="selectedBasesSummary" class="filter-summary-text">すべて（選択なし＝全拠点）</span>
+            </div>
+            <div id="basePickerDrawer" class="base-drawer" style="display:none;"></div>
+          </div>
+        </div>
+
+        <div class="filter-block">
+          <div class="filter-label-col">時間帯・条件</div>
+          <div class="filter-body-col">
+            <div class="chip-group">
+              <label class="chip-check"><input type="checkbox" value="am" onchange="SearchFilter.onFilterChange()"> 午前（9-13）</label>
+              <label class="chip-check"><input type="checkbox" value="pm" onchange="SearchFilter.onFilterChange()"> 午後（15-18）</label>
+              <label class="chip-check"><input type="checkbox" value="night" onchange="SearchFilter.onFilterChange()"> 夜間（18-21 / 北葛西17-20・18-20）</label>
+            </div>
+            <div class="toggle-group">
+              <label class="switch-label"><input id="toggleNewOpen" type="checkbox" onchange="SearchFilter.onFilterChange()"><span>新規開院のみ</span></label>
+              <label class="switch-label"><input id="toggleFullDay" type="checkbox" onchange="SearchFilter.onFilterChange()"><span>終日枠ありのみ</span></label>
+              <label class="switch-label"><input id="toggleNoOverlap" type="checkbox" checked onchange="SearchFilter.onFilterChange()"><span>自分の応募枠と重複する枠を隠す</span></label>
+            </div>
+          </div>
+        </div>
+
+        <div class="search-action-footer">
+          <span id="searchCriteriaSummary" class="criteria-summary">条件未選択</span>
+          <div class="btn-row-inline">
+            <button type="button" class="btn-secondary sm-btn" onclick="SearchFilter.resetFilters()">条件リセット</button>
+            <button type="button" id="executeSearchBtn" class="btn-primary search-exec-btn" onclick="SearchFilter.executeSearch()">この条件で検索する</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="sort-bar card-panel">
+        <div class="sort-controls">
+          <label for="sortFieldSelect" class="sort-label">並び替え：</label>
+          <select id="sortFieldSelect" class="select-input" onchange="SearchFilter.onSortChange()">
+            <option value="date">日付順</option>
+            <option value="distance">距離順（最寄駅・郵便番号）</option>
+            <option value="pref">都道府県・拠点順</option>
+            <option value="base">拠点名順（五十音）</option>
+            <option value="wage">日給順</option>
+          </select>
+          <button type="button" id="sortDirBtn" class="btn-outline-sm" onclick="SearchFilter.toggleSortDir()">昇順</button>
+        </div>
+
+        <div id="distanceInputBox" class="distance-box" style="display:none;">
+          <input id="originQueryInput" type="text" class="text-input sm-input" placeholder="最寄駅または郵便番号（例：東京駅 / 134-0088）">
+          <button type="button" class="btn-primary sm-btn" onclick="SearchFilter.applyDistanceSort()">距離を計算して並べる</button>
+          <span id="distanceStatusText" class="helper-inline">入力内容は保存されません</span>
+        </div>
+      </div>
+
+      <div id="slotCardsContainer" class="cards-grid"></div>
+      <div class="pagination-bar">
+        <button type="button" id="loadMoreBtn" class="btn-secondary" style="display:none;" onclick="SearchCards.loadMore()">さらに表示する</button>
+      </div>
+    </div>
+
+    <aside id="searchSidebar" class="search-sidebar card-panel">
+      <div class="sidebar-head">
+        <div class="sidebar-title">選択中のご希望枠</div>
+        <span id="sidebarCountBadge" class="sidebar-badge">0 件</span>
+      </div>
+      <div id="sidebarMeters" class="sidebar-meters"></div>
+      <div id="sidebarCartList" class="sidebar-list"></div>
+      <div class="sidebar-actions">
+        <button type="button" class="btn-secondary full-w sm-btn" onclick="CartView.saveDraftNow()">一時保存</button>
+        <button id="sidebarGoConfirmBtn" type="button" class="btn-primary full-w" disabled onclick="App.switchStep('confirm')">確認画面へ進む</button>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- 7: 応募内容の確認 -->
+<section id="step-confirm" class="card-panel step-panel" style="display:none;">
+  <h1 class="page-heading">応募内容の確認</h1>
+  <p class="page-lead">選択中のご希望枠と、対象月ごとの合計時間・当月目安月給をご確認ください。送信後の修正はできません（審査中の取り下げは可能です）。</p>
+  <div id="confirmMonthSummary" class="confirm-months"></div>
+  <div id="confirmCartList"></div>
+  <div id="confirmError" class="alert-box error" style="display:none;"></div>
+  <div class="btn-row">
+    <button type="button" class="btn-secondary" onclick="CartView.saveDraftNow()">一時保存</button>
+    <button type="button" class="btn-secondary" onclick="CartView.returnToSearch()">枠を追加・修正する</button>
+    <button id="submitEntriesBtn" type="button" class="btn-primary" onclick="CartView.submitAll()">この内容で先行応募を送信する</button>
+  </div>
+</section>
+
+<!-- 8: 送信完了 -->
+<section id="step-complete" class="card-panel step-panel" style="display:none;">
+  <div class="complete-box">
+    <div class="complete-icon">完了</div>
+    <h1 class="page-heading">先行応募を受け付けました</h1>
+    <p class="page-lead">受付番号：<strong id="completeReceiptId"></strong></p>
+    <p id="completeDetailText" class="complete-desc"></p>
+    <div id="completeSkippedBox" class="alert-box error" style="display:none;"></div>
+    <p class="helper-note">審査完了後、ご登録メールアドレス宛に結果をご連絡いたします。<br>お問い合わせや確認をご希望の場合は、ドクターサイトよりご連絡をお願いいたします。</p>
+    <div class="btn-row center">
+      <button type="button" class="btn-secondary" onclick="App.switchStep('mypage')">マイページで確認する</button>
+      <button type="button" class="btn-primary" onclick="CartView.returnToSearch()">続けて別の枠を探す</button>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,343 @@
+<script>
+const CartView = (() => {
+  const DRAFT_PREFIX = 'CAPS_PREENTRY_DRAFT_V1_';
+
+  function getDraftKey() {
+    const lic = (App.state.doctor && App.state.doctor.licenseNo) || 'guest';
+    return DRAFT_PREFIX + lic;
+  }
+
+  function saveDraftNow() {
+    try {
+      const payload = {
+        savedAt: new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }),
+        items: App.state.cart
+      };
+      window.localStorage.setItem(getDraftKey(), JSON.stringify(payload));
+      const el = document.getElementById('draftSaveStatus');
+      if (el) el.textContent = `（${payload.savedAt} 一時保存済み）`;
+    } catch (e) {
+      // ストレージ制限時は無視
+    }
+  }
+
+  function restoreDraftIfAvailable() {
+    try {
+      const raw = window.localStorage.getItem(getDraftKey());
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.items) || parsed.items.length === 0) return;
+
+      const validCardIds = new Set(App.state.cards.map(c => c.cardId));
+      const restored = parsed.items.filter(it => validCardIds.has(it.cardId));
+      if (restored.length > 0 && App.state.cart.length === 0) {
+        App.state.cart = restored;
+        const el = document.getElementById('draftSaveStatus');
+        if (el && parsed.savedAt) el.textContent = `（${parsed.savedAt} 保存分を復元）`;
+      }
+    } catch (e) {
+      // 破損データは無視
+    }
+  }
+
+  function clearSavedDraft() {
+    try {
+      window.localStorage.removeItem(getDraftKey());
+      const el = document.getElementById('draftSaveStatus');
+      if (el) el.textContent = '';
+    } catch (e) {}
+  }
+
+  function isSelected(cardId, optionId) {
+    return App.state.cart.some(item => item.cardId === cardId && item.optionId === optionId);
+  }
+
+  function isOptionBlocked(ymd, startHour, endHour, ignoreCardId, ignoreOptionId) {
+    const commits = (App.state.myPage && App.state.myPage.activeCommitments) || [];
+    for (let i = 0; i < commits.length; i++) {
+      const c = commits[i];
+      if (c.ymd === ymd && App.hasHourOverlapClient(c.startHour, c.endHour, startHour, endHour)) {
+        return { blocked: true, reason: `既に応募済みの枠（${c.displayName} ${c.startHour}-${c.endHour}）と時間が重なります` };
+      }
+    }
+
+    for (let i = 0; i < App.state.cart.length; i++) {
+      const item = App.state.cart[i];
+      if (item.cardId === ignoreCardId && item.optionId === ignoreOptionId) continue;
+      if (item.ymd !== ymd) continue;
+
+      if (App.hasHourOverlapClient(item.startHour, item.endHour, startHour, endHour)) {
+        return { blocked: true, reason: `選択中の別枠（${item.displayName} ${item.startHour}-${item.endHour}）と時間が重なります` };
+      }
+    }
+
+    return { blocked: false, reason: '' };
+  }
+
+  function selectOption(cardId, optionId) {
+    if (isSelected(cardId, optionId)) return;
+    const card = App.state.cards.find(c => c.cardId === cardId);
+    if (!card) return;
+    const opt = (card.options || []).find(o => o.id === optionId);
+    if (!opt || opt.available === false) return;
+
+    const blk = isOptionBlocked(card.ymd, opt.startHour, opt.endHour, cardId, optionId);
+    if (blk.blocked) {
+      alert(blk.reason);
+      return;
+    }
+
+    App.state.cart.push({
+      cardId: card.cardId,
+      baseKey: card.baseKey,
+      baseName: card.canonical,
+      displayName: card.displayName,
+      ymd: card.ymd,
+      ym: card.ym,
+      dowJa: card.dowJa,
+      optionId: opt.id,
+      optionLabel: opt.label,
+      startHour: opt.startHour,
+      endHour: opt.endHour,
+      hours: opt.hours,
+      dailyWage: opt.dailyWage,
+      dailyLabel: opt.dailyLabel,
+      isProvisional: opt.isProvisional
+    });
+    saveDraftNow();
+    renderFloatingCart();
+    if (App.state.step === 'search') SearchCards.render(false);
+  }
+
+  function toggleOption(cardId, optionId) {
+    const idx = App.state.cart.findIndex(item => item.cardId === cardId && item.optionId === optionId);
+    if (idx >= 0) {
+      App.state.cart.splice(idx, 1);
+      saveDraftNow();
+      renderFloatingCart();
+      if (App.state.step === 'search') SearchCards.render(false);
+      if (App.state.step === 'confirm') renderConfirm();
+      return;
+    }
+    selectOption(cardId, optionId);
+  }
+
+  function removeAt(index) {
+    App.state.cart.splice(index, 1);
+    saveDraftNow();
+    renderFloatingCart();
+    if (App.state.step === 'search') SearchCards.render(false);
+    if (App.state.step === 'confirm') renderConfirm();
+  }
+
+  function returnToSearch() {
+    App.switchStep('search');
+    SearchFilter.renderAll();
+  }
+
+  function toggleDrawer() {
+    App.state.cartDrawerOpen = !App.state.cartDrawerOpen;
+    const drawer = document.getElementById('cartDrawer');
+    if (drawer) drawer.style.display = App.state.cartDrawerOpen ? 'block' : 'none';
+  }
+
+  function calcMonthlyProjection() {
+    const limit = App.state.monthlyLimit || 80;
+    const map = {};
+    const months = (App.state.period && App.state.period.months) || [];
+    months.forEach(ym => {
+      const baseStat = (App.state.myPage && App.state.myPage.months || []).find(m => m.ym === ym) || {
+        confirmedHours: 0, pendingHours: 0
+      };
+      map[ym] = {
+        ym,
+        label: `${Number(ym.split('-')[1])}月`,
+        confirmed: baseStat.confirmedHours || 0,
+        pending: baseStat.pendingHours || 0,
+        cart: 0,
+        cartWage: 0,
+        hasWage: false,
+        limit
+      };
+    });
+
+    App.state.cart.forEach(item => {
+      if (!map[item.ym]) {
+        map[item.ym] = { ym: item.ym, label: `${Number(item.ym.split('-')[1])}月`, confirmed: 0, pending: 0, cart: 0, cartWage: 0, hasWage: false, limit };
+      }
+      map[item.ym].cart += Number(item.hours || 0);
+      if (item.dailyWage !== null && item.dailyWage !== undefined && !isNaN(Number(item.dailyWage))) {
+        map[item.ym].cartWage += Number(item.dailyWage);
+        map[item.ym].hasWage = true;
+      }
+    });
+    return Object.values(map);
+  }
+
+  function renderSidebar(proj) {
+    const badge = document.getElementById('sidebarCountBadge');
+    const metersEl = document.getElementById('sidebarMeters');
+    const listEl = document.getElementById('sidebarCartList');
+    const goBtn = document.getElementById('sidebarGoConfirmBtn');
+    const canGo = App.state.cart.length > 0 && !App.state.stopAccept && App.state.period && App.state.period.isOpen;
+
+    if (badge) badge.textContent = `${App.state.cart.length} 件`;
+    if (goBtn) goBtn.disabled = !canGo;
+
+    if (metersEl) {
+      metersEl.innerHTML = proj.length === 0
+        ? ''
+        : proj.map(m => {
+            const total = m.confirmed + m.pending + m.cart;
+            const isOver = total > m.limit;
+            const wageTxt = m.hasWage ? `目安月給：${App.fmtYen(m.cartWage)}円` : '';
+            return `<div class="sidebar-meter-box ${isOver ? 'over' : ''}">
+              <div><strong>${App.esc(m.label)}</strong>：合計${total}時間 ／ 上限${m.limit}時間</div>
+              ${wageTxt ? `<div class="sidebar-meter-wage">${App.esc(wageTxt)}</div>` : ''}
+            </div>`;
+          }).join('');
+    }
+
+    if (listEl) {
+      if (App.state.cart.length === 0) {
+        listEl.innerHTML = '<div class="helper-inline">まだ枠が選択されていません。気になる時間枠を押すとここに追加されます。</div>';
+      } else {
+        listEl.innerHTML = App.state.cart.map((it, idx) =>
+          `<div class="sidebar-item-row">
+            <div class="sidebar-item-main">
+              <div class="sidebar-item-date">${App.esc(it.ymd)}（${App.esc(it.dowJa)}）</div>
+              <div class="sidebar-item-base">【${App.esc(it.displayName)}】 ${App.esc(it.optionLabel)}（${it.hours}時間）</div>
+              <div class="sidebar-item-wage">${App.esc(it.dailyLabel)}</div>
+            </div>
+            <button type="button" class="btn-ghost-sm danger" onclick="CartView.removeAt(${idx})">解除</button>
+          </div>`
+        ).join('');
+      }
+    }
+  }
+
+  function renderFloatingCart() {
+    const totalHours = App.state.cart.reduce((s, it) => s + Number(it.hours || 0), 0);
+    const canGo = App.state.cart.length > 0 && !App.state.stopAccept && App.state.period && App.state.period.isOpen;
+
+    document.getElementById('cartCountText').textContent = App.state.cart.length;
+    document.getElementById('cartHoursText').textContent = totalHours;
+    document.getElementById('goConfirmBtn').disabled = !canGo;
+
+    const proj = calcMonthlyProjection().filter(m => m.cart > 0 || m.confirmed > 0 || m.pending > 0);
+    document.getElementById('cartMonthMeters').innerHTML = proj.map(m => {
+      const projectedTotal = m.confirmed + m.pending + m.cart;
+      const isOver = projectedTotal > m.limit;
+      const wagePart = m.hasWage ? ` ／ 当月目安 ${App.fmtYen(m.cartWage)}円` : '';
+      return `<span class="meter-chip ${isOver ? 'over' : ''}">${m.label}：確定${m.confirmed}時間＋申請${m.pending + m.cart}時間（上限${m.limit}時間）${wagePart}</span>`;
+    }).join('');
+
+    const drawer = document.getElementById('cartDrawer');
+    if (App.state.cart.length === 0) {
+      drawer.innerHTML = '<div class="helper-inline">選択中の枠はありません。</div>';
+    } else {
+      drawer.innerHTML = App.state.cart.map((it, idx) =>
+        `<div class="cart-item-row">
+          <span><strong>${App.esc(it.ymd)}（${App.esc(it.dowJa)}）</strong> 【${App.esc(it.displayName)}】 ${App.esc(it.optionLabel)}（${it.hours}時間）／ ${App.esc(it.dailyLabel)}</span>
+          <button type="button" class="link-small" onclick="CartView.removeAt(${idx})">選択解除</button>
+        </div>`
+      ).join('');
+    }
+
+    renderSidebar(proj);
+  }
+
+  function renderConfirm() {
+    const errBox = document.getElementById('confirmError');
+    errBox.style.display = 'none';
+    const selectedMonths = calcMonthlyProjection().filter(m => m.cart > 0);
+
+    document.getElementById('confirmMonthSummary').innerHTML = selectedMonths.length === 0
+      ? '<p class="helper-inline">確認対象の月がありません。</p>'
+      : '<div class="month-meter-grid">' + selectedMonths.map(m => {
+          const total = m.confirmed + m.pending + m.cart;
+          const overNote = total > m.limit
+            ? `<div class="over-warn-text">月${m.limit}時間を超過しています（事務局で調整対象）</div>`
+            : '';
+          const wageText = m.hasWage
+            ? `当月目安月給：${App.fmtYen(m.cartWage)}円`
+            : '当月目安月給：別途ご案内';
+          return `<div class="month-box">
+            <div class="month-box-title">${App.esc(m.label)}</div>
+            <div class="month-box-stat">今回選択：${m.cart}時間（既存：確定${m.confirmed}時間／審査中${m.pending}時間）</div>
+            <div class="month-box-rem">合計見込：${total}時間 ／ 上限${m.limit}時間</div>
+            <div class="month-box-wage">${App.esc(wageText)}</div>
+            <div class="month-box-note">※今回選択枠がすべて採用された場合の目安です（重複調整・未採用枠を除く試算）</div>
+            ${overNote}
+          </div>`;
+        }).join('') + '</div>';
+
+    const listEl = document.getElementById('confirmCartList');
+    if (App.state.cart.length === 0) {
+      listEl.innerHTML = '<p>選択中の枠がありません。</p>';
+      document.getElementById('submitEntriesBtn').disabled = true;
+      return;
+    }
+    document.getElementById('submitEntriesBtn').disabled = false;
+    listEl.innerHTML = App.state.cart.map((it, idx) =>
+      `<div class="entry-row">
+        <div>
+          <strong>${App.esc(it.ymd)}（${App.esc(it.dowJa)}）</strong> 【${App.esc(it.displayName)}】 ${App.esc(it.startHour)}:00〜${App.esc(it.endHour)}:00（${it.hours}時間）
+          <div class="wage-sub">${App.esc(it.dailyLabel)}</div>
+        </div>
+        <button type="button" class="btn-ghost-sm danger" onclick="CartView.removeAt(${idx})">選択解除</button>
+      </div>`
+    ).join('');
+  }
+
+  async function submitAll() {
+    if (App.state.cart.length === 0) return;
+    const btn = document.getElementById('submitEntriesBtn');
+    const errBox = document.getElementById('confirmError');
+    btn.disabled = true;
+    errBox.style.display = 'none';
+
+    try {
+      const res = await App.callServer(
+        'api_submitEntries',
+        [App.state.sessionToken, App.state.clientToken, App.state.cart],
+        '先行応募を送信しています...'
+      );
+      if (!res || !res.ok) {
+        errBox.textContent = (res && res.message) || '送信に失敗しました。';
+        errBox.style.display = 'block';
+        btn.disabled = false;
+        return;
+      }
+      App.state.cart = [];
+      App.state.cartDrawerOpen = false;
+      clearSavedDraft();
+      if (res.myPage) App.state.myPage = res.myPage;
+
+      document.getElementById('completeReceiptId').textContent = res.receiptId;
+      document.getElementById('completeDetailText').textContent = `${res.acceptedCount} 件の希望を送信しました。`;
+      const skipBox = document.getElementById('completeSkippedBox');
+      if (res.skippedItems && res.skippedItems.length > 0) {
+        skipBox.style.display = 'block';
+        skipBox.textContent = '以下の枠は確定済みまたは重複のため登録されませんでした：\n・' + res.skippedItems.join('\n・');
+      } else {
+        skipBox.style.display = 'none';
+      }
+
+      CartView.renderFloatingCart();
+      await App.refreshPortalData();
+      App.switchStep('complete');
+    } catch (err) {
+      errBox.textContent = err.message || '通信エラーが発生しました。';
+      errBox.style.display = 'block';
+      btn.disabled = false;
+    }
+  }
+
+  return {
+    isSelected, isOptionBlocked, selectOption, toggleOption, removeAt,
+    returnToSearch, toggleDrawer, saveDraftNow, restoreDraftIfAvailable,
+    renderFloatingCart, renderConfirm, submitAll
+  };
+})();
+</script>

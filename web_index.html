@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title><?= appTitle ?></title>
+  <script>
+    window.__SERVER_INIT__ = {
+      appTitle: <?= JSON.stringify(appTitle) ?>,
+      branding: <?= JSON.stringify(branding || {}) ?>,
+      forcedView: <?= JSON.stringify(forcedView) ?>,
+      logoDataUrl: <?= JSON.stringify(typeof logoDataUrl !== 'undefined' ? logoDataUrl : '') ?>
+    };
+  </script>
+  <?!= includeHtml('web_css_common') ?>
+  <?!= includeHtml('web_css_cards_and_cart') ?>
+  <?!= includeHtml('web_css_responsive') ?>
+</head>
+<body>
+  <div id="topProgressTrack" class="progress-track"><div class="progress-bar"></div></div>
+
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand-area" onclick="App.goHome()">
+        <img id="corporateLogoImg" class="corporate-logo" alt="キャップスクリニック ロゴ" style="display:none;">
+        <div>
+          <div class="brand-kicker">キャップスクリニック 先行応募メニュー</div>
+          <div class="brand-title"><?= appTitle ?></div>
+          <div id="headerPeriodText" class="brand-sub">対象期間を確認中...</div>
+        </div>
+      </div>
+      <div id="headerUserArea" class="header-user" style="display:none;">
+        <span id="headerDoctorBadge" class="doctor-pill"></span>
+        <button type="button" class="btn-ghost-sm" onclick="App.switchStep('mypage')">マイページ</button>
+        <button type="button" class="btn-ghost-sm" onclick="App.switchStep('search')">空き枠検索</button>
+        <button type="button" class="btn-ghost-sm" onclick="CartView.saveDraftNow()">一時保存</button>
+        <button type="button" class="btn-ghost-sm" onclick="App.toggleLayoutMode()" id="layoutToggleBtn">表示切替</button>
+        <button type="button" class="btn-ghost-sm danger" onclick="App.logout()">退出</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="main-container">
+    <div id="globalLoadingCard" class="loading-card" style="display:none;">
+      <span class="spinner-dot"></span>
+      <span id="globalLoadingText">最新の空き枠とシフト情報を読み込んでいます...</span>
+    </div>
+    <div id="globalBanner" class="banner" style="display:none;"></div>
+
+    <?!= includeHtml('web_view_auth_steps') ?>
+    <?!= includeHtml('web_view_portal_steps') ?>
+  </main>
+
+  <?!= includeHtml('web_view_cart_bar') ?>
+
+  <script>
+    (function applyBrandLogo() {
+      const init = window.__SERVER_INIT__ || {};
+      const b = init.branding || {};
+      const src = (init.logoDataUrl && init.logoDataUrl.indexOf('data:image/') === 0) ? init.logoDataUrl : '';
+      const alt = b.LOGO_ALT || 'キャップスクリニック ロゴ';
+
+      ['corporateLogoImg', 'authCardLogoImg'].forEach(id => {
+        const img = document.getElementById(id);
+        if (!img) return;
+        if (!src) {
+          img.removeAttribute('src');
+          img.style.display = 'none';
+          return;
+        }
+        img.onerror = function() {
+          img.removeAttribute('src');
+          img.style.display = 'none';
+        };
+        img.onload = function() {
+          if (img.naturalWidth > 0) {
+            img.style.display = 'block';
+          } else {
+            img.removeAttribute('src');
+            img.style.display = 'none';
+          }
+        };
+        img.alt = alt;
+        img.src = src;
+      });
+    })();
+  </script>
+  <?!= includeHtml('web_js_api') ?>
+  <?!= includeHtml('web_js_auth') ?>
+  <?!= includeHtml('web_js_search_calendar') ?>
+  <?!= includeHtml('web_js_search_location') ?>
+  <?!= includeHtml('web_js_search_filter') ?>
+  <?!= includeHtml('web_js_search_cards') ?>
+  <?!= includeHtml('web_js_cart') ?>
+  <?!= includeHtml('web_js_mypage') ?>
+</body>
+</html>
