@@ -47,10 +47,10 @@
               <strong>毎週から探す</strong>
               <span>曜日・祝日/年末年始除外</span>
             </button>
-            <button type="button" id="finderTabAvailable" class="finder-tab-btn" onclick="SearchFilter.setFinderMode('available')">
+            <button type="button" id="finderTabAvailable" class="finder-tab-btn" style="display:none;" onclick="SearchFilter.setFinderMode('available')">
               <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <strong>勤務できる日から探す</strong>
-              <span>空き時間帯・曜日</span>
+              <span>ご自身の勤務外・空き時間</span>
             </button>
           </div>
           <button type="button" class="btn-outline-sm" onclick="SearchFilter.openHolidayPopup()">
@@ -69,7 +69,9 @@
               <span class="legend-item"><i class="legend-swatch has-slot"></i>空き枠あり</span>
               <span class="legend-item"><i class="legend-swatch selected"></i>検索対象</span>
               <span class="legend-item"><i class="legend-swatch has-cart"></i>選択済み</span>
-              <span class="legend-item"><i class="legend-swatch has-commit"></i>確定済み</span>
+              <span class="legend-item"><i class="legend-swatch has-commit"></i>応募確定済み</span>
+              <span id="ownLockLegendFull" class="legend-item" style="display:none;"><i class="legend-swatch is-own-locked"></i>ご自身の勤務日（ロック）</span>
+              <span id="ownLockLegendPartial" class="legend-item" style="display:none;"><i class="legend-swatch has-own-partial"></i>一部勤務（空き時間応募可）</span>
             </div>
           </div>
         </div>
@@ -89,16 +91,27 @@
         </div>
 
         <div id="weeklyFilterBlock" class="filter-block" style="display:none;">
-          <div class="filter-label-col">毎週の曜日・除外</div>
+          <div id="weeklyFilterLabelCol" class="filter-label-col">毎週の曜日・除外</div>
           <div class="filter-body-col">
+            <div id="availableModeHint" class="helper-note" style="display:none;margin-top:0;margin-bottom:8px;">
+              ご自身の終日勤務日を自動で除いた「勤務可能な日・空き時間帯」から検索します。曜日・祝日・年末年始・時間帯でさらに絞り込めます。
+            </div>
             <div id="dowSelectorArea" class="dow-area"></div>
             <div class="weekly-exclude-row">
+              <label class="chip-check" id="onlyHolidayLabel" style="display:none;">
+                <input id="onlyHolidayChk" type="checkbox" onchange="SearchFilter.onHolidayModeCheck('only')">
+                <span>祝日のみ表示</span>
+              </label>
               <label class="chip-check">
-                <input id="excludeHolidayChk" type="checkbox" onchange="SearchFilter.onFilterChange()">
+                <input id="excludeHolidayChk" type="checkbox" onchange="SearchFilter.onHolidayModeCheck('exclude')">
                 <span>祝日を除外する</span>
               </label>
+              <label id="onlyYearEndLabel" class="chip-check" style="display:none;">
+                <input id="onlyYearEndChk" type="checkbox" onchange="SearchFilter.onYearEndModeCheck('only')">
+                <span>年末年始（12/29〜1/3）のみ表示</span>
+              </label>
               <label id="excludeYearEndLabel" class="chip-check" style="display:none;">
-                <input id="excludeYearEndChk" type="checkbox" onchange="SearchFilter.onFilterChange()">
+                <input id="excludeYearEndChk" type="checkbox" onchange="SearchFilter.onYearEndModeCheck('exclude')">
                 <span>年末年始（12/29〜1/3）を除外する</span>
               </label>
               <button type="button" class="link-reset" onclick="SearchFilter.clearDates()">クリア</button>
@@ -110,11 +123,11 @@
           <div class="filter-label-col">勤務地</div>
           <div class="filter-body-col">
             <div id="prefFilterChips" class="chip-group"></div>
-            <div class="base-select-row">
-              <button type="button" class="btn-outline-sm" onclick="SearchFilter.toggleBasePicker()">
-                <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 17s5.5-4.7 5.5-9.5a5.5 5.5 0 1 0-11 0C4.5 12.3 10 17 10 17z"/><circle cx="10" cy="7.5" r="2"/></svg>拠点を選択・絞り込み
+            <div id="baseSelectRow" class="base-select-row" style="margin-top:8px;">
+              <button type="button" id="basePickerToggleBtn" class="btn-outline-sm" style="display:none;" onclick="SearchFilter.toggleBasePicker()">
+                <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 17s5.5-4.7 5.5-9.5a5.5 5.5 0 1 0-11 0C4.5 12.3 10 17 10 17z"/><circle cx="10" cy="7.5" r="2"/></svg>拠点を個別選択・開閉
               </button>
-              <span id="selectedBasesSummary" class="filter-summary-text">勤務地（都道府県）を選ぶと拠点が表示されます</span>
+              <span id="selectedBasesSummary" class="filter-summary-text">都道府県をクリックすると該当エリアの拠点が表示されます</span>
             </div>
             <div id="basePickerDrawer" class="base-drawer" style="display:none;"></div>
           </div>
@@ -131,7 +144,7 @@
             <div class="toggle-group">
               <label class="switch-label"><input id="toggleNewOpen" type="checkbox" onchange="SearchFilter.onFilterChange()"><span>新規開院のみ</span></label>
               <label class="switch-label"><input id="toggleFullDay" type="checkbox" onchange="SearchFilter.onFilterChange()"><span>終日枠ありのみ</span></label>
-              <label class="switch-label"><input id="toggleHighWage" type="checkbox" onchange="SearchFilter.onFilterChange()"><span>高時給</span></label>
+              <label id="highWageToggleLabel" class="switch-label"><input id="toggleHighWage" type="checkbox" onchange="SearchFilter.onFilterChange()"><span>高時給</span></label>
             </div>
           </div>
         </div>
@@ -148,58 +161,45 @@
       </div>
 
       <div class="results-toolbar">
-        <div class="view-mode-tabs" role="tablist" aria-label="表示形式">
-          <button type="button" id="viewTabCal" class="view-mode-btn active" onclick="SearchTabs.setViewMode('calendar')">
-            <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12.5" rx="2"/><path d="M3 8.5h14M7 3v3M13 3v3" stroke-linecap="round"/></svg>日程・カレンダー
-          </button>
-          <button type="button" id="viewTabWeekly" class="view-mode-btn" onclick="SearchTabs.setViewMode('weekly')">
-            <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6.5h12M4 10.5h12M4 14.5h8" stroke-linecap="round"/></svg>毎週・曜日指定
-          </button>
-          <button type="button" id="viewTabBase" class="view-mode-btn" onclick="SearchTabs.setViewMode('base')">
-            <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 17s5.5-4.7 5.5-9.5a5.5 5.5 0 1 0-11 0C4.5 12.3 10 17 10 17z"/><circle cx="10" cy="7.5" r="2"/></svg>勤務地・拠点
-          </button>
-        </div>
-
         <div class="sort-controls">
           <span class="sort-label">並び替え：</span>
-          <select id="sortFieldSelect" class="sort-select" onchange="SearchFilter.onSortChange()">
+          <select id="sortFieldSelect" class="select-input" onchange="SearchFilter.onSortChange()">
             <option value="date">日付順</option>
+            <option value="dow">曜日順</option>
+            <option value="holiday">祝日・年末年始順</option>
             <option value="time">時間帯順</option>
             <option value="wage">時給・日給順</option>
             <option value="base">拠点名順</option>
             <option value="pref">勤務地順</option>
             <option value="distance">自宅・最寄り駅からの距離順</option>
           </select>
-          <button type="button" id="sortDirBtn" class="sort-dir-btn" onclick="SearchFilter.toggleSortDir()">昇順</button>
+          <button type="button" id="sortDirBtn" class="btn-secondary sm-btn" onclick="SearchFilter.toggleSortDir()">昇順</button>
         </div>
       </div>
 
-      <div id="distanceOriginBar" class="distance-origin-bar" style="display:none;">
-        <div class="distance-input-wrap">
-          <input id="distanceOriginInput" type="text" class="text-input" placeholder="自宅住所または最寄り駅を入力（例：東京駅、葛西駅）">
-          <button type="button" class="btn-outline-sm" onclick="SearchFilter.applyDistanceSort()">距離を計算して並べる</button>
-        </div>
+      <div id="distanceInputBox" class="card-panel" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px;">
+        <input id="originQueryInput" type="text" class="text-input sm-input" style="flex:1;min-width:240px;" placeholder="郵便番号（例: 125-0061）または最寄駅（例: 東京駅、国立駅）">
+        <button type="button" class="btn-outline-sm" onclick="SearchFilter.applyDistanceSort()">距離を計算して並べる</button>
         <span id="distanceStatusText" class="helper-inline"></span>
       </div>
 
-      <div id="weeklyActionBar" class="weekly-action-bar" style="display:none;"></div>
-      <div id="slotCardsContainer"></div>
-      <div id="loadMoreArea" class="load-more-area" style="display:none;">
-        <button type="button" class="btn-secondary" onclick="SearchCards.showMore()">さらに表示する</button>
+      <div id="slotCardsContainer" class="cards-grid"></div>
+      <div class="pagination-bar">
+        <button type="button" id="loadMoreBtn" class="btn-secondary" style="display:none;" onclick="SearchCards.loadMore()">さらに表示する</button>
       </div>
     </div>
 
     <aside class="search-side-col">
-      <div class="side-cart-card">
+      <div class="side-cart-card card-panel">
         <div class="side-cart-head">
-          <h2>選択中の希望枠</h2>
+          <h2 class="section-title" style="margin:0;">選択中の希望枠</h2>
           <button type="button" class="link-reset" onclick="CartView.clearAll()">リセット</button>
         </div>
         <div id="sideCartMonths" class="side-month-list"></div>
         <div id="sideCartItems" class="side-cart-items"></div>
-        <div class="side-cart-actions">
-          <button type="button" class="btn-secondary block-btn" onclick="CartView.saveDraftNow()">一時保存</button>
-          <button type="button" id="sideGoConfirmBtn" class="btn-primary block-btn" onclick="App.switchStep('confirm')">確認画面へ進む</button>
+        <div class="side-cart-actions" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+          <button type="button" class="btn-secondary" onclick="CartView.saveDraftNow()">一時保存</button>
+          <button type="button" id="sideGoConfirmBtn" class="btn-primary" onclick="App.switchStep('confirm')">確認画面へ進む</button>
         </div>
       </div>
     </aside>

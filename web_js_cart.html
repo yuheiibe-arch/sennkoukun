@@ -1,5 +1,19 @@
 <script>
 const CartView = (() => {
+  function isFullTime() {
+    if (typeof CartState !== 'undefined' && typeof CartState.isFullTimeDoctor === 'function') {
+      return CartState.isFullTimeDoctor();
+    }
+    return Boolean(App.state && App.state.doctor && App.state.doctor.isFullTime);
+  }
+
+  function shouldShowWage() {
+    if (typeof CartState !== 'undefined' && typeof CartState.shouldShowWage === 'function') {
+      return CartState.shouldShowWage();
+    }
+    return !isFullTime();
+  }
+
   function isSelected(cardId, optionId) {
     return CartState.isSelected(cardId, optionId);
   }
@@ -10,13 +24,15 @@ const CartView = (() => {
 
   function addOptionSilent(cardId, optionId) {
     if (isSelected(cardId, optionId)) return false;
-    const card = App.state.cards.find(c => c.cardId === cardId);
+    const card = (App.state.cards || []).find(c => c.cardId === cardId);
     if (!card) return false;
     const opt = (card.options || []).find(o => o.id === optionId);
     if (!opt || opt.available === false) return false;
 
     const blk = isOptionBlocked(card.ymd, opt.startHour, opt.endHour, cardId, optionId, card.baseKey);
     if (blk.blocked) return false;
+
+    const showWage = shouldShowWage();
 
     App.state.cart.push({
       cardId: card.cardId,
@@ -31,16 +47,16 @@ const CartView = (() => {
       startHour: opt.startHour,
       endHour: opt.endHour,
       hours: opt.hours,
-      dailyWage: opt.dailyWage,
-      dailyLabel: opt.dailyLabel,
-      isProvisional: opt.isProvisional
+      dailyWage: showWage ? opt.dailyWage : null,
+      dailyLabel: showWage ? (opt.dailyLabel || '') : '',
+      isProvisional: Boolean(opt.isProvisional)
     });
     return true;
   }
 
   function selectOption(cardId, optionId) {
     if (isSelected(cardId, optionId)) return;
-    const card = App.state.cards.find(c => c.cardId === cardId);
+    const card = (App.state.cards || []).find(c => c.cardId === cardId);
     if (!card) return;
     const opt = (card.options || []).find(o => o.id === optionId);
     if (!opt || opt.available === false) return;
@@ -87,6 +103,38 @@ const CartView = (() => {
     if (App.state.step === 'confirm') CartConfirm.render();
   }
 
+  function goToMyPageForCancel() {
+    if (typeof MyPageView !== 'undefined' && typeof MyPageView.open === 'function') {
+      MyPageView.open();
+      return;
+    }
+    if (typeof App !== 'undefined' && typeof App.openMyPage === 'function') {
+      App.openMyPage();
+      return;
+    }
+    const navBtns = Array.from(document.querySelectorAll('button, a'));
+    const myPageBtn = navBtns.find(el => /マイページ/.test(el.textContent || '') && !el.classList.contains('cart-cancel-nav-link'));
+    if (myPageBtn) {
+      myPageBtn.click();
+      return;
+    }
+    if (typeof App !== 'undefined' && typeof App.switchStep === 'function') {
+      App.switchStep('mypage');
+    }
+  }
+
+  function syncResetButtons() {
+    const hasCart = App.state.cart.length > 0;
+    const btns = document.querySelectorAll('[onclick*="CartView.clearAll"]');
+    btns.forEach(btn => {
+      btn.style.display = hasCart ? '' : 'none';
+      btn.disabled = !hasCart;
+      if (hasCart) {
+        btn.textContent = '今回選択分をすべて解除';
+      }
+    });
+  }
+
   function returnToSearch() {
     App.switchStep('search');
     SearchFilter.renderAll();
@@ -99,48 +147,102 @@ const CartView = (() => {
   }
 
   function renderSidebar(proj) {
+    const fullTime = isFullTime();
+    const showWage = shouldShowWage();
     const badge = document.getElementById('sidebarCountBadge');
-    const metersEl = document.getElementById('sidebarMeters');
-    const listEl = document.getElementById('sidebarCartList');
-    const goBtn = document.getElementById('sidebarGoConfirmBtn');
+    const metersEl = document.getElementById('sideCartMonths') || document.getElementById('sidebarMeters');
+    const listEl = document.getElementById('sideCartItems') || document.getElementById('sidebarCartList');
+    const goBtns = [
+      document.getElementById('sideGoConfirmBtn'),
+      document.getElementById('sidebarGoConfirmBtn')
+    ].filter(Boolean);
     const canGo = App.state.cart.length > 0 && !App.state.stopAccept && App.state.period && App.state.period.isOpen;
 
     if (badge) badge.textContent = `${App.state.cart.length} 件`;
-    if (goBtn) goBtn.disabled = !canGo;
+    goBtns.forEach(btn => { btn.disabled = !canGo; });
+    syncResetButtons();
+
+    const activeMonths = (proj || []).filter(m => (m.confirmed + m.pending + m.cart) > 0);
+    const hasSubmitted = activeMonths.some(m => (m.confirmed + m.pending) > 0);
 
     if (metersEl) {
-      metersEl.innerHTML = proj.length === 0
-        ? ''
-        : proj.map(m => {
-            const total = m.confirmed + m.pending + m.cart;
-            const isOver = total > m.limit;
-            const wageTxt = m.hasWage ? `目安月給：${App.fmtYen(m.cartWage)}円` : '';
-            return `<div class="sidebar-meter-box ${isOver ? 'over' : ''}">
-              <div><strong>${App.esc(m.label)}</strong>：合計${total}時間 ／ 上限${m.limit}時間</div>
-              ${wageTxt ? `<div class="sidebar-meter-wage">${App.esc(wageTxt)}</div>` : ''}
-            </div>`;
-          }).join('');
+      if (activeMonths.length === 0) {
+        metersEl.innerHTML = '';
+      } else if (fullTime) {
+        const cardsHtml = activeMonths.map(m => {
+          const submitted = (m.confirmed || 0) + (m.pending || 0);
+          const cartH = m.cart || 0;
+          const extra = submitted + cartH;
+          const total = Number(m.ownHours || 0) + extra;
+          const borderStyle = cartH > 0 ? 'border:1px solid #CBD5E1;border-left:4px solid #BE123C;background:#FFFBFB;' : 'border:1px solid #E2E8F0;background:#F8FAFC;';
+          return `<div class="sidebar-meter-box" style="margin-bottom:6px;padding:7px 10px;border-radius:8px;font-size:12px;${borderStyle}">
+            <div><strong>${App.esc(m.label)}</strong>：所定休出 ${extra}時間</div>
+            <div style="font-size:11px;color:#475569;margin-top:2px;">内訳：応募済 ${submitted}時間 ＋ 今回選択 ${cartH}時間</div>
+            <div style="font-size:11px;color:#64748B;">通常勤務 ${m.ownHours || 0}時間と合算：計 ${total}時間</div>
+          </div>`;
+        }).join('');
+
+        const cancelGuideHtml = hasSubmitted
+          ? `<div style="margin:6px 0 8px;padding:7px 9px;border-radius:8px;background:#F8FAFC;border:1px dashed #CBD5E1;font-size:11px;color:#475569;line-height:1.5;">
+              ※応募済みの枠を取り消す場合は、<button type="button" class="link-small cart-cancel-nav-link" style="padding:0;font-size:11px;font-weight:700;color:#BE123C;text-decoration:underline;background:none;border:none;cursor:pointer;" onclick="CartView.goToMyPageForCancel()">マイページ（キャンセル申請）</button>からお手続きください。
+            </div>`
+          : '';
+
+        metersEl.innerHTML = cardsHtml + cancelGuideHtml;
+      } else {
+        const cardsHtml = activeMonths.map(m => {
+          const submitted = (m.confirmed || 0) + (m.pending || 0);
+          const cartH = m.cart || 0;
+          const total = submitted + cartH;
+          const isOver = total > m.limit;
+          const wageTxt = (showWage && m.hasWage && cartH > 0) ? `今回選択分の目安：${App.fmtYen(m.cartWage)}円` : '';
+          const boxStyle = isOver
+            ? 'border:1px solid #FDA4AF;border-left:4px solid #E11D48;background:#FFF1F2;'
+            : cartH > 0
+              ? 'border:1px solid #CBD5E1;border-left:4px solid #BE123C;background:#FFFFFF;'
+              : 'border:1px solid #E2E8F0;background:#F8FAFC;';
+
+          return `<div class="sidebar-meter-box ${isOver ? 'over' : ''}" style="margin-bottom:6px;padding:7px 10px;border-radius:8px;font-size:12px;${boxStyle}">
+            <div><strong>${App.esc(m.label)}</strong>：合計${total}時間 ／ 上限${m.limit}時間</div>
+            <div style="font-size:11px;color:#475569;margin-top:2px;">内訳：応募済 ${submitted}時間 ＋ <strong style="color:${cartH > 0 ? '#BE123C' : '#64748B'};">今回選択 ${cartH}時間</strong></div>
+            ${wageTxt ? `<div class="sidebar-meter-wage" style="color:#9D174D;font-weight:700;margin-top:3px;">${App.esc(wageTxt)}</div>` : ''}
+          </div>`;
+        }).join('');
+
+        const cancelGuideHtml = hasSubmitted
+          ? `<div style="margin:6px 0 8px;padding:7px 9px;border-radius:8px;background:#F8FAFC;border:1px dashed #CBD5E1;font-size:11px;color:#475569;line-height:1.5;">
+              ※応募済みの枠を取り消す場合は、<button type="button" class="link-small cart-cancel-nav-link" style="padding:0;font-size:11px;font-weight:700;color:#BE123C;text-decoration:underline;background:none;border:none;cursor:pointer;" onclick="CartView.goToMyPageForCancel()">マイページ（キャンセル申請）</button>からお手続きください。
+            </div>`
+          : '';
+
+        metersEl.innerHTML = cardsHtml + cancelGuideHtml;
+      }
     }
 
     if (listEl) {
       if (App.state.cart.length === 0) {
-        listEl.innerHTML = '<div class="helper-inline">まだ枠が選択されていません。気になる時間枠を押すとここに追加されます。</div>';
+        listEl.innerHTML = '<div class="helper-inline" style="margin:8px 0;">今回新しく選択した枠はまだありません。気になる時間枠を押すとここに追加されます。</div>';
       } else {
-        listEl.innerHTML = App.state.cart.map((it, idx) =>
-          `<div class="sidebar-item-row is-selected-item">
+        listEl.innerHTML = App.state.cart.map((it, idx) => {
+          const wageRow = (showWage && it.dailyLabel)
+            ? `<div class="sidebar-item-wage" style="font-size:11px;color:#475569;">${App.esc(it.dailyLabel)}</div>`
+            : '';
+          return `<div class="sidebar-item-row is-selected-item" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;margin-top:6px;border:1px solid #CBD5E1;border-radius:8px;">
             <div class="sidebar-item-main">
-              <div class="sidebar-item-date">${App.esc(it.ymd)}（${App.esc(it.dowJa)}）</div>
-              <div class="sidebar-item-base">【${App.esc(it.displayName)}】 ${App.esc(it.optionLabel)}（${it.hours}時間）</div>
-              <div class="sidebar-item-wage">${App.esc(it.dailyLabel)}</div>
+              <div class="sidebar-item-date" style="font-size:12px;font-weight:700;">${App.esc(it.ymd)}（${App.esc(it.dowJa)}）</div>
+              <div class="sidebar-item-base" style="font-size:12px;">【${App.esc(it.displayName)}】 ${App.esc(it.optionLabel)}（${it.hours}時間）</div>
+              ${wageRow}
             </div>
             <button type="button" class="btn-ghost-sm danger" onclick="CartView.removeAt(${idx})">解除</button>
-          </div>`
-        ).join('');
+          </div>`;
+        }).join('');
       }
     }
   }
 
   function renderFloatingCart() {
+    const fullTime = isFullTime();
+    const showWage = shouldShowWage();
     const totalHours = App.state.cart.reduce((s, it) => s + Number(it.hours || 0), 0);
     const canGo = App.state.cart.length > 0 && !App.state.stopAccept && App.state.period && App.state.period.isOpen;
 
@@ -152,35 +254,51 @@ const CartView = (() => {
     if (goBtn) goBtn.disabled = !canGo;
 
     const allProj = CartState.calcMonthlyProjection();
-    const overMonths = allProj.filter(m => (m.confirmed + m.pending + m.cart) > m.limit);
     const metersEl = document.getElementById('cartMonthMeters');
     if (metersEl) {
-      metersEl.innerHTML = overMonths.length > 0
-        ? `<span class="sp-cart-over-badge">上限超過注意：${overMonths.map(m => m.label).join('・')}</span>`
-        : '';
+      if (fullTime) {
+        metersEl.innerHTML = '';
+      } else {
+        const overMonths = allProj.filter(m => (m.confirmed + m.pending + m.cart) > m.limit);
+        metersEl.innerHTML = overMonths.length > 0
+          ? `<span class="sp-cart-over-badge">上限超過注意：${overMonths.map(m => m.label).join('・')}</span>`
+          : '';
+      }
     }
 
     const drawer = document.getElementById('cartDrawer');
     if (drawer) {
-      const monthSummaryHtml = allProj.length > 0
+      const activeProj = allProj.filter(m => (m.confirmed + m.pending + m.cart) > 0);
+      const hasSubmitted = activeProj.some(m => (m.confirmed + m.pending) > 0);
+      const monthSummaryHtml = activeProj.length > 0
         ? `<div class="cart-meters" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid #E2E8F0;">` +
-            allProj.map(m => {
-              const total = m.confirmed + m.pending + m.cart;
-              const isOver = total > m.limit;
-              const wagePart = m.hasWage ? ` ／ 目安 ${App.fmtYen(m.cartWage)}円` : '';
-              return `<span class="meter-chip ${isOver ? 'over' : ''}">${App.esc(m.label)}：合計${total}時間（上限${m.limit}時間）${wagePart}</span>`;
+            activeProj.map(m => {
+              const submitted = (m.confirmed || 0) + (m.pending || 0);
+              const cartH = m.cart || 0;
+              const extra = submitted + cartH;
+              if (fullTime) {
+                const total = Number(m.ownHours || 0) + extra;
+                return `<span class="meter-chip">${App.esc(m.label)}：所定休出 ${extra}h（応募済${submitted}h＋今回${cartH}h／通常と計${total}h）</span>`;
+              }
+              const isOver = extra > m.limit;
+              const wagePart = (showWage && m.hasWage && cartH > 0) ? ` ／ 今回目安 ${App.fmtYen(m.cartWage)}円` : '';
+              return `<span class="meter-chip ${isOver ? 'over' : ''}">${App.esc(m.label)}：計${extra}h（応募済${submitted}h＋今回${cartH}h／上限${m.limit}h）${wagePart}</span>`;
             }).join('') +
-          `</div>`
+          `</div>` +
+          (hasSubmitted
+            ? `<div style="margin-bottom:8px;font-size:11px;color:#475569;">※応募済みの取消は <button type="button" class="link-small cart-cancel-nav-link" style="padding:0;font-size:11px;font-weight:700;color:#BE123C;text-decoration:underline;background:none;border:none;cursor:pointer;" onclick="CartView.goToMyPageForCancel()">マイページ（キャンセル申請）</button> からお手続きください。</div>`
+            : '')
         : '';
 
       const itemsHtml = App.state.cart.length === 0
-        ? '<div class="helper-inline">選択中の枠はありません。</div>'
-        : App.state.cart.map((it, idx) =>
-            `<div class="cart-item-row">
-              <span><strong>${App.esc(it.ymd)}（${App.esc(it.dowJa)}）</strong> 【${App.esc(it.displayName)}】 ${App.esc(it.optionLabel)}（${it.hours}時間）／ ${App.esc(it.dailyLabel)}</span>
+        ? '<div class="helper-inline">今回新しく選択した枠はありません。</div>'
+        : App.state.cart.map((it, idx) => {
+            const wageSuffix = (showWage && it.dailyLabel) ? ` ／ ${App.esc(it.dailyLabel)}` : '';
+            return `<div class="cart-item-row">
+              <span><strong>${App.esc(it.ymd)}（${App.esc(it.dowJa)}）</strong> 【${App.esc(it.displayName)}】 ${App.esc(it.optionLabel)}（${it.hours}時間）${wageSuffix}</span>
               <button type="button" class="link-small" onclick="CartView.removeAt(${idx})">選択解除</button>
-            </div>`
-          ).join('');
+            </div>`;
+          }).join('');
 
       drawer.innerHTML = monthSummaryHtml + itemsHtml;
     }
@@ -201,8 +319,20 @@ const CartView = (() => {
     saveDraftNow: CartState.saveDraftNow,
     restoreDraftIfAvailable: CartState.restoreDraftIfAvailable,
     calcMonthlyProjection: CartState.calcMonthlyProjection,
-    isSelected, isOptionBlocked, addOptionSilent, selectOption, toggleOption, removeAt, clearAllCart,
-    returnToSearch, toggleDrawer, renderFloatingCart, renderConfirm, submitAll
+    isSelected,
+    isOptionBlocked,
+    addOptionSilent,
+    selectOption,
+    toggleOption,
+    removeAt,
+    clearAllCart,
+    clearAll: clearAllCart,
+    goToMyPageForCancel,
+    returnToSearch,
+    toggleDrawer,
+    renderFloatingCart,
+    renderConfirm,
+    submitAll
   };
 })();
 </script>

@@ -1,200 +1,159 @@
 <script>
 const SearchWageFilter = (() => {
-  const DEFAULT_HOURLY_STEP = 1000;
+  const BLOCK_ID = 'wageConditionFilterBlock';
+  let minHourlySelected = 0;
 
-  function getCardHourlyBounds(card) {
-    const minW = Number(card.minHourlyWage);
-    const maxW = Number(card.maxHourlyWage);
-    const singleW = Number(card.hourlyWage);
-    let lo = !isNaN(minW) && minW > 0 ? minW : (!isNaN(singleW) && singleW > 0 ? singleW : null);
-    let hi = !isNaN(maxW) && maxW > 0 ? maxW : lo;
-
-    if (Array.isArray(card.options)) {
-      card.options.forEach(opt => {
-        if (opt && opt.available === false) return;
-        const hrs = Number(opt.hours);
-        const dw = Number(opt.dailyWage);
-        if (!isNaN(dw) && dw > 0 && !isNaN(hrs) && hrs > 0) {
-          const est = Math.round(dw / hrs);
-          lo = lo === null ? est : Math.min(lo, est);
-          hi = hi === null ? est : Math.max(hi, est);
-        }
-      });
+  function shouldShowWageSection() {
+    if (typeof CartState !== 'undefined' && typeof CartState.shouldShowWage === 'function') {
+      return CartState.shouldShowWage();
     }
-    return { lo, hi };
+    if (typeof App !== 'undefined' && App.state && App.state.doctor) {
+      if (App.state.doctor.isFullTime) return false;
+      if (App.state.doctor.showWage === false) return false;
+    }
+    if (typeof App !== 'undefined' && App.state && App.state.doctorWorkdayProfile) {
+      if (App.state.doctorWorkdayProfile.isFullTime || App.state.doctorWorkdayProfile.showWage === false) {
+        return false;
+      }
+    }
+    return true;
   }
 
-  function getHourlyRangeFromCards() {
-    const cards = App.state.cards || [];
-    let minVal = Infinity;
-    let maxVal = 0;
-    cards.forEach(c => {
-      if (c && c.showWage === false) return;
-      const { lo, hi } = getCardHourlyBounds(c || {});
-      if (lo !== null && lo < minVal) minVal = lo;
-      if (hi !== null && hi > maxVal) maxVal = hi;
+  function removeExistingWageBlocks() {
+    const byId = document.getElementById(BLOCK_ID);
+    if (byId) byId.remove();
+
+    document.querySelectorAll('#step-search .filter-block').forEach(blk => {
+      const lbl = blk.querySelector('.filter-label-col');
+      if (lbl && String(lbl.textContent || '').trim().indexOf('時給条件') !== -1) {
+        blk.remove();
+      }
     });
-    if (!isFinite(minVal) || maxVal <= 0) {
-      return { min: 10000, max: 30000, step: DEFAULT_HOURLY_STEP, hasData: false };
+  }
+
+  function computeWageBounds() {
+    const vals = [];
+    ((typeof App !== 'undefined' && App.state && App.state.cards) || []).forEach(c => {
+      if (!c) return;
+      [c.minHourlyWage, c.maxHourlyWage, c.hourlyWage].forEach(v => {
+        const n = Number(v);
+        if (!isNaN(n) && n > 0) vals.push(n);
+      });
+      (c.options || []).forEach(o => {
+        if (!o || o.available === false) return;
+        [o.hourlyWage, o.minHourly, o.maxHourly].forEach(v => {
+          const n = Number(v);
+          if (!isNaN(n) && n > 0) vals.push(n);
+        });
+      });
+    });
+    if (vals.length === 0) return null;
+    const min = Math.floor(Math.min.apply(null, vals) / 500) * 500;
+    const max = Math.ceil(Math.max.apply(null, vals) / 500) * 500;
+    return { min, max };
+  }
+
+  function syncVisibilityAndRender() {
+    if (!shouldShowWageSection()) {
+      minHourlySelected = 0;
+      removeExistingWageBlocks();
+      if (typeof SearchWagePopup !== 'undefined' && typeof SearchWagePopup.close === 'function') {
+        SearchWagePopup.close();
+      }
+      return;
     }
-    const floorMin = Math.floor(minVal / DEFAULT_HOURLY_STEP) * DEFAULT_HOURLY_STEP;
-    const ceilMax = Math.max(floorMin + DEFAULT_HOURLY_STEP, Math.ceil(maxVal / DEFAULT_HOURLY_STEP) * DEFAULT_HOURLY_STEP);
-    return { min: floorMin, max: ceilMax, step: DEFAULT_HOURLY_STEP, hasData: true };
-  }
 
-  function formatWageLabel(val) {
-    const n = Number(val);
-    if (!n || isNaN(n)) return '指定なし';
-    return `${App.fmtYen(n)}円以上`;
-  }
+    const footer = document.querySelector('#step-search .search-action-footer');
+    if (!footer) return;
 
-  function ensureWageFilterUI() {
-    if (document.getElementById('wageSliderWrap')) return;
-    const execFooter = document.querySelector('#step-search .search-action-footer');
-    const searchPanel = document.querySelector('#step-search .search-panel');
-    const targetParent = execFooter ? execFooter.parentElement : searchPanel;
-    if (!targetParent) return;
+    const bounds = computeWageBounds();
+    let block = document.getElementById(BLOCK_ID);
+    if (!block) {
+      block = document.createElement('div');
+      block.id = BLOCK_ID;
+      block.className = 'filter-block';
+      footer.parentNode.insertBefore(block, footer);
+    }
 
-    const block = document.createElement('div');
-    block.id = 'wageSliderWrap';
-    block.className = 'filter-block';
+    if (!bounds) {
+      block.innerHTML = `
+        <div class="filter-label-col">時給目安</div>
+        <div class="filter-body-col">
+          <div class="wage-sub-actions" style="margin-top:0;">
+            <span class="helper-inline">拠点・曜日ごとの時給目安を一覧でご確認いただけます。</span>
+            <button type="button" class="link-reset" onclick="SearchWagePopup.open()">時給一覧・ルールを確認</button>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    if (minHourlySelected < bounds.min || minHourlySelected > bounds.max) {
+      minHourlySelected = 0;
+    }
+    const sliderVal = minHourlySelected > 0 ? minHourlySelected : bounds.min;
+    const bubbleText = minHourlySelected > 0
+      ? `時給 ${minHourlySelected.toLocaleString('ja-JP')}円 以上`
+      : '指定なし（すべて）';
+
     block.innerHTML = `
       <div class="filter-label-col">時給条件</div>
       <div class="filter-body-col">
         <div class="wage-slider-row">
-          <span id="wageSliderBubble" class="wage-slider-bubble">指定なし</span>
-          <input id="minHourlyRangeInput" type="range" class="wage-range-input" min="0" max="0" step="1000" value="0"
-            aria-label="最低時給の指定" oninput="SearchWageFilter.onSliderInput(this.value)" onchange="SearchWageFilter.onSliderChange(this.value)">
-          <span id="wageSliderScaleText" class="filter-summary-text"></span>
+          <span id="wageSliderBubble" class="wage-slider-bubble">${bubbleText}</span>
+          <input id="wageMinRangeInput" type="range" class="wage-range-input"
+            min="${bounds.min}" max="${bounds.max}" step="500" value="${sliderVal}"
+            oninput="SearchWageFilter.onSliderInput(this.value)"
+            onchange="SearchWageFilter.onSliderCommit(this.value)">
+          <button type="button" class="link-reset" onclick="SearchWageFilter.reset()">指定解除</button>
         </div>
         <div class="wage-sub-actions">
           <span class="helper-inline">※表示可能な時給データをもとに絞り込みます。</span>
-          <button type="button" class="link-inline" onclick="SearchWagePopup.open()">時給一覧・ルールを確認</button>
+          <button type="button" class="link-reset" onclick="SearchWagePopup.open()">時給一覧・ルールを確認</button>
         </div>
       </div>
     `;
-
-    if (execFooter) targetParent.insertBefore(block, execFooter);
-    else targetParent.appendChild(block);
   }
 
-  function syncWageSlider(sfState) {
-    ensureWageFilterUI();
-    const slider = document.getElementById('minHourlyRangeInput');
+  function onSliderInput(val) {
+    const n = Number(val) || 0;
+    const bounds = computeWageBounds();
+    minHourlySelected = (bounds && n <= bounds.min) ? 0 : n;
     const bubble = document.getElementById('wageSliderBubble');
-    const scaleEl = document.getElementById('wageSliderScaleText');
-    if (!slider || !bubble) return;
-
-    const bounds = getHourlyRangeFromCards();
-    const curMin = Number((sfState && sfState.minHourlyWage) || 0);
-
-    if (!bounds.hasData) {
-      slider.min = 0;
-      slider.max = 0;
-      slider.step = DEFAULT_HOURLY_STEP;
-      slider.value = 0;
-      slider.disabled = true;
-      bubble.textContent = '時給データなし';
-      if (scaleEl) scaleEl.textContent = '（時給表示対象外または未設定）';
-      return;
-    }
-
-    slider.disabled = false;
-    slider.min = 0;
-    slider.max = bounds.max;
-    slider.step = bounds.step;
-    const clamped = curMin > 0 ? Math.min(bounds.max, Math.max(bounds.min, curMin)) : 0;
-    slider.value = clamped;
-    bubble.textContent = clamped > 0 ? formatWageLabel(clamped) : '指定なし';
-    if (scaleEl) {
-      scaleEl.textContent = `範囲：${App.fmtYen(bounds.min)}円〜${App.fmtYen(bounds.max)}円（${App.fmtYen(bounds.step)}円刻み）`;
+    if (bubble) {
+      bubble.textContent = minHourlySelected > 0
+        ? `時給 ${minHourlySelected.toLocaleString('ja-JP')}円 以上`
+        : '指定なし（すべて）';
     }
   }
 
-  function onSliderInput(rawVal) {
-    const v = Number(rawVal) || 0;
-    const bubble = document.getElementById('wageSliderBubble');
-    if (bubble) bubble.textContent = v > 0 ? formatWageLabel(v) : '指定なし';
-  }
-
-  function onSliderChange(rawVal) {
-    const v = Number(rawVal) || 0;
-    const sf = SearchFilter && SearchFilter.state;
-    if (!sf) return;
-    sf.minHourlyWage = v;
-    sf.searchExecuted = true;
-    SearchSummary.render(sf);
-    SearchCards.render(true);
-  }
-
-  function matchesMinHourly(card, minHourlyWage) {
-    const req = Number(minHourlyWage || 0);
-    if (!req || req <= 0) return true;
-    if (!card || card.showWage === false) return false;
-    const { lo, hi } = getCardHourlyBounds(card);
-    const effectiveMax = hi !== null ? hi : lo;
-    if (effectiveMax === null) return false;
-    return effectiveMax >= req;
-  }
-
-  function install() {
-    if (typeof SearchQuery !== 'undefined' && !SearchQuery.__wagePatched) {
-      const origGetMatchingRows = SearchQuery.getMatchingRows;
-      SearchQuery.getMatchingRows = function(sfState, optionsOpt) {
-        const baseRows = origGetMatchingRows.call(SearchQuery, sfState, optionsOpt);
-        const minW = Number((sfState && sfState.minHourlyWage) || 0);
-        if (!minW || minW <= 0) return baseRows;
-        return baseRows.filter(({ card }) => matchesMinHourly(card, minW));
-      };
-      SearchQuery.__wagePatched = true;
-    }
-
-    if (typeof SearchSummary !== 'undefined' && !SearchSummary.__wagePatched) {
-      const origRender = SearchSummary.render;
-      SearchSummary.render = function(sfState) {
-        origRender.call(SearchSummary, sfState);
-        const el = document.getElementById('searchCriteriaSummary');
-        const minW = Number((sfState && sfState.minHourlyWage) || 0);
-        if (el && minW > 0) {
-          const cur = el.textContent || '';
-          const addText = `最低時給：${App.fmtYen(minW)}円以上`;
-          if (cur.indexOf('条件未選択') !== -1) {
-            el.textContent = `選択中条件：${addText}`;
-          } else if (cur.indexOf(addText) === -1) {
-            el.textContent = `${cur} ／ ${addText}`;
-          }
-        }
-      };
-      SearchSummary.__wagePatched = true;
-    }
-
-    if (typeof SearchFilter !== 'undefined' && !SearchFilter.__wagePatched) {
-      if (SearchFilter.state && SearchFilter.state.minHourlyWage === undefined) {
-        SearchFilter.state.minHourlyWage = 0;
-      }
-      const origRenderAll = SearchFilter.renderAll;
-      SearchFilter.renderAll = function() {
-        origRenderAll.call(SearchFilter);
-        syncWageSlider(SearchFilter.state);
-      };
-      const origResetAll = SearchFilter.resetAll;
-      SearchFilter.resetAll = function() {
-        if (SearchFilter.state) SearchFilter.state.minHourlyWage = 0;
-        origResetAll.call(SearchFilter);
-        syncWageSlider(SearchFilter.state);
-      };
-      SearchFilter.__wagePatched = true;
+  function onSliderCommit(val) {
+    onSliderInput(val);
+    if (typeof SearchFilter !== 'undefined' && typeof SearchFilter.onFilterChange === 'function') {
+      SearchFilter.onFilterChange();
     }
   }
 
-  window.addEventListener('DOMContentLoaded', install);
+  function reset() {
+    minHourlySelected = 0;
+    syncVisibilityAndRender();
+    if (typeof SearchFilter !== 'undefined' && typeof SearchFilter.onFilterChange === 'function') {
+      SearchFilter.onFilterChange();
+    }
+  }
+
+  function getMinHourly() {
+    return shouldShowWageSection() ? minHourlySelected : 0;
+  }
 
   return {
-    getCardHourlyBounds,
-    syncWageSlider,
+    shouldShowWageSection,
+    syncVisibilityAndRender,
+    removeExistingWageBlocks,
     onSliderInput,
-    onSliderChange,
-    install
+    onSliderCommit,
+    reset,
+    getMinHourly
   };
 })();
 </script>

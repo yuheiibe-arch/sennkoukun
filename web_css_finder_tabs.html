@@ -1,0 +1,119 @@
+<style>
+  /* 探し方モード切替バー：カード型セグメントタブ＋右端祝日ボタンを1行で美しく配置 */
+  .entry-finder-bar {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 10px !important;
+    padding: 10px 14px !important;
+    background: #F8FAFC !important;
+    border-bottom: 1px solid #E2E8F0 !important;
+    flex-wrap: nowrap !important;
+  }
+  .entry-finder-tabs {
+    display: flex !important;
+    flex: 1 1 auto !important;
+    gap: 8px !important;
+    flex-wrap: nowrap !important;
+    min-width: 0;
+  }
+  .finder-tab-btn {
+    position: relative;
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    width: auto !important;
+    display: grid !important;
+    grid-template-columns: 20px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    column-gap: 8px !important;
+    row-gap: 2px !important;
+    align-items: center !important;
+    text-align: left !important;
+    padding: 9px 12px !important;
+    border-radius: 10px !important;
+    border: 1.5px solid #CBD5E1 !important;
+    background: #FFFFFF !important;
+    color: #334155 !important;
+    cursor: pointer;
+    transition: all 0.16s ease;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+  .finder-tab-btn:hover:not(.active) {
+    border-color: #94A3B8 !important;
+    background: #FFFFFF !important;
+    transform: translateY(-1px);
+    box-shadow: 0 3px 8px rgba(15, 23, 42, 0.07);
+  }
+  .finder-tab-btn .btn-ico {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    width: 19px !important;
+    height: 19px !important;
+    color: #64748B;
+    flex-shrink: 0;
+  }
+  .finder-tab-btn strong {
+    grid-column: 2;
+    grid-row: 1;
+    font-size: 13px !important;
+    font-weight: 800 !important;
+    color: #0F172A;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .finder-tab-btn span {
+    grid-column: 2;
+    grid-row: 2;
+    font-size: 11px !important;
+    font-weight: 500;
+    color: #64748B;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .finder-tab-btn.active {
+    background: #FFF1F5 !important;
+    border: 2px solid var(--primary, #D9044B) !important;
+    box-shadow: 0 3px 10px rgba(217, 4, 75, 0.12) !important;
+  }
+  .finder-tab-btn.active .btn-ico,
+  .finder-tab-btn.active strong {
+    color: var(--primary, #D9044B) !important;
+  }
+  .finder-tab-btn.active span {
+    color: #9D174D !important;
+    font-weight: 600;
+  }
+  .entry-finder-bar > .btn-outline-sm {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    background: #FFFFFF;
+    padding: 8px 12px;
+    border-radius: 999px;
+    font-weight: 700;
+  }
+
+  @media (max-width: 860px) {
+    .entry-finder-bar { flex-wrap: wrap !important; justify-content: flex-end !important; }
+    .entry-finder-tabs { width: 100%; flex-wrap: wrap !important; }
+    .finder-tab-btn { flex: 1 1 100% !important; }
+  }
+  body.force-sp .entry-finder-bar { flex-wrap: wrap !important; justify-content: flex-end !important; }
+  body.force-sp .entry-finder-tabs { width: 100%; flex-wrap: wrap !important; }
+  body.force-sp .finder-tab-btn { flex: 1 1 100% !important; }
+
+  /* 並び替えツールバー */
+  .results-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin: 12px 0;
+  }
+  .sort-controls { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .sort-label { font-size: 13px; font-weight: 700; color: #334155; }
+</style>

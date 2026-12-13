@@ -1,0 +1,150 @@
+<script>
+const SearchRoleUI = (() => {
+  function isFullTimeDoctor() {
+    if (typeof CartState !== 'undefined' && typeof CartState.isFullTimeDoctor === 'function') {
+      return CartState.isFullTimeDoctor();
+    }
+    return Boolean(App.state && App.state.doctor && App.state.doctor.isFullTime);
+  }
+
+  function isExistingWorker() {
+    if (typeof CartState !== 'undefined' && typeof CartState.isExistingWorker === 'function') {
+      return CartState.isExistingWorker();
+    }
+    const doc = App.state && App.state.doctor;
+    if (doc && (doc.isFullTime || doc.isPartTime || doc.isExistingWorker)) return true;
+    const hasCommits = Boolean(App.state && App.state.myPage && Array.isArray(App.state.myPage.activeCommitments) && App.state.myPage.activeCommitments.length > 0);
+    const hasCart = Boolean(App.state && Array.isArray(App.state.cart) && App.state.cart.length > 0);
+    return hasCommits || hasCart;
+  }
+
+  function syncDoctorRoleUI(sfState) {
+    const fullTime = isFullTimeDoctor();
+    const existing = isExistingWorker();
+
+    // 1. 常勤・定期非常勤、または既に選択/応募枠がある医師のみ「勤務できる日から探す」を表示
+    const tabAvail = document.getElementById('finderTabAvailable');
+    if (tabAvail) {
+      tabAvail.style.display = existing ? 'inline-flex' : 'none';
+      if (!existing && sfState && sfState.finderMode === 'available') {
+        sfState.finderMode = 'cal';
+      }
+    }
+
+    // 2. 常勤の場合は「時給・日給順」ソート自体を生成せず、「高時給」トグルも非表示
+    const sel = document.getElementById('sortFieldSelect');
+    if (sel && sfState) {
+      const currentVal = sfState.sortField;
+      const baseOptions = [
+        { value: 'date', label: '日付順' },
+        { value: 'dow', label: '曜日順' },
+        { value: 'holiday', label: '祝日・年末年始順' },
+        { value: 'time', label: '時間帯順' }
+      ];
+      if (!fullTime) {
+        baseOptions.push({ value: 'wage', label: '時給・日給順' });
+      }
+      baseOptions.push(
+        { value: 'base', label: '拠点名順' },
+        { value: 'pref', label: '勤務地順' },
+        { value: 'distance', label: '自宅・最寄り駅からの距離順' }
+      );
+
+      sel.innerHTML = baseOptions.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
+      if (fullTime && currentVal === 'wage') {
+        sfState.sortField = 'date';
+        sel.value = 'date';
+      } else if (baseOptions.some(o => o.value === currentVal)) {
+        sel.value = currentVal;
+      }
+    }
+
+    const highWageLbl = document.getElementById('highWageToggleLabel');
+    const highWageChk = document.getElementById('toggleHighWage');
+    if (highWageLbl) highWageLbl.style.display = fullTime ? 'none' : 'inline-flex';
+    if (fullTime && highWageChk) highWageChk.checked = false;
+
+    // 3. 常勤の場合は「時給条件」行および時給一覧ポップアップを完全に除去・遮断
+    if (typeof SearchWageFilter !== 'undefined' && typeof SearchWageFilter.syncVisibilityAndRender === 'function') {
+      SearchWageFilter.syncVisibilityAndRender();
+    } else if (fullTime) {
+      document.querySelectorAll('#step-search .filter-block').forEach(blk => {
+        const lbl = blk.querySelector('.filter-label-col');
+        if (lbl && String(lbl.textContent || '').trim().indexOf('時給') !== -1) {
+          blk.remove();
+        }
+      });
+    }
+
+    if (fullTime && typeof SearchWagePopup !== 'undefined') {
+      if (typeof SearchWagePopup.close === 'function') SearchWagePopup.close();
+      if (typeof SearchWagePopup.clearCache === 'function') SearchWagePopup.clearCache();
+    } else if (!fullTime && typeof SearchWagePopup !== 'undefined' && typeof SearchWagePopup.prefetchMaster === 'function') {
+      SearchWagePopup.prefetchMaster();
+    }
+  }
+
+  function syncAvailableFilterControls(sfState) {
+    const isAvail = Boolean(sfState && sfState.finderMode === 'available');
+    if (typeof SearchMonths !== 'undefined' && typeof SearchMonths.syncYearEndVisibility === 'function') {
+      SearchMonths.syncYearEndVisibility();
+    }
+
+    const hintEl = document.getElementById('availableModeHint');
+    const lblCol = document.getElementById('weeklyFilterLabelCol');
+    const onlyHolLbl = document.getElementById('onlyHolidayLabel');
+    const onlyYeLbl = document.getElementById('onlyYearEndLabel');
+    const exclYeLbl = document.getElementById('excludeYearEndLabel');
+    const onlyHolChk = document.getElementById('onlyHolidayChk');
+    const onlyYeChk = document.getElementById('onlyYearEndChk');
+
+    if (hintEl) hintEl.style.display = isAvail ? 'block' : 'none';
+    if (lblCol) lblCol.textContent = isAvail ? '勤務可能日の絞込' : '毎週の曜日・除外';
+    if (onlyHolLbl) onlyHolLbl.style.display = isAvail ? 'inline-flex' : 'none';
+
+    const showYearEnd = exclYeLbl && exclYeLbl.style.display !== 'none';
+    if (onlyYeLbl) onlyYeLbl.style.display = (isAvail && showYearEnd) ? 'inline-flex' : 'none';
+
+    if (!isAvail) {
+      if (onlyHolChk) onlyHolChk.checked = false;
+      if (onlyYeChk) onlyYeChk.checked = false;
+    }
+  }
+
+  function syncFinderTabsAndBlocks(sfState) {
+    const isCal = sfState.finderMode === 'cal';
+    const isWeekly = sfState.finderMode === 'weekly';
+    const isAvail = sfState.finderMode === 'available';
+
+    const tabCal = document.getElementById('finderTabCal');
+    const tabWeekly = document.getElementById('finderTabWeekly');
+    const tabAvail = document.getElementById('finderTabAvailable');
+    if (tabCal) tabCal.classList.toggle('active', isCal);
+    if (tabWeekly) tabWeekly.classList.toggle('active', isWeekly);
+    if (tabAvail) tabAvail.classList.toggle('active', isAvail);
+
+    const calBlock = document.getElementById('calFilterBlock');
+    const weeklyBlock = document.getElementById('weeklyFilterBlock');
+    if (calBlock) calBlock.style.display = isCal ? 'flex' : 'none';
+    if (weeklyBlock) weeklyBlock.style.display = (isWeekly || isAvail) ? 'flex' : 'none';
+
+    syncAvailableFilterControls(sfState);
+  }
+
+  function toggleExclusiveCheck(which, onlyId, exclId) {
+    const onlyChk = document.getElementById(onlyId);
+    const exclChk = document.getElementById(exclId);
+    if (which === 'only' && onlyChk && onlyChk.checked && exclChk) exclChk.checked = false;
+    if (which === 'exclude' && exclChk && exclChk.checked && onlyChk) onlyChk.checked = false;
+  }
+
+  return {
+    isFullTimeDoctor,
+    isExistingWorker,
+    syncDoctorRoleUI,
+    syncAvailableFilterControls,
+    syncFinderTabsAndBlocks,
+    toggleExclusiveCheck
+  };
+})();
+</script>

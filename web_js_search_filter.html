@@ -14,6 +14,9 @@ const SearchFilter = (() => {
     activeWeeklyDow: null,
     selectedPrefs: new Set(),
     selectedBaseKeys: new Set(),
+    manuallyUncheckedBases: new Set(),
+    clearedAllManually: false,
+    initializedForDoctorLic: '',
     baseDrawerOpen: false,
     sortField: 'date',
     sortAsc: true,
@@ -22,33 +25,45 @@ const SearchFilter = (() => {
     searchExecuted: false
   };
 
-  function isFullTimeDoctor() {
-    const d = App.state && App.state.doctor;
-    if (!d) return false;
-    if (d.isFullTime === true) return true;
-    const raw = String(d.employmentType || d.workType || d.doctorType || d.category || d.role || '').trim();
-    return raw.indexOf('常勤') !== -1 || raw.toLowerCase().indexOf('full') !== -1;
-  }
+  function isFullTimeDoctor() { return SearchRoleUI.isFullTimeDoctor(); }
+  function isExistingWorker() { return SearchRoleUI.isExistingWorker(); }
+  function syncDoctorRoleUI() { SearchRoleUI.syncDoctorRoleUI(state); }
 
-  function syncSortOptionsForDoctor() {
-    const sel = document.getElementById('sortFieldSelect');
-    if (!sel) return;
-    const hideWage = isFullTimeDoctor();
-    Array.from(sel.options).forEach(opt => {
-      if (opt.value === 'wage') {
-        opt.hidden = hideWage;
-        opt.disabled = hideWage;
-      }
-    });
-    if (hideWage && sel.value === 'wage') {
-      sel.value = 'date';
-      state.sortField = 'date';
+  /** ログイン医師が切り替わった際、関西医師なら関西を全選択状態で初期化する */
+  function applyDoctorDefaultLocationIfNeeded() {
+    const curLic = String((App.state && App.state.doctor && App.state.doctor.licenseNo) || '').trim();
+    if (!curLic || state.initializedForDoctorLic === curLic) return;
+    state.initializedForDoctorLic = curLic;
+
+    state.selectedPrefs.clear();
+    state.selectedBaseKeys.clear();
+    state.manuallyUncheckedBases.clear();
+    state.clearedAllManually = false;
+
+    if (typeof SearchLocationData !== 'undefined' && SearchLocationData.isKansaiDoctor && SearchLocationData.isKansaiDoctor()) {
+      const kansaiPrefs = SearchLocationData.getDefaultKansaiPrefs();
+      kansaiPrefs.forEach(p => {
+        state.selectedPrefs.add(p);
+        SearchLocationData.getBaseKeysForPref(p, state, true).forEach(k => state.selectedBaseKeys.add(k));
+      });
+      state.baseDrawerOpen = true;
+    } else {
+      state.baseDrawerOpen = false;
     }
   }
 
+  function syncLocationAvailability() {
+    applyDoctorDefaultLocationIfNeeded();
+    SearchLocation.renderPrefChips(state);
+    SearchLocation.renderBaseDrawer(state);
+  }
+
   function refreshAfterChange(resetCards) {
+    syncLocationAvailability();
     SearchSummary.render(state);
-    if (state.searchExecuted) SearchCards.render(Boolean(resetCards));
+    if (state.searchExecuted) {
+      SearchCards.render(Boolean(resetCards));
+    }
   }
 
   function toggleMonthCheck(ym) { SearchMonths.toggleMonthCheck(state, ym); refreshAfterChange(true); }
@@ -59,35 +74,33 @@ const SearchFilter = (() => {
 
   function setFinderMode(mode) {
     if (mode === 'weekly') state.finderMode = 'weekly';
-    else if (mode === 'available') state.finderMode = 'available';
+    else if (mode === 'available' && isExistingWorker()) state.finderMode = 'available';
     else state.finderMode = 'cal';
 
     state.dateTab = state.finderMode === 'weekly' ? 'dow' : 'cal';
-    if (state.finderMode === 'weekly') {
+    if (state.finderMode === 'weekly' || state.finderMode === 'available') {
       SearchMonths.applyAllChecked(state);
-    } else {
+    }
+    if (state.finderMode !== 'weekly') {
       state.activeWeeklyDow = null;
     }
 
-    const isWeekly = state.finderMode === 'weekly';
-    const isAvailable = state.finderMode === 'available';
-
-    const tabCal = document.getElementById('finderTabCal');
-    const tabWeekly = document.getElementById('finderTabWeekly');
-    const tabAvail = document.getElementById('finderTabAvailable');
-    if (tabCal) tabCal.classList.toggle('active', state.finderMode === 'cal');
-    if (tabWeekly) tabWeekly.classList.toggle('active', isWeekly);
-    if (tabAvail) tabAvail.classList.toggle('active', isAvailable);
-
-    const calBlock = document.getElementById('calFilterBlock');
-    const weeklyBlock = document.getElementById('weeklyFilterBlock');
-    if (calBlock) calBlock.style.display = isWeekly ? 'none' : 'flex';
-    if (weeklyBlock) weeklyBlock.style.display = (isWeekly || isAvailable) ? 'flex' : 'none';
-
+    SearchRoleUI.syncFinderTabsAndBlocks(state);
     SearchMonths.renderChecklist(state);
     SearchCalendar.render(state);
     SearchCalendar.renderDow(state);
-    SearchMonths.syncYearEndVisibility();
+    syncLocationAvailability();
+    SearchSummary.render(state);
+    SearchCards.render(true);
+  }
+
+  function onHolidayModeCheck(which) {
+    SearchRoleUI.toggleExclusiveCheck(which, 'onlyHolidayChk', 'excludeHolidayChk');
+    refreshAfterChange(true);
+  }
+
+  function onYearEndModeCheck(which) {
+    SearchRoleUI.toggleExclusiveCheck(which, 'onlyYearEndChk', 'excludeYearEndChk');
     refreshAfterChange(true);
   }
 
@@ -107,7 +120,6 @@ const SearchFilter = (() => {
   function toggleDate(ymd) {
     if (state.selectedDates.has(ymd)) state.selectedDates.delete(ymd);
     else state.selectedDates.add(ymd);
-    state.searchExecuted = true;
     SearchCalendar.render(state);
     refreshAfterChange(true);
   }
@@ -117,7 +129,7 @@ const SearchFilter = (() => {
     state.selectedDows.clear();
     state.excludedDates.clear();
     state.activeWeeklyDow = null;
-    ['excludeHolidayChk', 'excludeYearEndChk'].forEach(id => {
+    ['onlyHolidayChk', 'excludeHolidayChk', 'onlyYearEndChk', 'excludeYearEndChk'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.checked = false;
     });
@@ -130,38 +142,63 @@ const SearchFilter = (() => {
     const d = Number(dowIdx);
     if (state.selectedDows.has(d)) state.selectedDows.delete(d);
     else state.selectedDows.add(d);
-    state.searchExecuted = true;
     SearchCalendar.renderDow(state);
 
-    if (state.finderMode === 'weekly' && state.selectedDows.size > 0) {
+    if ((state.finderMode === 'weekly' || state.finderMode === 'available') && state.selectedDows.size > 0) {
       SearchMonths.applyAllChecked(state);
       SearchMonths.renderChecklist(state);
     }
     refreshAfterChange(true);
   }
 
-  function excludeSpecificDate(ymd) { SearchWeekly.excludeSpecificDate(state, ymd); state.searchExecuted = true; refreshAfterChange(false); }
+  function excludeSpecificDate(ymd) { SearchWeekly.excludeSpecificDate(state, ymd); refreshAfterChange(false); }
   function restoreExcludedDate(ymd) { SearchWeekly.restoreExcludedDate(state, ymd); refreshAfterChange(false); }
   function clearExcludedDates() { SearchWeekly.clearExcludedDates(state); refreshAfterChange(false); }
   function selectActiveWeeklyDow(dowIdx) { SearchWeekly.selectActiveWeeklyDow(state, dowIdx); SearchCards.render(false); }
   function selectAllWeeklyPeriodSlots() { const n = SearchWeekly.selectAllWeeklyPeriodSlots(state); SearchCards.render(false); return n; }
   function selectWeeklyAndGoConfirm() {
     SearchWeekly.selectAllWeeklyPeriodSlots(state);
-    if (App.state.cart.length > 0 && !App.state.stopAccept && App.state.period && App.state.period.isOpen) App.switchStep('confirm');
+    if (App.state.cart.length > 0 && !App.state.stopAccept && App.state.period && App.state.period.isOpen) {
+      App.switchStep('confirm');
+    }
   }
 
   function togglePref(pref) {
-    if (state.selectedPrefs.has(pref)) state.selectedPrefs.delete(pref);
-    else state.selectedPrefs.add(pref);
-
-    const scopedKeys = new Set(SearchLocation.getScopedBaseEntries(state).map(e => e[0]));
-    Array.from(state.selectedBaseKeys).forEach(k => {
-      if (!scopedKeys.has(k)) state.selectedBaseKeys.delete(k);
-    });
+    if (state.selectedPrefs.has(pref)) {
+      state.selectedPrefs.delete(pref);
+      const prefKeys = SearchLocationData.getBaseKeysForPref(pref, state, false);
+      prefKeys.forEach(k => {
+        state.selectedBaseKeys.delete(k);
+        state.manuallyUncheckedBases.delete(k);
+      });
+      if (state.selectedPrefs.size === 0) {
+        state.clearedAllManually = false;
+      }
+    } else {
+      state.selectedPrefs.add(pref);
+      state.clearedAllManually = false;
+      const allKeysInPref = SearchLocationData.getBaseKeysForPref(pref, state, false);
+      allKeysInPref.forEach(k => state.manuallyUncheckedBases.delete(k));
+      const availKeysInPref = SearchLocationData.getBaseKeysForPref(pref, state, true);
+      availKeysInPref.forEach(k => state.selectedBaseKeys.add(k));
+    }
 
     state.baseDrawerOpen = state.selectedPrefs.size > 0;
-    SearchLocation.renderPrefChips(state);
-    SearchLocation.renderBaseDrawer(state);
+    refreshAfterChange(true);
+  }
+
+  function selectAllBases() {
+    state.clearedAllManually = false;
+    state.manuallyUncheckedBases.clear();
+    SearchLocationData.getScopedBaseEntries(state).forEach(([key, , hasSlot]) => {
+      if (hasSlot) state.selectedBaseKeys.add(key);
+    });
+    refreshAfterChange(true);
+  }
+
+  function clearAllBases() {
+    state.clearedAllManually = true;
+    state.selectedBaseKeys.clear();
     refreshAfterChange(true);
   }
 
@@ -175,9 +212,14 @@ const SearchFilter = (() => {
   }
 
   function toggleBase(baseKey) {
-    if (state.selectedBaseKeys.has(baseKey)) state.selectedBaseKeys.delete(baseKey);
-    else state.selectedBaseKeys.add(baseKey);
-    SearchLocation.renderBaseDrawer(state);
+    if (state.selectedBaseKeys.has(baseKey)) {
+      state.selectedBaseKeys.delete(baseKey);
+      state.manuallyUncheckedBases.add(baseKey);
+    } else {
+      state.selectedBaseKeys.add(baseKey);
+      state.manuallyUncheckedBases.delete(baseKey);
+      state.clearedAllManually = false;
+    }
     refreshAfterChange(true);
   }
 
@@ -202,35 +244,43 @@ const SearchFilter = (() => {
   function renderCalendar() { SearchCalendar.render(state); }
 
   function resetAll() {
-    state.finderMode = 'cal'; state.dateTab = 'cal';
-    state.checkedMonths.clear(); state.selectedDates.clear(); state.excludedDates.clear();
-    state.selectedDows.clear(); state.activeWeeklyDow = null; state.selectedPrefs.clear();
-    state.selectedBaseKeys.clear(); state.baseDrawerOpen = false;
-    state.monthOffset = 0; state.renderedLimit = PAGE_SIZE; state.searchExecuted = false;
+    state.finderMode = 'cal';
+    state.dateTab = 'cal';
+    state.checkedMonths.clear();
+    state.selectedDates.clear();
+    state.excludedDates.clear();
+    state.selectedDows.clear();
+    state.activeWeeklyDow = null;
+    state.selectedPrefs.clear();
+    state.selectedBaseKeys.clear();
+    state.manuallyUncheckedBases.clear();
+    state.clearedAllManually = false;
+    state.initializedForDoctorLic = '';
+    state.baseDrawerOpen = false;
+    state.monthOffset = 0;
+    state.renderedLimit = PAGE_SIZE;
+    state.searchExecuted = false;
     SearchMonths.closeHolidayPopup();
-    const tabCal = document.getElementById('finderTabCal');
-    const tabWeekly = document.getElementById('finderTabWeekly');
-    const tabAvail = document.getElementById('finderTabAvailable');
-    if (tabCal) tabCal.classList.add('active');
-    if (tabWeekly) tabWeekly.classList.remove('active');
-    if (tabAvail) tabAvail.classList.remove('active');
-    document.getElementById('calFilterBlock').style.display = 'flex';
-    document.getElementById('weeklyFilterBlock').style.display = 'none';
+    SearchRoleUI.syncFinderTabsAndBlocks(state);
     renderAll();
   }
 
   function resetFilters() {
     document.querySelectorAll('#step-search input[type="checkbox"][value]').forEach(cb => { cb.checked = false; });
-    ['toggleNewOpen', 'toggleFullDay', 'toggleHighWage', 'excludeHolidayChk', 'excludeYearEndChk'].forEach(id => {
+    ['toggleNewOpen', 'toggleFullDay', 'toggleHighWage', 'onlyHolidayChk', 'excludeHolidayChk', 'onlyYearEndChk', 'excludeYearEndChk'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.checked = false;
     });
+    if (typeof SearchWageFilter !== 'undefined' && typeof SearchWageFilter.reset === 'function') {
+      SearchWageFilter.reset();
+    }
     resetAll();
   }
 
   function renderAll() {
-    syncSortOptionsForDoctor();
-    SearchMonths.syncYearEndVisibility();
+    applyDoctorDefaultLocationIfNeeded();
+    SearchRoleUI.syncDoctorRoleUI(state);
+    SearchRoleUI.syncAvailableFilterControls(state);
     SearchMonths.renderChecklist(state);
     SearchCalendar.render(state);
     SearchCalendar.renderDow(state);
@@ -242,13 +292,15 @@ const SearchFilter = (() => {
 
   return {
     state, PAGE_SIZE,
-    isFullTimeDoctor, syncSortOptionsForDoctor,
+    isFullTimeDoctor, isExistingWorker, syncDoctorRoleUI,
+    onHolidayModeCheck, onYearEndModeCheck,
     setFinderMode, setDateTab: setFinderMode, toggleMonthCheck, resetMonthRange,
     syncYearEndVisibility, openHolidayPopup, closeHolidayPopup,
     setCalendarSpan, shiftMonth, toggleDate, clearDates, toggleDow,
     excludeSpecificDate, restoreExcludedDate, clearExcludedDates, selectActiveWeeklyDow,
     selectAllWeeklyPeriodSlots, selectWeeklyAndGoConfirm,
-    togglePref, toggleBasePicker, toggleBase, onFilterChange, executeSearch, resetFilters,
+    togglePref, selectAllBases, clearAllBases, toggleBasePicker, toggleBase,
+    onFilterChange, executeSearch, resetFilters,
     onSortChange, toggleSortDir, applyDistanceSort, getMatchingRows, queryFilteredSorted,
     renderCalendar, resetAll, renderAll
   };

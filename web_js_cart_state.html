@@ -2,6 +2,76 @@
 const CartState = (() => {
   const DRAFT_PREFIX = 'CAPS_PREENTRY_DRAFT_V1_';
 
+  function getWorkdayProfile() {
+    if (App.state && App.state.doctorWorkdayProfile) return App.state.doctorWorkdayProfile;
+    if (App.state && App.state.myPage && App.state.myPage.doctorWorkdayProfile) {
+      return App.state.myPage.doctorWorkdayProfile;
+    }
+    return null;
+  }
+
+  function isFullTimeDoctor() {
+    const prof = getWorkdayProfile();
+    if (prof && typeof prof.isFullTime === 'boolean') return prof.isFullTime;
+    const doc = App.state && App.state.doctor;
+    if (doc && typeof doc.isFullTime === 'boolean') return doc.isFullTime;
+    const emp = String((doc && doc.empType) || '').trim();
+    return emp === '常勤';
+  }
+
+  function isExistingWorker() {
+    const prof = getWorkdayProfile();
+    if (prof && typeof prof.isExistingWorker === 'boolean') return prof.isExistingWorker;
+    const doc = App.state && App.state.doctor;
+    if (doc && typeof doc.isExistingWorker === 'boolean') return doc.isExistingWorker;
+    if (prof && prof.ownSlotsByDate && Object.keys(prof.ownSlotsByDate).length > 0) return true;
+    return isFullTimeDoctor();
+  }
+
+  function shouldShowWage() {
+    if (isFullTimeDoctor()) return false;
+    const prof = getWorkdayProfile();
+    if (prof && typeof prof.showWage === 'boolean') return prof.showWage;
+    const doc = App.state && App.state.doctor;
+    if (doc && typeof doc.showWage === 'boolean') return doc.showWage;
+    return true;
+  }
+
+  function getOwnSlotsMap() {
+    const prof = getWorkdayProfile();
+    return (prof && prof.ownSlotsByDate && typeof prof.ownSlotsByDate === 'object')
+      ? prof.ownSlotsByDate
+      : {};
+  }
+
+  function calcNetSlotHours(startHour, endHour) {
+    const s = Number(startHour);
+    const e = Number(endHour);
+    if (isNaN(s) || isNaN(e) || e <= s) return 0;
+    let h = 0;
+    for (let cur = s; cur < e; cur++) {
+      if (cur >= 13 && cur < 15) continue; // 13:00-15:00 休憩除外
+      h++;
+    }
+    return h;
+  }
+
+  function calcOwnMonthlyStatsMap() {
+    const ownMap = getOwnSlotsMap();
+    const res = {};
+    Object.keys(ownMap).forEach(ymd => {
+      const ym = String(ymd || '').slice(0, 7);
+      const slots = ownMap[ymd];
+      if (!ym || !Array.isArray(slots) || slots.length === 0) return;
+      if (!res[ym]) res[ym] = { ownHours: 0, ownDays: 0 };
+      res[ym].ownDays += 1;
+      slots.forEach(sl => {
+        res[ym].ownHours += calcNetSlotHours(sl.startHour, sl.endHour);
+      });
+    });
+    return res;
+  }
+
   function getDraftKey() {
     const lic = (App.state.doctor && App.state.doctor.licenseNo) || 'guest';
     return DRAFT_PREFIX + lic;
@@ -27,7 +97,11 @@ const CartState = (() => {
       if (!parsed || !Array.isArray(parsed.items) || parsed.items.length === 0) return;
 
       const validCardIds = new Set((App.state.cards || []).map(c => c.cardId));
-      const restored = parsed.items.filter(it => validCardIds.has(it.cardId));
+      const restored = parsed.items.filter(it => {
+        if (!validCardIds.has(it.cardId)) return false;
+        const blk = isOptionBlocked(it.ymd, it.startHour, it.endHour, it.cardId, it.optionId, it.baseKey);
+        return !blk.blocked;
+      });
       if (restored.length > 0 && App.state.cart.length === 0) {
         App.state.cart = restored;
         const el = document.getElementById('draftSaveStatus');
@@ -66,31 +140,43 @@ const CartState = (() => {
     const bEnds18 = endsAt18OrLaterDaytime(sB, eB);
     const aIsNight = isNightOrLateSlot(sA, eA);
     const bIsNight = isNightOrLateSlot(sB, eB);
-
     return (aEnds18 && bIsNight) || (bEnds18 && aIsNight);
   }
 
-  // 既存勤務・確定枠がある日でも、空いている時間帯（例：午前勤務のみなら午後・夜間）はブロックしない
   function isOptionBlocked(ymd, startHour, endHour, ignoreCardId, ignoreOptionId, targetBaseKey) {
+    const ownSlotsMap = getOwnSlotsMap();
+    const ownSlots = ownSlotsMap[ymd] || [];
+    for (let i = 0; i < ownSlots.length; i++) {
+      const ow = ownSlots[i];
+      if (!ow) continue;
+      if (App.hasHourOverlapClient(ow.startHour, ow.endHour, startHour, endHour)) {
+        return { blocked: true, reason: `ご自身の勤務（${ow.displayName || '自院'} ${ow.startHour}-${ow.endHour}）と重複` };
+      }
+      if (hasCrossBaseTransferConflict(targetBaseKey, startHour, endHour, ow.baseKey, ow.startHour, ow.endHour)) {
+        return { blocked: true, reason: '18:00までの勤務後は18:00以降に別拠点へ選択不可' };
+      }
+    }
+
     const commits = (App.state.myPage && App.state.myPage.activeCommitments) || [];
     for (let i = 0; i < commits.length; i++) {
       const c = commits[i];
       if (!c || c.ymd !== ymd) continue;
       if (App.hasHourOverlapClient(c.startHour, c.endHour, startHour, endHour)) {
-        return { blocked: true, reason: `既定勤務（${c.displayName || '自院'} ${c.startHour}-${c.endHour}）と時間が重なります` };
+        return { blocked: true, reason: `応募済みの枠（${c.displayName || '他枠'} ${c.startHour}-${c.endHour}）と重複` };
       }
       if (hasCrossBaseTransferConflict(targetBaseKey, startHour, endHour, c.baseKey, c.startHour, c.endHour)) {
         return { blocked: true, reason: '18:00までの勤務後は18:00以降に別拠点へ選択不可' };
       }
     }
 
-    for (let i = 0; i < (App.state.cart || []).length; i++) {
-      const item = App.state.cart[i];
+    const cart = App.state.cart || [];
+    for (let i = 0; i < cart.length; i++) {
+      const item = cart[i];
       if (item.cardId === ignoreCardId && item.optionId === ignoreOptionId) continue;
       if (item.ymd !== ymd) continue;
 
       if (App.hasHourOverlapClient(item.startHour, item.endHour, startHour, endHour)) {
-        return { blocked: true, reason: `選択中の別枠（${item.displayName} ${item.startHour}-${item.endHour}）と時間が重なります` };
+        return { blocked: true, reason: `選択中の別枠（${item.displayName} ${item.startHour}-${item.endHour}）と重複` };
       }
       if (hasCrossBaseTransferConflict(targetBaseKey, startHour, endHour, item.baseKey, item.startHour, item.endHour)) {
         return { blocked: true, reason: '18:00までの勤務後は18:00以降に別拠点へ選択不可' };
@@ -102,15 +188,21 @@ const CartState = (() => {
 
   function calcMonthlyProjection() {
     const limit = App.state.monthlyLimit || 80;
+    const showWage = shouldShowWage();
+    const ownMonthly = calcOwnMonthlyStatsMap();
     const map = {};
     const months = (App.state.period && App.state.period.months) || [];
+
     months.forEach(ym => {
       const baseStat = ((App.state.myPage && App.state.myPage.months) || []).find(m => m.ym === ym) || {
         confirmedHours: 0, pendingHours: 0
       };
+      const own = ownMonthly[ym] || { ownHours: 0, ownDays: 0 };
       map[ym] = {
         ym,
         label: `${Number(ym.split('-')[1])}月`,
+        ownHours: own.ownHours,
+        ownDays: own.ownDays,
         confirmed: baseStat.confirmedHours || 0,
         pending: baseStat.pendingHours || 0,
         cart: 0,
@@ -122,9 +214,12 @@ const CartState = (() => {
 
     (App.state.cart || []).forEach(item => {
       if (!map[item.ym]) {
+        const own = ownMonthly[item.ym] || { ownHours: 0, ownDays: 0 };
         map[item.ym] = {
           ym: item.ym,
           label: `${Number(item.ym.split('-')[1])}月`,
+          ownHours: own.ownHours,
+          ownDays: own.ownDays,
           confirmed: 0,
           pending: 0,
           cart: 0,
@@ -134,7 +229,7 @@ const CartState = (() => {
         };
       }
       map[item.ym].cart += Number(item.hours || 0);
-      if (item.dailyWage !== null && item.dailyWage !== undefined && !isNaN(Number(item.dailyWage))) {
+      if (showWage && item.dailyWage !== null && item.dailyWage !== undefined && !isNaN(Number(item.dailyWage))) {
         map[item.ym].cartWage += Number(item.dailyWage);
         map[item.ym].hasWage = true;
       }
@@ -143,6 +238,12 @@ const CartState = (() => {
   }
 
   return {
+    getWorkdayProfile,
+    getOwnSlotsMap,
+    calcOwnMonthlyStatsMap,
+    isFullTimeDoctor,
+    isExistingWorker,
+    shouldShowWage,
     getDraftKey,
     saveDraftNow,
     restoreDraftIfAvailable,

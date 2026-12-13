@@ -1,189 +1,9 @@
 <style>
-  .wage-slider-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
-    padding: 8px 12px;
-    border: 1px solid #CBD5E1;
-    border-radius: 8px;
-    background: #F8FAFC;
-  }
-  .wage-slider-bubble {
-    background: #0F5298;
-    color: #FFFFFF;
-    font-size: 12px;
-    font-weight: 700;
-    padding: 4px 12px;
-    border-radius: 999px;
-    white-space: nowrap;
-  }
-  .wage-range-input {
-    flex: 1;
-    min-width: 180px;
-    accent-color: #0F5298;
-    cursor: pointer;
-  }
-  .wage-sub-actions {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-    margin-top: 8px;
-  }
-
-  .wage-pop-overlay {
-    position: fixed;
-    inset: 0;
-    background: rgba(15, 23, 42, 0.55);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 16px;
-    z-index: 9999;
-  }
-  .wage-pop-dialog {
-    background: #FFFFFF;
-    border: 1.5px solid #CBD5E1;
-    border-radius: 12px;
-    box-shadow: 0 20px 45px rgba(15, 23, 42, 0.28);
-    max-width: 860px;
-    width: 100%;
-    height: 86vh;
-    max-height: 86vh;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-  .wage-pop-header {
-    position: sticky;
-    top: 0;
-    flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 12px 16px;
-    background: #0F3D68;
-    color: #FFFFFF;
-    font-size: 14px;
-    z-index: 20;
-  }
-  .wage-pop-body {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    padding: 14px 16px 20px;
-  }
-  .wage-secret-box {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-    background: #FEF2F2;
-    border: 1.5px solid #DC2626;
-    border-left: 6px solid #991B1B;
-    border-radius: 6px;
-    padding: 8px 12px;
-    margin-bottom: 8px;
-  }
-  .wage-secret-badge {
-    display: inline-block;
-    background: #991B1B;
-    color: #FFFFFF;
-    font-size: 12.5px;
-    font-weight: 800;
-    letter-spacing: 0.08em;
-    padding: 2px 10px;
-    border-radius: 4px;
-    white-space: nowrap;
-  }
-  .wage-secret-msg {
-    font-weight: 800;
-    color: #991B1B;
-    font-size: 12px;
-  }
-  .wage-info-box {
-    background: #F8FAFC;
-    border: 1px solid #CBD5E1;
-    color: #334155;
-    border-radius: 6px;
-    padding: 7px 12px;
-    margin-bottom: 12px;
-    font-size: 11.5px;
-    line-height: 1.55;
-  }
-  .wage-area-tabs {
-    display: flex;
-    gap: 8px;
-    border-bottom: 1.5px solid #CBD5E1;
-    padding-bottom: 8px;
-    margin-bottom: 10px;
-    flex-wrap: wrap;
-  }
-  .wage-area-tab {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 14px;
-    border-radius: 999px;
-    border: 1px solid #94A3B8;
-    background: #F8FAFC;
-    color: #334155;
-    font-size: 12px;
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .wage-area-tab.kanto-tab.active {
-    background: #0369A1;
-    border-color: #0369A1;
-    color: #FFFFFF;
-  }
-  .wage-area-tab.kansai-tab.active {
-    background: #BE123C;
-    border-color: #BE123C;
-    color: #FFFFFF;
-  }
-  .wage-tab-cnt {
-    background: rgba(15, 23, 42, 0.12);
-    padding: 1px 7px;
-    border-radius: 999px;
-    font-size: 11px;
-  }
-  .wage-area-tab.active .wage-tab-cnt {
-    background: rgba(255, 255, 255, 0.22);
-  }
-  .wage-sub-tabs {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-    margin-bottom: 10px;
-  }
-  .wage-sub-tab {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 4px 11px;
-    border-radius: 6px;
-    border: 1px solid #CBD5E1;
-    background: #F8FAFC;
-    color: #1E293B;
-    font-size: 11.5px;
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .wage-sub-tab.active {
-    background: #E0F2FE;
-    border-color: #0369A1;
-    color: #0369A1;
-  }
-  .wage-sub-cnt {
-    font-size: 10.5px;
-    opacity: 0.85;
-  }
   .wage-section-block {
     margin-top: 6px;
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
   }
   .wage-section-head {
     font-weight: 800;
@@ -230,6 +50,11 @@
   .wage-popup-table tr.area-kansai:nth-child(even) td {
     background: #FFF1F4;
   }
+  .wage-base-cell {
+    font-weight: 700;
+    color: #0F172A;
+    white-space: nowrap;
+  }
   .wage-area-cell.area-kanto {
     background: #E0F2FE !important;
     color: #0369A1;
@@ -251,6 +76,7 @@
     border-radius: 999px;
     font-size: 11px;
     font-weight: 700;
+    white-space: nowrap;
   }
   .wage-tier-badge.high {
     background: #FFF1F2;
@@ -280,9 +106,109 @@
     min-width: 28px;
     font-weight: 700;
     color: #475569;
+    flex-shrink: 0;
   }
   .wage-time-val {
     font-weight: 600;
     color: #0F172A;
+    white-space: nowrap;
+  }
+
+  /* スマホ・小型画面でもPCの配色と表構造を保ったまま見やすく調整 */
+  @media (max-width: 768px) {
+    .wage-slider-row {
+      gap: 8px;
+      padding: 8px 10px;
+    }
+    .wage-range-input {
+      flex: 1 1 100%;
+      min-width: 0;
+      width: 100%;
+    }
+    .wage-pop-overlay {
+      padding: 8px;
+    }
+    .wage-pop-dialog {
+      height: 92vh;
+      max-height: 92vh;
+      border-radius: 10px;
+    }
+    .wage-pop-header {
+      padding: 10px 12px;
+      font-size: 13px;
+    }
+    .wage-pop-body {
+      padding: 10px 12px 16px;
+    }
+    .wage-secret-box {
+      padding: 7px 10px;
+      gap: 6px;
+    }
+    .wage-area-tab {
+      padding: 6px 12px;
+      font-size: 11.5px;
+    }
+    .wage-sub-tab {
+      padding: 5px 10px;
+      font-size: 11px;
+    }
+    .wage-popup-table {
+      min-width: 560px;
+      font-size: 11.5px;
+    }
+    .wage-popup-table th,
+    .wage-popup-table td {
+      padding: 6px 8px;
+    }
+    .wage-time-line {
+      font-size: 11px;
+    }
+  }
+  body.force-sp .wage-slider-row {
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  body.force-sp .wage-range-input {
+    flex: 1 1 100%;
+    min-width: 0;
+    width: 100%;
+  }
+  body.force-sp .wage-pop-overlay {
+    padding: 8px;
+  }
+  body.force-sp .wage-pop-dialog {
+    height: 92vh;
+    max-height: 92vh;
+    border-radius: 10px;
+  }
+  body.force-sp .wage-pop-header {
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+  body.force-sp .wage-pop-body {
+    padding: 10px 12px 16px;
+  }
+  body.force-sp .wage-secret-box {
+    padding: 7px 10px;
+    gap: 6px;
+  }
+  body.force-sp .wage-area-tab {
+    padding: 6px 12px;
+    font-size: 11.5px;
+  }
+  body.force-sp .wage-sub-tab {
+    padding: 5px 10px;
+    font-size: 11px;
+  }
+  body.force-sp .wage-popup-table {
+    min-width: 560px;
+    font-size: 11.5px;
+  }
+  body.force-sp .wage-popup-table th,
+  body.force-sp .wage-popup-table td {
+    padding: 6px 8px;
+  }
+  body.force-sp .wage-time-line {
+    font-size: 11px;
   }
 </style>

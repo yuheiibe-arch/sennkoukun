@@ -1,6 +1,6 @@
 /**
  * 役割: 応募者専用サイト・管理者専用サイトの全画面ルーティング（doGet）と api_* 入口関数
- * 依存するファイル: 00_Config.gs, 30_Svc_Auth.gs, 30_Svc_Slots.gs, 30_Svc_Entry.gs
+ * 依存するファイル: 00_Config.gs, 30_Svc_Auth.gs, 30_Svc_Slots.gs, 30_Svc_Entry.gs, SvcDoctorWorkdayGuard.gs
  */
 
 function includeHtml(filename) {
@@ -22,9 +22,7 @@ function getLogoDataUrlFromDrive() {
       if (b64 && b64.length > 0) {
         return `data:${mime};base64,${b64}`;
       }
-    } catch (e) {
-      // 次の候補IDへフォールバック
-    }
+    } catch (e) {}
   }
   return '';
 }
@@ -89,7 +87,15 @@ function api_getDoctorPortalData(sessionToken, clientToken) {
   try {
     const doctor = SvcAuth.verifySession(sessionToken, clientToken);
     const slotRes = SvcSlots.getSlotsForDoctor(doctor.area, doctor.dept);
-    const myPage = SvcEntry.buildMyPageData(doctor);
+    const workdayProfile = SvcDoctorWorkdayGuard.getDoctorWorkdayProfile(
+      doctor.licenseNo,
+      slotRes.period,
+      slotRes.holidayMap
+    );
+    const guardedCards = SvcDoctorWorkdayGuard.applyToCandidateCards(slotRes.cards, workdayProfile);
+    // ★workdayProfile を直接渡して内部での再取得（二重計算）を防ぐ
+    const myPage = SvcEntry.buildMyPageData(doctor, undefined, workdayProfile);
+
     return {
       ok: true,
       doctor: {
@@ -97,14 +103,20 @@ function api_getDoctorPortalData(sessionToken, clientToken) {
         name: doctor.name,
         area: doctor.area,
         dept: doctor.dept,
-        email: doctor.email
+        email: doctor.email,
+        empType: workdayProfile.empType,
+        isFullTime: workdayProfile.isFullTime,
+        isPartTime: workdayProfile.isPartTime,
+        isExistingWorker: workdayProfile.isExistingWorker,
+        showWage: workdayProfile.showWage
       },
+      doctorWorkdayProfile: workdayProfile,
       period: slotRes.period,
       stopAccept: slotRes.stopAccept,
-      monthlyLimit: slotRes.monthlyLimit,
+      monthlyLimit: workdayProfile.isFullTime ? null : slotRes.monthlyLimit,
       builtAt: slotRes.builtAt,
       holidayMap: slotRes.holidayMap,
-      cards: slotRes.cards,
+      cards: guardedCards,
       myPage
     };
   } catch (err) {
@@ -114,8 +126,13 @@ function api_getDoctorPortalData(sessionToken, clientToken) {
 
 function api_getWageOverviewData(sessionToken, clientToken) {
   try {
-    SvcAuth.verifySession(sessionToken, clientToken);
+    const doctor = SvcAuth.verifySession(sessionToken, clientToken);
     const ctx = SvcSlots.getCurrentContext();
+    const prof = SvcDoctorWorkdayGuard.getDoctorWorkdayProfile(doctor.licenseNo, ctx.period);
+    if (prof && (prof.isFullTime || prof.showWage === false)) {
+      return { ok: false, forbiddenForFullTime: true, cards: [], message: '常勤医師さまは時給表示の対象外です。' };
+    }
+
     let payload = null;
     if (typeof CacheService !== 'undefined') {
       const cache = CacheService.getScriptCache();

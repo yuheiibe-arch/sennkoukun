@@ -1,18 +1,21 @@
 /**
  * 時給・日給一覧ポップアップ用データ取得API
- * 対象期の時給マスタ表と拠点マスタから一覧用データを生成する（ScriptCacheで高速化）
+ * ・未認証または常勤医師からの呼び出し時は時給データを一切返さない
+ * ・非常勤医師のみ対象期の時給マスタ表と拠点マスタから一覧用データを返す（ScriptCache対応）
  */
 function api_getWageMasterPopupData(sessionToken, clientToken) {
   try {
-    if (typeof SvcAuth !== 'undefined' && typeof SvcAuth.requireSession === 'function') {
-      const auth = SvcAuth.requireSession(sessionToken, clientToken);
-      if (auth && auth.ok === false) {
-        return { ok: false, message: auth.message || 'セッションが無効です' };
+    const doctor = SvcAuth.verifySession(sessionToken, clientToken);
+    const ctx = SvcSlots.getCurrentContext();
+    const period = ctx.period;
+
+    if (typeof SvcDoctorWorkdayGuard !== 'undefined' && typeof SvcDoctorWorkdayGuard.getDoctorWorkdayProfile === 'function') {
+      const profile = SvcDoctorWorkdayGuard.getDoctorWorkdayProfile(doctor.licenseNo, period);
+      if (profile && (profile.isFullTime || profile.showWage === false)) {
+        return { ok: false, forbiddenForFullTime: true, rows: [], message: '常勤医師さまは時給表示の対象外です。' };
       }
     }
 
-    const ctx = SvcSlots.getCurrentContext();
-    const period = ctx.period;
     const cacheKey = `WAGE_POPUP_V2_${period.fiscalYear}_${period.term}`;
     const cache = CacheService.getScriptCache();
 
@@ -24,12 +27,10 @@ function api_getWageMasterPopupData(sessionToken, clientToken) {
           return parsed;
         }
       }
-    } catch (e) {
-      // キャッシュ読込失敗時は通常生成へ進む
-    }
+    } catch (e) {}
 
-    const baseInfo = RepoMaster.loadBases();
-    const wageRes = RepoMaster.loadWageTable(period, baseInfo);
+    const baseInfo = RepoMaster.loadBases(ctx.ss);
+    const wageRes = RepoMaster.loadWageTable(period, baseInfo, ctx.ss);
 
     const byNameDept = wageRes.byNameDept || {};
     const byClinicIdDept = wageRes.byClinicIdDept || {};
@@ -79,9 +80,7 @@ function api_getWageMasterPopupData(sessionToken, clientToken) {
       if (jsonStr.length < 95000) {
         cache.put(cacheKey, jsonStr, 600);
       }
-    } catch (e) {
-      // キャッシュ保存サイズ超過時は無視
-    }
+    } catch (e) {}
 
     return result;
   } catch (e) {

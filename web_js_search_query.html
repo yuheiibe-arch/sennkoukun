@@ -7,7 +7,7 @@ const SearchQuery = (() => {
     return selectedBands.some(band => {
       if (band === 'am') return s < 13 && e > 9;
       if (band === 'pm') return s < 18 && e > 15;
-      if (band === 'night') return e >= 18 || s >= 17;
+      if (band === 'night') return e > 18 || s >= 17;
       return true;
     });
   }
@@ -68,9 +68,7 @@ const SearchQuery = (() => {
     const overallAvg = cntAll > 0 ? sumAll / cntAll : 0;
     const aboveSet = new Set();
     baseAvgs.forEach((avg, k) => {
-      if (overallAvg > 0 && avg > overallAvg) {
-        aboveSet.add(k);
-      }
+      if (overallAvg > 0 && avg > overallAvg) aboveSet.add(k);
     });
     return aboveSet;
   }
@@ -84,99 +82,165 @@ const SearchQuery = (() => {
     return hours.length > 0 ? Math.min.apply(null, hours) : 99;
   }
 
-  function compareRows(a, b, sfState) {
+  function getHolidayPriority(card, holMap) {
+    const isYe = Boolean(card.isYearEnd) || (typeof SearchWeekly !== 'undefined' && SearchWeekly.isYearEndYmd(card.ymd));
+    const isHol = Boolean(card.isHoliday) || Boolean(holMap && holMap[card.ymd]);
+    if (isYe) return 0;
+    if (isHol) return 1;
+    if (Number(card.dow) === 0 || Number(card.dow) === 6) return 2;
+    return 3;
+  }
+
+  function isKansaiCard(card) {
+    if (!card) return false;
+    if (card.area) return String(card.area).trim() === '関西';
+    return /^(大阪|兵庫|京都|奈良|滋賀|和歌山)/.test(String(card.pref || '').trim());
+  }
+
+  function compareRows(a, b, sfState, holMap) {
     const ca = a.card;
     const cb = b.card;
     const dir = sfState.sortAsc ? 1 : -1;
+    const showWage = (typeof CartState !== 'undefined' && typeof CartState.shouldShowWage === 'function')
+      ? CartState.shouldShowWage()
+      : true;
 
     if (sfState.sortField === 'distance') {
       const da = sfState.distanceKmMap[ca.baseKey];
       const db = sfState.distanceKmMap[cb.baseKey];
-      if (da !== undefined && db !== undefined) return (da - db) * dir;
-      if (da !== undefined) return -1;
-      if (db !== undefined) return 1;
+      if (da !== undefined && db !== undefined && da !== db) return (da - db) * dir;
+      if (da !== undefined && db === undefined) return -1;
+      if (db !== undefined && da === undefined) return 1;
+    } else if (sfState.sortField === 'dow') {
+      const da = Number(ca.dow) === 0 ? 7 : Number(ca.dow);
+      const db = Number(cb.dow) === 0 ? 7 : Number(cb.dow);
+      if (da !== db) return (da - db) * dir;
+    } else if (sfState.sortField === 'holiday') {
+      const ha = getHolidayPriority(ca, holMap);
+      const hb = getHolidayPriority(cb, holMap);
+      if (ha !== hb) return (ha - hb) * dir;
+    } else if (sfState.sortField === 'time') {
+      const ta = getCardPrimaryHour(a);
+      const tb = getCardPrimaryHour(b);
+      if (ta !== tb) return (ta - tb) * dir;
     } else if (sfState.sortField === 'pref') {
       const pCmp = String(ca.pref || '').localeCompare(String(cb.pref || ''), 'ja');
       if (pCmp !== 0) return pCmp * dir;
     } else if (sfState.sortField === 'base') {
       const nCmp = String(ca.displayName || '').localeCompare(String(cb.displayName || ''), 'ja');
       if (nCmp !== 0) return nCmp * dir;
-    } else if (sfState.sortField === 'time') {
-      const tCmp = getCardPrimaryHour(a) - getCardPrimaryHour(b);
-      if (tCmp !== 0) return tCmp * dir;
-    } else if (sfState.sortField === 'wage') {
-      const hideWage = typeof SearchFilter !== 'undefined' && typeof SearchFilter.isFullTimeDoctor === 'function'
-        ? SearchFilter.isFullTimeDoctor()
-        : false;
-      if (!hideWage) {
-        const wCmp = Number(ca.maxDailyWage || 0) - Number(cb.maxDailyWage || 0);
-        if (wCmp !== 0) return wCmp * dir;
-      }
+    } else if (sfState.sortField === 'wage' && showWage) {
+      const wCmp = Number(ca.maxDailyWage || 0) - Number(cb.maxDailyWage || 0);
+      if (wCmp !== 0) return wCmp * dir;
     }
 
     const dCmp = String(ca.ymd || '').localeCompare(String(cb.ymd || ''));
     if (dCmp !== 0) return dCmp * dir;
+    const tCmp = getCardPrimaryHour(a) - getCardPrimaryHour(b);
+    if (tCmp !== 0) return tCmp;
     return String(ca.displayName || '').localeCompare(String(cb.displayName || ''), 'ja');
   }
 
   function getMatchingRows(sfState, optionsOpt) {
     const optsCfg = optionsOpt || {};
     const ignoreWeeklyDowTab = Boolean(optsCfg.ignoreWeeklyDowTab);
+    const showWage = (typeof CartState !== 'undefined' && typeof CartState.shouldShowWage === 'function')
+      ? CartState.shouldShowWage()
+      : true;
+    const minHourlyReq = (showWage && typeof SearchWageFilter !== 'undefined' && typeof SearchWageFilter.getMinHourly === 'function')
+      ? Number(SearchWageFilter.getMinHourly() || 0)
+      : 0;
 
     const selectedBands = Array.from(document.querySelectorAll('#step-search input[type="checkbox"][value]:checked'))
-      .map(cb => cb.value);
+      .map(cb => cb.value)
+      .filter(v => v === 'am' || v === 'pm' || v === 'night');
+
     const onlyNew = Boolean(document.getElementById('toggleNewOpen') && document.getElementById('toggleNewOpen').checked);
     const onlyFullDay = Boolean(document.getElementById('toggleFullDay') && document.getElementById('toggleFullDay').checked);
-    const onlyHighWage = Boolean(document.getElementById('toggleHighWage') && document.getElementById('toggleHighWage').checked);
-    const applyDateConditions = sfState.finderMode === 'weekly' || sfState.finderMode === 'available';
-    const excludeHoliday = applyDateConditions && Boolean(document.getElementById('excludeHolidayChk') && document.getElementById('excludeHolidayChk').checked);
-    const excludeYearEnd = applyDateConditions && Boolean(document.getElementById('excludeYearEndChk') && document.getElementById('excludeYearEndChk').checked);
+    const onlyHighWage = showWage && Boolean(document.getElementById('toggleHighWage') && document.getElementById('toggleHighWage').checked);
+
+    const isWeeklyOrAvail = sfState.finderMode === 'weekly' || sfState.finderMode === 'available';
+    const onlyHoliday = sfState.finderMode === 'available' && Boolean(document.getElementById('onlyHolidayChk') && document.getElementById('onlyHolidayChk').checked);
+    // 「毎週から探す」で曜日を選んだときは、単発の祝日・年末年始は毎週条件ではないため除外する
+    const weeklyHasDowSelected = sfState.finderMode === 'weekly' && (sfState.selectedDows.size > 0 || (!ignoreWeeklyDowTab && sfState.activeWeeklyDow !== null));
+    const excludeHoliday = weeklyHasDowSelected || (isWeeklyOrAvail && Boolean(document.getElementById('excludeHolidayChk') && document.getElementById('excludeHolidayChk').checked));
+    const onlyYearEnd = sfState.finderMode === 'available' && Boolean(document.getElementById('onlyYearEndChk') && document.getElementById('onlyYearEndChk').checked);
+    const excludeYearEnd = weeklyHasDowSelected || (isWeeklyOrAvail && Boolean(document.getElementById('excludeYearEndChk') && document.getElementById('excludeYearEndChk').checked));
+
     const holMap = App.state.holidayMap || {};
     const allowedMonths = new Set(SearchCalendar.getScopedMonths(sfState));
     const allCards = App.state.cards || [];
-    const highWageBaseKeys = onlyHighWage ? computeAboveAverageBaseKeys(allCards, selectedBands) : null;
+    const docArea = String((App.state.doctor && App.state.doctor.area) || '').trim();
+
+    const scopedForAvg = allCards.filter(c => {
+      if (sfState.selectedPrefs.size > 0) return sfState.selectedPrefs.has(c.pref);
+      if (docArea === '関西') return isKansaiCard(c);
+      return !isKansaiCard(c);
+    });
+    const highWageBaseKeys = onlyHighWage ? computeAboveAverageBaseKeys(scopedForAvg, selectedBands) : null;
 
     const rows = [];
     allCards.forEach(card => {
+      if (!card) return;
       if (allowedMonths.size > 0 && !allowedMonths.has(card.ym)) return;
-      if (sfState.finderMode === 'cal' && sfState.selectedDates.size > 0 && !sfState.selectedDates.has(card.ymd)) return;
 
-      if (sfState.finderMode === 'weekly') {
+      if (sfState.selectedPrefs.size > 0) {
+        if (!sfState.selectedPrefs.has(card.pref)) return;
+        if (!sfState.selectedBaseKeys.has(card.baseKey)) return;
+      } else {
+        if (docArea === '関西') {
+          if (!isKansaiCard(card)) return;
+        } else {
+          if (isKansaiCard(card)) return;
+        }
+      }
+
+      if (sfState.finderMode === 'cal') {
+        if (sfState.selectedDates.size > 0 && !sfState.selectedDates.has(card.ymd)) return;
+      } else if (sfState.finderMode === 'weekly') {
         if (sfState.excludedDates.has(card.ymd)) return;
         if (sfState.selectedDows.size > 0 && !sfState.selectedDows.has(Number(card.dow))) return;
         if (!ignoreWeeklyDowTab && sfState.activeWeeklyDow !== null && Number(card.dow) !== Number(sfState.activeWeeklyDow)) return;
-      }
-
-      if (sfState.finderMode === 'available') {
+      } else if (sfState.finderMode === 'available') {
+        if (sfState.excludedDates.has(card.ymd)) return;
         if (sfState.selectedDows.size > 0 && !sfState.selectedDows.has(Number(card.dow))) return;
-        if (!ignoreWeeklyDowTab && sfState.activeWeeklyDow !== null && Number(card.dow) !== Number(sfState.activeWeeklyDow)) return;
       }
 
-      if (excludeHoliday && (Boolean(card.isHoliday) || Boolean(holMap[card.ymd]))) return;
-      if (excludeYearEnd && (Boolean(card.isYearEnd) || (typeof SearchWeekly !== 'undefined' && SearchWeekly.isYearEndYmd(card.ymd)))) return;
+      const isCardHoliday = Boolean(card.isHoliday) || Boolean(holMap[card.ymd]);
+      const isCardYearEnd = Boolean(card.isYearEnd) || (typeof SearchWeekly !== 'undefined' && SearchWeekly.isYearEndYmd(card.ymd));
 
-      if (sfState.selectedPrefs.size > 0 && !sfState.selectedPrefs.has(card.pref)) return;
-      if (sfState.selectedBaseKeys.size > 0 && !sfState.selectedBaseKeys.has(card.baseKey)) return;
+      if (onlyHoliday && !isCardHoliday) return;
+      if (excludeHoliday && isCardHoliday) return;
+      if (onlyYearEnd && !isCardYearEnd) return;
+      if (excludeYearEnd && isCardYearEnd) return;
+
       if (onlyNew && !card.isNewOpen) return;
       if (onlyHighWage && highWageBaseKeys && !highWageBaseKeys.has(card.baseKey)) return;
 
       const baseOpts = (card.options || []).filter(o => o && o.available !== false);
-      if (onlyFullDay && !baseOpts.some(o => Number(o.hours) >= 9)) return;
+      if (baseOpts.length === 0) return;
 
-      const timeMatched = baseOpts.filter(o => matchesTimeBand(o, selectedBands));
-      if (timeMatched.length === 0) return;
-
-      // 既存勤務や他枠と時間が重なる枠を除外し、空いている時間帯（例：午前勤務のみなら午後・夜間）は残す
-      const visibleOpts = timeMatched.filter(opt => {
+      const unblockedOpts = baseOpts.filter(opt => {
         if (CartView.isSelected(card.cardId, opt.id)) return true;
         return !CartView.isOptionBlocked(card.ymd, opt.startHour, opt.endHour, card.cardId, opt.id, card.baseKey).blocked;
       });
+      if (unblockedOpts.length === 0) return;
 
+      if (onlyFullDay && !unblockedOpts.some(o => Number(o.hours) >= 9)) return;
+
+      let visibleOpts = unblockedOpts.filter(o => matchesTimeBand(o, selectedBands));
+      if (minHourlyReq > 0) {
+        visibleOpts = visibleOpts.filter(o => {
+          const h = extractHourlyFromOption(o, card);
+          return h !== null && h >= minHourlyReq;
+        });
+      }
       if (visibleOpts.length === 0) return;
+
       rows.push({ card, visibleOpts });
     });
 
-    rows.sort((a, b) => compareRows(a, b, sfState));
+    rows.sort((a, b) => compareRows(a, b, sfState, holMap));
     return rows;
   }
 

@@ -1,39 +1,19 @@
 <script>
 const SearchLocation = (() => {
-  const PREFS_DEFAULT = ['東京', '神奈川', '埼玉', '千葉', '茨城', '大阪'];
-
-  function sortPrefsOsakaLast(prefs) {
-    const unique = Array.from(new Set((prefs || []).filter(Boolean)));
-    const nonOsaka = unique.filter(p => p !== '大阪');
-    const osaka = unique.filter(p => p === '大阪');
-    return nonOsaka.concat(osaka);
-  }
-
-  function getScopedBaseEntries(sfState) {
-    if (!sfState || !sfState.selectedPrefs || sfState.selectedPrefs.size === 0) {
-      return [];
-    }
-    const baseMap = new Map();
-    (App.state.cards || []).forEach(c => {
-      if (!sfState.selectedPrefs.has(c.pref)) return;
-      if (c.baseKey && !baseMap.has(c.baseKey)) {
-        baseMap.set(c.baseKey, c.displayName || c.canonical || c.baseKey);
-      }
-    });
-    return Array.from(baseMap.entries()).sort((a, b) => a[1].localeCompare(b[1], 'ja'));
-  }
-
   function renderPrefChips(sfState) {
     const el = document.getElementById('prefFilterChips');
     if (!el) return;
-    const prefsFromCards = Array.from(new Set((App.state.cards || []).map(c => c.pref).filter(Boolean)));
-    const merged = prefsFromCards.length > 0 ? prefsFromCards.concat(PREFS_DEFAULT) : PREFS_DEFAULT;
-    const list = sortPrefsOsakaLast(merged);
+
+    const list = SearchLocationData.buildDynamicPrefList();
+    const availSet = SearchLocationData.computeAvailableBaseKeySet(sfState);
 
     el.innerHTML = list.map((pref, idx) => {
       const active = sfState.selectedPrefs.has(pref);
       const slashHtml = idx < list.length - 1 ? '<span class="pref-slash" aria-hidden="true">/</span>' : '';
-      return `<label class="chip-check ${active ? 'active' : ''}">
+      const hasAnyInPref = ((App.state && App.state.cards) || []).some(c => c && c.pref === pref && availSet.has(c.baseKey));
+      const mutedStyle = (!active && !hasAnyInPref) ? ' style="opacity:0.5;" title="現在の選択日程では空き枠がありません"' : '';
+
+      return `<label class="chip-check ${active ? 'active' : ''}"${mutedStyle}>
         <input type="checkbox" ${active ? 'checked' : ''} onchange="SearchFilter.togglePref('${App.esc(pref)}')">
         <span>${App.esc(pref)}</span>
       </label>${slashHtml}`;
@@ -43,33 +23,84 @@ const SearchLocation = (() => {
   function renderBaseDrawer(sfState) {
     const drawer = document.getElementById('basePickerDrawer');
     const summary = document.getElementById('selectedBasesSummary');
+    const toggleBtn = document.getElementById('basePickerToggleBtn');
     if (!drawer || !summary) return;
 
     if (!sfState.selectedPrefs || sfState.selectedPrefs.size === 0) {
+      sfState.selectedBaseKeys.clear();
+      sfState.baseDrawerOpen = false;
+      if (toggleBtn) toggleBtn.style.display = 'none';
       drawer.style.display = 'none';
       drawer.innerHTML = '';
-      summary.textContent = '勤務地（都道府県）を選ぶと拠点が表示されます';
+      summary.textContent = '都道府県をクリックすると該当エリアの拠点が表示されます';
       return;
     }
 
-    const entries = getScopedBaseEntries(sfState);
-    const validKeys = new Set(entries.map(e => e[0]));
+    const entries = SearchLocationData.getScopedBaseEntries(sfState);
+    const validAllKeys = new Set(entries.map(e => e[0]));
+    const availEntries = entries.filter(e => e[2]);
+    const availKeySet = new Set(availEntries.map(e => e[0]));
+
     Array.from(sfState.selectedBaseKeys).forEach(k => {
-      if (!validKeys.has(k)) sfState.selectedBaseKeys.delete(k);
+      if (!validAllKeys.has(k) || !availKeySet.has(k)) {
+        sfState.selectedBaseKeys.delete(k);
+      }
     });
 
-    drawer.style.display = sfState.baseDrawerOpen ? 'grid' : 'none';
-    drawer.innerHTML = entries.map(([key, name]) => {
-      const checked = sfState.selectedBaseKeys.has(key) ? 'checked' : '';
-      return `<label class="chip-check">
-        <input type="checkbox" ${checked} onchange="SearchFilter.toggleBase('${App.esc(key)}')">
+    if (!sfState.manuallyUncheckedBases) sfState.manuallyUncheckedBases = new Set();
+    availEntries.forEach(([key]) => {
+      if (!sfState.manuallyUncheckedBases.has(key) && !sfState.clearedAllManually) {
+        sfState.selectedBaseKeys.add(key);
+      }
+    });
+
+    const totalAvailCount = availEntries.length;
+    const totalBaseCount = entries.length;
+    const selectedCount = availEntries.filter(([key]) => sfState.selectedBaseKeys.has(key)).length;
+    const allAvailSelected = totalAvailCount > 0 && selectedCount === totalAvailCount;
+    const noneSelected = selectedCount === 0;
+
+    if (toggleBtn) toggleBtn.style.display = totalBaseCount > 0 ? 'inline-flex' : 'none';
+    drawer.style.display = (sfState.baseDrawerOpen && totalBaseCount > 0) ? 'grid' : 'none';
+
+    const noAvailBanner = totalAvailCount === 0
+      ? `<span style="color:#B91C1C;font-weight:700;">選択中の日程・条件で空き枠がある拠点はありません</span>`
+      : `空き枠あり：<strong>${selectedCount} / ${totalAvailCount} 拠点</strong>を選択中${totalBaseCount > totalAvailCount ? `（空きなし ${totalBaseCount - totalAvailCount} 拠点は選択不可）` : ''}`;
+
+    const toolbarHtml = `<div style="grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding-bottom: 8px; margin-bottom: 4px; border-bottom: 1px dashed #CBD5E1;">
+      <span style="font-size: 12px; color: #334155;">${noAvailBanner}</span>
+      <div style="display: inline-flex; gap: 6px;">
+        <button type="button" class="btn-outline-sm" style="padding: 4px 10px; font-size: 12px; ${(allAvailSelected || totalAvailCount === 0) ? 'opacity:0.45;cursor:default;' : ''}" ${(allAvailSelected || totalAvailCount === 0) ? 'disabled' : ''} onclick="SearchFilter.selectAllBases()">全選択</button>
+        <button type="button" class="btn-outline-sm" style="padding: 4px 10px; font-size: 12px; ${noneSelected ? 'opacity:0.45;cursor:default;' : ''}" ${noneSelected ? 'disabled' : ''} onclick="SearchFilter.clearAllBases()">チェックを外す</button>
+      </div>
+    </div>`;
+
+    const chipsHtml = entries.map(([key, name, hasSlot]) => {
+      if (!hasSlot) {
+        return `<label class="chip-check" style="background:#F1F5F9;border-color:#E2E8F0;color:#94A3B8;cursor:not-allowed;opacity:0.72;" title="選択中の日程・条件では空き枠がありません">
+          <input type="checkbox" disabled>
+          <span>${App.esc(name)}<small style="margin-left:4px;font-size:10.5px;color:#94A3B8;">(空きなし)</small></span>
+        </label>`;
+      }
+      const isChecked = sfState.selectedBaseKeys.has(key);
+      return `<label class="chip-check ${isChecked ? 'active' : ''}">
+        <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="SearchFilter.toggleBase('${App.esc(key)}')">
         <span>${App.esc(name)}</span>
       </label>`;
     }).join('');
 
-    summary.textContent = sfState.selectedBaseKeys.size === 0
-      ? `選択中エリアの全拠点（${entries.length} 拠点）`
-      : `${sfState.selectedBaseKeys.size} 拠点を指定中`;
+    drawer.innerHTML = toolbarHtml + chipsHtml;
+
+    const prefsLabel = Array.from(sfState.selectedPrefs).join('・');
+    if (totalAvailCount === 0) {
+      summary.textContent = `${prefsLabel}エリア（選択中の日程では空き枠のある拠点がありません）`;
+    } else if (noneSelected) {
+      summary.textContent = `${prefsLabel}エリア（0 / ${totalAvailCount} 拠点 — 1拠点以上チェックしてください）`;
+    } else if (allAvailSelected) {
+      summary.textContent = `${prefsLabel}エリア（空き枠のある全 ${totalAvailCount} 拠点を選択中）`;
+    } else {
+      summary.textContent = `${prefsLabel}エリア（${selectedCount} / ${totalAvailCount} 拠点を選択中）`;
+    }
   }
 
   async function computeDistanceMap(queryText) {
@@ -80,7 +111,7 @@ const SearchLocation = (() => {
     const oLat = Number(res.origin.lat);
     const oLng = Number(res.origin.lng);
     const map = {};
-    (App.state.cards || []).forEach(c => {
+    ((App.state && App.state.cards) || []).forEach(c => {
       if (c.baseKey && c.lat !== undefined && c.lng !== undefined) {
         const dLat = (Number(c.lat) - oLat) * Math.PI / 180;
         const dLng = (Number(c.lng) - oLng) * Math.PI / 180;
@@ -93,6 +124,15 @@ const SearchLocation = (() => {
     return { map, label: res.origin.label || queryText };
   }
 
-  return { renderPrefChips, renderBaseDrawer, getScopedBaseEntries, computeDistanceMap };
+  return {
+    cleanBaseLabel: SearchLocationData.cleanBaseLabel,
+    buildDynamicPrefList: SearchLocationData.buildDynamicPrefList,
+    computeAvailableBaseKeySet: SearchLocationData.computeAvailableBaseKeySet,
+    getScopedBaseEntries: SearchLocationData.getScopedBaseEntries,
+    getBaseKeysForPref: SearchLocationData.getBaseKeysForPref,
+    renderPrefChips,
+    renderBaseDrawer,
+    computeDistanceMap
+  };
 })();
 </script>

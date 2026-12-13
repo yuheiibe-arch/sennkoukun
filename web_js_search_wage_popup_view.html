@@ -2,132 +2,150 @@
 const SearchWagePopupView = (() => {
   function ensureModal() {
     if (document.getElementById('wagePopupModal')) return;
-    const modal = document.createElement('div');
-    modal.id = 'wagePopupModal';
-    modal.className = 'wage-pop-overlay';
-    modal.style.display = 'none';
-    modal.innerHTML = `
-      <div class="wage-pop-dialog" role="dialog" aria-modal="true" aria-labelledby="wagePopTitle">
+    const el = document.createElement('div');
+    el.id = 'wagePopupModal';
+    el.className = 'wage-pop-overlay';
+    el.style.display = 'none';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.setAttribute('aria-label', '時給・日給一覧');
+    el.onclick = function(ev) {
+      if (ev && ev.target === el && typeof SearchWagePopup !== 'undefined') {
+        SearchWagePopup.close();
+      }
+    };
+    el.innerHTML = `
+      <div class="wage-pop-dialog" onclick="event.stopPropagation()">
         <div class="wage-pop-header">
-          <strong id="wagePopTitle">時給・日給一覧</strong>
-          <button type="button" class="btn-ghost-sm" onclick="SearchWagePopup.close()">閉じる</button>
+          <strong id="wagePopupTitle">時給・日給一覧</strong>
+          <button type="button" class="modal-close-btn" onclick="SearchWagePopup.close()">閉じる</button>
         </div>
         <div id="wagePopupBody" class="wage-pop-body"></div>
       </div>
     `;
-    document.body.appendChild(modal);
+    document.body.appendChild(el);
   }
 
-  function formatTimeSlotsLines(row) {
-    return `<div class="wage-time-stack">
-      <div class="wage-time-line"><span class="wage-time-key">午前</span><span class="wage-time-val">${App.esc(row.amText || '—')}</span></div>
-      <div class="wage-time-line"><span class="wage-time-key">午後</span><span class="wage-time-val">${App.esc(row.pmText || '—')}</span></div>
-      <div class="wage-time-line"><span class="wage-time-key">夜間</span><span class="wage-time-val">${App.esc(row.ntText || '—')}</span></div>
+  function renderHourlyStack(row) {
+    const pairs = [
+      { key: '午前', val: row.amText },
+      { key: '午後', val: row.pmText },
+      { key: '夜間', val: row.ntText }
+    ].filter(item => item.val && item.val !== '—' && item.val !== '-');
+
+    if (pairs.length === 0) {
+      return '<div class="wage-time-line"><span class="wage-time-val">—</span></div>';
+    }
+    return `<div class="wage-time-stack">${
+      pairs.map(p =>
+        `<div class="wage-time-line"><span class="wage-time-key">${p.key}</span><span class="wage-time-val">${App.esc(p.val)}</span></div>`
+      ).join('')
+    }</div>`;
+  }
+
+  function renderDailyCell(val) {
+    const clean = (val && val !== '-') ? String(val) : '—';
+    return `<span class="wage-time-val">${App.esc(clean)}</span>`;
+  }
+
+  function resolvePrefLabel(row, isKansai) {
+    const p = String((row && row.pref) || '').trim();
+    if (p) return p;
+    return isKansai ? '大阪' : '東京';
+  }
+
+  function renderSectionTable(areaClass, rows, isKansai) {
+    if (!rows || rows.length === 0) {
+      return `<div class="wage-table-scroll"><div class="wage-info-box" style="margin:10px;">該当する拠点がありません。</div></div>`;
+    }
+
+    const bodyHtml = rows.map(r => {
+      const tierText = r.tierLabel || (r.isHighTier ? '高水準' : '標準');
+      const tierCls = r.isHighTier || tierText === '高水準' ? 'high' : 'std';
+      const baseName = r.name || r.baseName || r.displayName || '';
+      const prefText = resolvePrefLabel(r, isKansai);
+
+      return `<tr class="${areaClass}">
+        <td class="wage-tier-cell"><span class="wage-tier-badge ${tierCls}">${App.esc(tierText)}</span></td>
+        <td class="wage-base-cell">${App.esc(baseName)}</td>
+        <td class="wage-area-cell ${areaClass}">${App.esc(prefText)}</td>
+        <td>${renderHourlyStack(r)}</td>
+        <td>${renderDailyCell(r.wdDailyText)}</td>
+        <td>${renderDailyCell(r.weDailyText)}</td>
+      </tr>`;
+    }).join('');
+
+    return `<div class="wage-table-scroll">
+      <table class="wage-popup-table">
+        <thead>
+          <tr>
+            <th>水準</th>
+            <th>拠点</th>
+            <th>都道府県</th>
+            <th>時給（午前・午後・夜間）</th>
+            <th>1日あたり日給上限（平日）</th>
+            <th>1日あたり日給上限（土日祝）</th>
+          </tr>
+        </thead>
+        <tbody>${bodyHtml}</tbody>
+      </table>
     </div>`;
   }
 
-  function formatTierBadge(row) {
-    if (row.isHighTier) {
-      return '<span class="wage-tier-badge high">高水準</span>';
-    }
-    return '<span class="wage-tier-badge std">標準</span>';
-  }
-
-  function renderTable(rows, emptyMsg, areaClass) {
-    if (!rows || rows.length === 0) {
-      return `<div class="helper-inline">${App.esc(emptyMsg)}</div>`;
-    }
-    return `<table class="wage-popup-table ${areaClass}">
-      <thead>
-        <tr>
-          <th>水準</th>
-          <th>拠点</th>
-          <th>エリア</th>
-          <th>時給（午前・午後・夜間）</th>
-          <th>1日あたり日給上限（平日）</th>
-          <th>1日あたり日給上限（土日祝）</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${rows.map(r => {
-          const areaLabel = r.area || r.pref || '—';
-          return `<tr class="${areaClass}">
-            <td class="wage-tier-cell">${formatTierBadge(r)}</td>
-            <td><strong>${App.esc(r.name)}</strong></td>
-            <td class="wage-area-cell ${areaClass}">${App.esc(areaLabel)}</td>
-            <td>${formatTimeSlotsLines(r)}</td>
-            <td>${App.esc(r.wdDailyText || '—')}</td>
-            <td>${App.esc(r.weDailyText || '—')}</td>
-          </tr>`;
-        }).join('')}
-      </tbody>
-    </table>`;
-  }
-
   function renderContent(opts) {
+    ensureModal();
     const body = document.getElementById('wagePopupBody');
     if (!body) return;
 
-    const activeAreaTab = opts.activeAreaTab;
-    const activeKantoSubTab = opts.activeKantoSubTab;
-    const kantoRowsAll = opts.kantoRowsAll || [];
-    const kansaiRows = opts.kansaiRows || [];
-    const subTabs = opts.subTabs || ['すべて'];
-    const sheetName = opts.sheetName || '';
-    const periodLabel = opts.periodLabel || '';
+    const activeAreaTab = opts.activeAreaTab === '関西' ? '関西' : '関東';
+    const activeKantoSubTab = opts.activeKantoSubTab || 'すべて';
+    const kantoRowsAll = Array.isArray(opts.kantoRowsAll) ? opts.kantoRowsAll : [];
+    const kansaiRows = Array.isArray(opts.kansaiRows) ? opts.kansaiRows : [];
+    const subTabs = Array.isArray(opts.subTabs) && opts.subTabs.length > 0 ? opts.subTabs : ['すべて'];
 
-    const filteredKantoRows = activeKantoSubTab === 'すべて'
-      ? kantoRowsAll
-      : kantoRowsAll.filter(r => r.pref === activeKantoSubTab);
+    const isKansai = activeAreaTab === '関西';
+    const filteredRows = isKansai
+      ? kansaiRows
+      : (activeKantoSubTab === 'すべて'
+          ? kantoRowsAll
+          : kantoRowsAll.filter(r => resolvePrefLabel(r, false) === activeKantoSubTab));
 
-    const isKanto = activeAreaTab === '関東';
-    const kantoSubTabsHtml = `
-      <div class="wage-sub-tabs" role="tablist" aria-label="関東エリア細分化">
-        ${subTabs.map(sub => {
-          const cnt = sub === 'すべて' ? kantoRowsAll.length : kantoRowsAll.filter(r => r.pref === sub).length;
-          const act = activeKantoSubTab === sub ? 'active' : '';
-          return `<button type="button" class="wage-sub-tab ${act}" onclick="SearchWagePopup.switchKantoSubTab('${App.esc(sub)}')">
-            ${App.esc(sub)} <span class="wage-sub-cnt">${cnt}</span>
-          </button>`;
-        }).join('')}
-      </div>
-    `;
+    const areaTabsHtml = `<div class="wage-area-tabs">
+      <button type="button" class="wage-area-tab kanto-tab ${!isKansai ? 'active' : ''}" onclick="SearchWagePopup.switchTab('関東')">
+        関東 <span class="wage-tab-cnt">${kantoRowsAll.length}</span>
+      </button>
+      <button type="button" class="wage-area-tab kansai-tab ${isKansai ? 'active' : ''}" onclick="SearchWagePopup.switchTab('関西')">
+        関西 <span class="wage-tab-cnt">${kansaiRows.length}</span>
+      </button>
+    </div>`;
 
-    const tabContentHtml = isKanto
-      ? `<div class="wage-section-block is-kanto">
-          <div class="wage-section-head kanto">関東エリア（高水準〜標準／時給降順／${App.esc(activeKantoSubTab)}）</div>
-          ${kantoSubTabsHtml}
-          ${renderTable(filteredKantoRows, '該当する関東エリアデータがありません。', 'area-kanto')}
+    const subTabsHtml = !isKansai
+      ? `<div class="wage-sub-tabs">
+          ${subTabs.map(t => `<button type="button" class="wage-sub-tab ${activeKantoSubTab === t ? 'active' : ''}" onclick="SearchWagePopup.switchKantoSubTab('${App.esc(t)}')">
+            ${App.esc(t)}
+          </button>`).join('')}
         </div>`
-      : `<div class="wage-section-block is-kansai">
-          <div class="wage-section-head kansai">関西エリア（高水準〜標準／時給降順）</div>
-          ${renderTable(kansaiRows, '該当する関西エリアデータがありません。', 'area-kansai')}
-        </div>`;
+      : '';
 
-    const metaParts = [periodLabel, sheetName ? `参照シート：${sheetName}` : ''].filter(Boolean).join(' ／ ');
+    const periodText = opts.periodLabel || ((App.state && App.state.period && App.state.period.periodLabel) ? App.state.period.periodLabel : '対象期間');
+    const sheetInfo = opts.sheetName ? ` ／ 参照シート：${App.esc(opts.sheetName)}` : '';
 
-    body.innerHTML = `
-      <div class="wage-secret-box" role="alert">
-        <span class="wage-secret-badge">【社外秘】</span>
-        <span class="wage-secret-msg">スクリーンショット撮影・複製・外部共有は禁止されています</span>
-      </div>
+    const secretNoticeHtml = `<div class="wage-secret-box">
+      <span class="wage-secret-badge">【社外秘】</span>
+      <span class="wage-secret-msg">スクリーンショット撮影・複製・外部共有は禁止されています</span>
+    </div>`;
+    const infoHtml = `<div class="wage-info-box">
+      <strong>${App.esc(periodText)}</strong>${sheetInfo}<br>
+      ※年度・期により変更となる場合があります ／ 水準目安：<strong>高水準</strong>（エリア平均超）・<strong>標準</strong>（基本基準・各区分内は時給降順）
+    </div>`;
 
-      <div class="wage-info-box">
-        ${metaParts ? `<strong>${App.esc(metaParts)}</strong><br>` : ''}
-        年度・期により変更となる場合があります ／ 水準目安：<strong>高水準</strong>（エリア平均超え）・<strong>標準</strong>（基本基準・各区分内は時給降順）
-      </div>
+    const tableHtml = renderSectionTable(
+      isKansai ? 'area-kansai' : 'area-kanto',
+      filteredRows,
+      isKansai
+    );
 
-      <div class="wage-area-tabs" role="tablist" aria-label="エリア別時給一覧">
-        <button type="button" class="wage-area-tab kanto-tab ${isKanto ? 'active' : ''}" onclick="SearchWagePopup.switchTab('関東')">
-          関東 <span class="wage-tab-cnt">${kantoRowsAll.length}</span>
-        </button>
-        <button type="button" class="wage-area-tab kansai-tab ${!isKanto ? 'active' : ''}" onclick="SearchWagePopup.switchTab('関西')">
-          関西 <span class="wage-tab-cnt">${kansaiRows.length}</span>
-        </button>
-      </div>
-
-      ${tabContentHtml}
-    `;
+    body.innerHTML = secretNoticeHtml + infoHtml + areaTabsHtml + subTabsHtml + tableHtml;
   }
 
   return { ensureModal, renderContent };

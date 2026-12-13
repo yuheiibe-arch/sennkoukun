@@ -5,7 +5,24 @@ const SearchWagePopup = (() => {
   let masterCache = null;
   let fetchingPromise = null;
 
+  function canAccessWagePopup() {
+    if (typeof CartState !== 'undefined' && typeof CartState.shouldShowWage === 'function') {
+      if (!CartState.shouldShowWage()) return false;
+    }
+    if (typeof App !== 'undefined' && App.state) {
+      if (!App.state.sessionToken) return false;
+      if (App.state.doctor && (App.state.doctor.isFullTime || App.state.doctor.showWage === false)) return false;
+      if (App.state.doctorWorkdayProfile && (App.state.doctorWorkdayProfile.isFullTime || App.state.doctorWorkdayProfile.showWage === false)) return false;
+      return true;
+    }
+    return false;
+  }
+
   function renderTableBody() {
+    if (!canAccessWagePopup()) {
+      close();
+      return;
+    }
     if (typeof SearchWagePopupView !== 'undefined' && SearchWagePopupView.ensureModal) {
       SearchWagePopupView.ensureModal();
     }
@@ -49,6 +66,10 @@ const SearchWagePopup = (() => {
   }
 
   function prefetchMaster() {
+    if (!canAccessWagePopup()) {
+      masterCache = null;
+      return Promise.resolve(null);
+    }
     if (masterCache && Array.isArray(masterCache.rows) && masterCache.rows.length > 0) {
       return Promise.resolve(masterCache);
     }
@@ -62,6 +83,12 @@ const SearchWagePopup = (() => {
           google.script.run
             .withSuccessHandler(res => {
               fetchingPromise = null;
+              if (res && res.forbiddenForFullTime) {
+                masterCache = null;
+                close();
+                resolve(null);
+                return;
+              }
               if (res && res.ok && Array.isArray(res.rows) && res.rows.length > 0) {
                 masterCache = res;
                 const modal = document.getElementById('wagePopupModal');
@@ -88,20 +115,30 @@ const SearchWagePopup = (() => {
   }
 
   function getMasterCache() {
-    return masterCache;
+    return canAccessWagePopup() ? masterCache : null;
+  }
+
+  function clearCache() {
+    masterCache = null;
   }
 
   function switchTab(areaName) {
+    if (!canAccessWagePopup()) return;
     activeAreaTab = areaName === '関西' ? '関西' : '関東';
     renderTableBody();
   }
 
   function switchKantoSubTab(subName) {
+    if (!canAccessWagePopup()) return;
     activeKantoSubTab = subName || 'すべて';
     renderTableBody();
   }
 
   function open(initialArea) {
+    if (!canAccessWagePopup()) {
+      close();
+      return;
+    }
     if (typeof SearchWagePopupView !== 'undefined' && SearchWagePopupView.ensureModal) {
       SearchWagePopupView.ensureModal();
     }
@@ -127,14 +164,6 @@ const SearchWagePopup = (() => {
     if (modal) modal.style.display = 'none';
   }
 
-  if (typeof window !== 'undefined') {
-    window.addEventListener('load', () => {
-      setTimeout(() => {
-        prefetchMaster();
-      }, 200);
-    });
-  }
-
-  return { open, close, switchTab, switchKantoSubTab, prefetchMaster, getMasterCache };
+  return { open, close, clearCache, switchTab, switchKantoSubTab, prefetchMaster, getMasterCache };
 })();
 </script>

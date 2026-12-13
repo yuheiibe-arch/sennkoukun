@@ -2,6 +2,13 @@
 const CartConfirm = (() => {
   let activeConfirmMonth = '';
 
+  function isFullTime() {
+    if (typeof CartState !== 'undefined' && typeof CartState.isFullTimeDoctor === 'function') {
+      return CartState.isFullTimeDoctor();
+    }
+    return Boolean(App.state && App.state.doctor && App.state.doctor.isFullTime);
+  }
+
   function selectConfirmMonth(ym) {
     activeConfirmMonth = ym || '';
     render();
@@ -28,6 +35,7 @@ const CartConfirm = (() => {
     const errBox = document.getElementById('confirmError');
     if (errBox) errBox.style.display = 'none';
 
+    const fullTime = isFullTime();
     const allProj = (typeof CartView !== 'undefined' && typeof CartView.calcMonthlyProjection === 'function')
       ? CartView.calcMonthlyProjection()
       : [];
@@ -56,8 +64,21 @@ const CartConfirm = (() => {
         ? '<p class="helper-inline">選択中の枠がありません。「前の画面に戻る」または「空き枠検索」から空き枠をお選びください。</p>'
         : monthTabsHtml + (() => {
             const m = curMonthObj;
-            const total = (m.confirmed || 0) + (m.pending || 0) + (m.cart || 0);
-            const overNote = total > m.limit
+            const extraTotal = (m.confirmed || 0) + (m.pending || 0) + (m.cart || 0);
+
+            if (fullTime) {
+              const ownH = Number(m.ownHours || 0);
+              const ownD = Number(m.ownDays || 0);
+              const grandTotal = ownH + extraTotal;
+              return `<div class="month-box">
+                <div class="month-box-title">${App.esc(m.label)} の稼働見込（所定休出）</div>
+                <div class="month-box-stat">通常勤務：${ownH}時間（${ownD}日） ／ 所定休出：今回 ${m.cart}時間（確定済 ${m.confirmed || 0}時間・審査中 ${m.pending || 0}時間）</div>
+                <div class="month-box-rem">当月合計稼働見込：${grandTotal}時間（うち所定休出 ${extraTotal}時間）</div>
+                <div class="month-box-note">※12連勤以上にならないようご注意ください（12連勤となる日程は自動で選択不可になります）。</div>
+              </div>`;
+            }
+
+            const overNote = extraTotal > m.limit
               ? `<div class="over-warn-text">月${m.limit}時間を超過しています（チェックを外して調整するか事務局で調整対象となります）</div>`
               : '';
             const wageText = m.hasWage
@@ -66,7 +87,7 @@ const CartConfirm = (() => {
             return `<div class="month-box">
               <div class="month-box-title">${App.esc(m.label)} の稼働・目安月給</div>
               <div class="month-box-stat">今回選択：${m.cart}時間（既存：確定${m.confirmed || 0}時間／審査中${m.pending || 0}時間）</div>
-              <div class="month-box-rem">当月合計見込：${total}時間 ／ 上限${m.limit}時間</div>
+              <div class="month-box-rem">当月合計見込：${extraTotal}時間 ／ 上限${m.limit}時間</div>
               <div class="month-box-wage">${wageText}</div>
               <div class="month-box-note">※下の内訳から不要な日のチェックを外すと、当月の時間と目安月給がすぐ再計算されます。</div>
               ${overNote}
@@ -90,19 +111,22 @@ const CartConfirm = (() => {
 
     if (submitBtn) submitBtn.disabled = false;
     if (listEl) {
-      listEl.innerHTML = monthItems.map(it =>
-        `<label class="entry-row" style="cursor:pointer;">
+      listEl.innerHTML = monthItems.map(it => {
+        const wageSubHtml = (!fullTime && it.dailyLabel)
+          ? `<div class="wage-sub">${App.esc(it.dailyLabel)}</div>`
+          : '';
+        return `<label class="entry-row" style="cursor:pointer;">
           <div class="btn-row-inline" style="gap:12px;">
             <input type="checkbox" checked
               onchange="CartConfirm.onConfirmCheckToggle('${App.esc(it.cardId)}', '${App.esc(it.optionId)}', this.checked)">
             <div>
               <strong>${App.esc(it.ymd)}（${App.esc(it.dowJa)}）</strong> 【${App.esc(it.displayName)}】 ${App.esc(it.startHour)}:00〜${App.esc(it.endHour)}:00（${it.hours}時間）
-              <div class="wage-sub">${App.esc(it.dailyLabel || '')}</div>
+              ${wageSubHtml}
             </div>
           </div>
           <span class="helper-inline">チェックを外すと除外</span>
-        </label>`
-      ).join('');
+        </label>`;
+      }).join('');
     }
   }
 

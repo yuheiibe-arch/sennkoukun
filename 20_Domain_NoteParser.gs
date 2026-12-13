@@ -1,95 +1,203 @@
 /**
- * 役割: 常勤・定期非常勤の「勤務備考」を解析し、期間ブロック・曜日・第N週・丸め時刻・祝日/年末年始設定に構造化する
+ * 役割: 常勤・定期非常勤の「勤務備考」を解析し、期間ブロック・曜日・第N週・隔週・丸め時刻・祝日/年末年始設定に構造化する
+ *       （医師情報ブック「共通ヘルパー関数.gs」の最強パーサー仕様と完全互換）
  * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs
  */
 const NoteParser = (() => {
   const DOW_MAP = { '日': 0, '月': 1, '火': 2, '水': 3, '木': 4, '金': 5, '土': 6 };
+  const RANGE_CHARS = '[～~〜\\-－−ーｰ\\u2010-\\u2015\\u2212]';
 
-  /**
-   * 時刻丸めルール（要件4.4: 1時間まるごと勤務していない時間帯は募集枠にする）
-   * ・開始時刻は切り上げる（09:30 → 10）
-   * ・終了時刻は切り捨てる（17:30 → 17, 20:15 → 20）
-   */
   function roundStartHour(hh, mm) {
     return Number(mm) > 0 ? Number(hh) + 1 : Number(hh);
   }
 
   function roundEndHour(hh, mm) {
-    return Number(hh); // 分が何分であっても切り捨て
+    return Number(hh);
   }
 
-  /** 週・曜日指定文字列（例: "毎週火曜日", "第1・3・5水曜日", "隔週土曜日"）を解析する */
-  function parseFreqAndDows(specStr) {
-    const s = UtilText.cleanText(specStr);
-    let weeks = [1, 2, 3, 4, 5];
-    let isBiweeklyUnspecified = false;
+  /** 拠点名の長音（センター北・ららぽーと等）を壊さず、全角数字と日付・時刻間の波線・ハイフンのみ正規化する */
+  function standardizeLine(rawLine) {
+    if (!rawLine) return '';
+    let s = String(rawLine).normalize('NFKC').trim();
+    s = s.replace(/^["']|["']$/g, '').trim();
 
-    const nthMatch = s.match(/第([1-5・,、\s]+)([^\d])/);
-    if (nthMatch) {
-      const nums = nthMatch[1].match(/[1-5]/g);
-      if (nums && nums.length > 0) weeks = nums.map(Number);
-    } else if (s.includes('隔週')) {
-      // 週番号の指定がない「隔週」は全週を埋まっている扱いにする（要件4.3）
-      weeks = [1, 2, 3, 4, 5];
-      isBiweeklyUnspecified = true;
-    } else if (!s.includes('毎週')) {
-      // 「毎週」「第N」「隔週」のいずれも無い場合は解析不能
-      return null;
+    const dateToken = '\\d{4}\\s*[\\/\\.\\-年]\\s*\\d{1,2}\\s*[\\/\\.\\-月]\\s*\\d{1,2}\\s*日?';
+    const shortDateToken = '\\d{1,2}\\s*[\\/月]\\s*\\d{1,2}\\s*日?';
+    const timeToken = '\\d{1,2}(?::\\d{2})?\\s*時?';
+
+    s = s.replace(new RegExp(`(${dateToken})\\s*${RANGE_CHARS}+\\s*(${dateToken})?`, 'g'), (_, d1, d2) => d2 ? `${d1}～${d2}` : `${d1}～`);
+    s = s.replace(new RegExp(`(${timeToken})\\s*${RANGE_CHARS}+\\s*(${timeToken})`, 'g'), '$1～$2');
+    s = s.replace(new RegExp(`(${shortDateToken})\\s*${RANGE_CHARS}+`, 'g'), '$1～');
+    return s;
+  }
+
+  function parseRuleFlag(val) {
+    if (val === null || val === undefined) return null;
+    const s = String(val).normalize('NFKC').trim();
+    if (!s || s === 'ー' || s === '-') return null;
+    if (/(なし|無|休|×|不可)/.test(s)) return false;
+    if (/(あり|有|勤|○|◯|可)/.test(s)) return true;
+    return null;
+  }
+
+  function parsePeriodHeaderLine(stdLine) {
+    if (/[【】]/.test(stdLine) && /(月|火|水|木|金|土|日)曜?/.test(stdLine)) return null;
+
+    const re = /^[■●▼※・\s]*(\d{4}\s*[\/\.\-年]\s*\d{1,2}\s*[\/\.\-月]\s*\d{1,2}\s*日?)\s*(?:～\s*(\d{4}\s*[\/\.\-年]\s*\d{1,2}\s*[\/\.\-月]\s*\d{1,2}\s*日?)?)?(.*)$/;
+    const m = stdLine.match(re);
+    if (!m) return null;
+
+    const rest = String(m[3] || '').trim();
+    if (/\d{1,2}:\d{2}/.test(rest)) return null;
+
+    const startYmd = UtilDate.toYmd(m[1]);
+    if (!startYmd) return null;
+    const endYmd = m[2] ? UtilDate.toYmd(m[2]) : '';
+
+    return {
+      startYmd,
+      endYmd,
+      openEnded: !endYmd,
+      rest
+    };
+  }
+
+  function extractTimeFromLine(lineNoBreak) {
+    const colonRe = /(\d{1,2}):(\d{2})\s*～\s*(\d{1,2})(?::(\d{2}))?/;
+    let m = lineNoBreak.match(colonRe);
+    if (m) {
+      return {
+        matchedText: m[0],
+        startH: roundStartHour(m[1], m[2]),
+        endH: roundEndHour(m[3], m[4] || 0)
+      };
     }
 
-    const dowPart = s.replace(/第[1-5・,、\s]+/g, '').replace(/毎週|隔週|曜日|曜/g, '');
+    const hourOnlyRe = /(?:[:：\s]|曜(?:日)?)(\d{1,2})\s*時?\s*～\s*(\d{1,2})\s*時?/;
+    m = lineNoBreak.match(hourOnlyRe);
+    if (m) {
+      const timePart = m[0].replace(/^[:：\s]|^曜(?:日)?/, '');
+      return {
+        matchedText: timePart,
+        startH: roundStartHour(m[1], 0),
+        endH: roundEndHour(m[2], 0)
+      };
+    }
+    return null;
+  }
+
+  /**
+   * 拠点と時刻を除いた文字列から「第N週／隔週／奇数・偶数週／アンカー日」と「曜日」を抽出する
+   * （医師情報「共通ヘルパー関数.gs」の数字全抽出ロジック＋隔週拡張）
+   */
+  function parseFreqAndDowsRobust(freqSpec, blockStartYmd) {
+    let s = String(freqSpec || '').normalize('NFKC').trim();
+    if (!s) return null;
+
+    let biweeklyAnchorYmd = null;
+    const anchorMatch = s.match(/(?:(\d{4})\s*[\/\-年]\s*)?(?<!第)(\d{1,2})\s*[\/月]\s*(\d{1,2})\s*日?(?!\s*週)/);
+    if (anchorMatch) {
+      const yr = anchorMatch[1] || (blockStartYmd ? blockStartYmd.slice(0, 4) : String(new Date().getFullYear()));
+      const mo = Number(anchorMatch[2]);
+      const dy = Number(anchorMatch[3]);
+      if (mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) {
+        const candidate = UtilDate.toYmd(`${yr}/${mo}/${dy}`);
+        if (candidate) biweeklyAnchorYmd = candidate;
+        s = s.replace(anchorMatch[0], ' ');
+      }
+    }
+
+    const cleanedForDow = s
+      .replace(/祝日|休日|平日|年末年始|終日/g, ' ')
+      .replace(/曜日|曜/g, ' ');
+
     const dows = [];
-    for (const ch of dowPart) {
+    for (const ch of cleanedForDow) {
       if (DOW_MAP[ch] !== undefined && !dows.includes(DOW_MAP[ch])) {
         dows.push(DOW_MAP[ch]);
       }
     }
     if (dows.length === 0) return null;
 
-    return { weeks, dows, isBiweeklyUnspecified };
+    let weeks = [1, 2, 3, 4, 5];
+    let isBiweeklyUnspecified = false;
+
+    const weekDigits = s.match(/[1-5]/g);
+    if (s.includes('毎週')) {
+      weeks = [1, 2, 3, 4, 5];
+    } else if (weekDigits && weekDigits.length > 0) {
+      weeks = Array.from(new Set(weekDigits.map(Number))).filter(n => n >= 1 && n <= 5).sort((a, b) => a - b);
+    } else if (s.includes('奇数週')) {
+      weeks = [1, 3, 5];
+    } else if (s.includes('偶数週')) {
+      weeks = [2, 4];
+    } else if (s.includes('隔週')) {
+      weeks = [1, 2, 3, 4, 5];
+      if (!biweeklyAnchorYmd) {
+        isBiweeklyUnspecified = true;
+      }
+    } else {
+      // 「毎週」「第N」「隔週」の記載が省略された曜日指定（例：【拠点】火曜日：9:00～18:00）も毎週として扱う
+      weeks = [1, 2, 3, 4, 5];
+    }
+
+    return { weeks, dows, isBiweeklyUnspecified, biweeklyAnchorYmd };
   }
 
-  /**
-   * 医師1名分の勤務備考テキストを解析し、{ blocks, errors } を返す
-   */
+  function minusOneDayYmd(ymd) {
+    const dt = UtilDate.parseYmd(ymd);
+    if (!dt) return '2099-12-31';
+    dt.setDate(dt.getDate() - 1);
+    return UtilDate.toYmd(dt) || '2099-12-31';
+  }
+
+  /** 医師1名分の勤務備考テキストを解析し、{ blocks, errors, hasIrregular } を返す */
   function parseDoctorRecord(rec, resolveBaseKeyFn) {
     const errors = [];
+    let hasIrregular = false;
     const rawNote = UtilText.cleanText(rec.note);
-    if (!rawNote) return { blocks: [], errors };
+    if (!rawNote) return { blocks: [], errors, hasIrregular: false };
 
-    const lines = rawNote.split(/\r?\n/).map(l => UtilText.cleanText(l)).filter(Boolean);
-    const periodRe = /^(\d{4}[\/\-年]\d{1,2}[\/\-月]\d{1,2}日?)\s*[～~〜\-－]\s*(\d{4}[\/\-年]\d{1,2}[\/\-月]\d{1,2}日?)(.*)$/;
-    const shiftRe = /^【([^】]+)】\s*(.+?)[:：]\s*(\d{1,2}):(\d{2})\s*[～~〜\-－]\s*(\d{1,2}):(\d{2})/;
+    const sheetHolFlag = parseRuleFlag(rec.holidayRule);
+    const sheetYeFlag = parseRuleFlag(rec.yearEndRule);
 
+    const lines = rawNote.split(/\r?\n/).map(standardizeLine).filter(Boolean);
     const rawBlocks = [];
     let current = null;
 
     lines.forEach(line => {
-      const pm = line.match(periodRe);
-      if (pm) {
+      const ph = parsePeriodHeaderLine(line);
+      if (ph) {
         if (current) rawBlocks.push(current);
         current = {
-          startYmd: UtilDate.toYmd(pm[1]),
-          endYmd: UtilDate.toYmd(pm[2]),
+          startYmd: ph.startYmd,
+          endYmd: ph.endYmd,
+          openEnded: ph.openEnded,
           lines: []
         };
-        const rest = UtilText.cleanText(pm[3]);
-        if (rest) current.lines.push(rest);
+        if (ph.rest) current.lines.push(ph.rest);
         return;
       }
       if (!current) {
-        // 期間指定行が無いままシフト行が始まった場合は通年ブロックとして救済しエラー記録
-        current = { startYmd: '2000-01-01', endYmd: '2099-12-31', lines: [], missingPeriod: true };
+        current = { startYmd: '2000-01-01', endYmd: '2099-12-31', openEnded: true, lines: [], missingPeriod: true };
       }
       current.lines.push(line);
     });
     if (current) rawBlocks.push(current);
 
+    for (let i = 0; i < rawBlocks.length; i++) {
+      if (rawBlocks[i].openEnded || !rawBlocks[i].endYmd) {
+        rawBlocks[i].endYmd = (i + 1 < rawBlocks.length && rawBlocks[i + 1].startYmd)
+          ? minusOneDayYmd(rawBlocks[i + 1].startYmd)
+          : '2099-12-31';
+      }
+    }
+
     const blocks = [];
 
     rawBlocks.forEach((b, bIdx) => {
       const targetLabel = `${rec.name}（${rec.rowNumber}行目・ブロック${bIdx + 1}）`;
-      if (b.missingPeriod || !b.startYmd || !b.endYmd) {
+      if (b.missingPeriod || !b.startYmd) {
         errors.push({
           category: '期間記載不備', sourceSheet: rec.sourceSheet, target: targetLabel,
           message: '期間指定（YYYY/MM/DD～YYYY/MM/DD）が見つかりません', snippet: b.lines.join(' / ').slice(0, 120)
@@ -101,26 +209,99 @@ const NoteParser = (() => {
       const shifts = [];
 
       b.lines.forEach(line => {
-        // 同一行または末尾行の（祝日：勤務あり／年末年始：勤務なし）を検出
-        const holMatch = line.match(/祝日[:：]\s*勤務(あり|なし)/);
-        const yeMatch = line.match(/年末年始[:：]\s*勤務(あり|なし)/);
-        if (holMatch) holidayWork = (holMatch[1] === 'あり');
-        if (yeMatch) yearEndWork = (yeMatch[1] === 'あり');
+        const holMatch = line.match(/祝日\s*[:：]\s*([^\s／/）)]+)/);
+        const yeMatch = line.match(/年末年始\s*[:：]\s*([^\s／/）)]+)/);
+        if (holMatch) {
+          const f = parseRuleFlag(holMatch[1]);
+          if (f !== null) holidayWork = f;
+        }
+        if (yeMatch) {
+          const f = parseRuleFlag(yeMatch[1]);
+          if (f !== null) yearEndWork = f;
+        }
 
-        // 祝日設定だけの行はシフト解析をスキップ
-        if (/^[（(].*祝日.*[）)]$/.test(line)) return;
+        if (/^[（(].*(?:祝日|年末年始).*[）)]$/.test(line)) return;
+        if (/^(?:休日|勤務なし|休み|ー|-)$/.test(line)) return;
 
-        const sm = line.match(shiftRe);
-        if (!sm) {
+        if (line.includes('変則')) {
+          hasIrregular = true;
+          return;
+        }
+
+        const lineNoBreak = line.replace(/[（(]\s*休憩[^）)]*[）)]/g, ' ').trim();
+        const timeInfo = extractTimeFromLine(lineNoBreak);
+        if (!timeInfo) {
           errors.push({
             category: 'シフト行解析不能', sourceSheet: rec.sourceSheet, target: targetLabel,
-            message: 'シフト書式（【拠点】曜日：開始～終了）として解釈できません', snippet: line
+            message: 'シフト時刻（開始～終了）を解釈できません', snippet: line
           });
           return;
         }
 
-        const rawBaseName = sm[1];
-        const freqSpec = sm[2];
+        const bracketMatches = Array.from(lineNoBreak.matchAll(/【([^】]+)】/g)).map(m => m[1]);
+        const rawBaseName = bracketMatches.length > 0
+          ? bracketMatches[bracketMatches.length - 1]
+          : (rec.mainDuty || '');
+
+        const freqSpec = lineNoBreak
+          .replace(/【[^】]+】/g, ' ')
+          .replace(timeInfo.matchedText, ' ')
+          .replace(/[:：]/g, ' ')
+          .trim();
+
+        const parsedFreq = parseFreqAndDowsRobust(freqSpec, b.startYmd);
+        if (!parsedFreq) {
+          errors.push({
+            category: '週・曜日解析不能', sourceSheet: rec.sourceSheet, target: targetLabel,
+            message: `頻度・曜日の指定「${freqSpec}」を解釈できません`, snippet: line
+          });
+          return;
+        }
+
+        if (parsedFreq.isBiweeklyUnspecified) {
+          hasIrregular = true;
+        }
+
+        const startH = timeInfo.startH;
+        const endH = timeInfo.endH;
+        if (endH <= startH) return;
+
+        // 午前/午後で拠点が異なる併記（例：【拠点A/拠点B】9:00～18:00）にも対応
+        const slashParts = String(rawBaseName || '').split(/[\/／]/).map(s => UtilText.cleanText(s)).filter(Boolean);
+        if (slashParts.length === 2 && startH < 13 && endH > 15) {
+          const keyAm = resolveBaseKeyFn(slashParts[0], rec.dept);
+          const keyPm = resolveBaseKeyFn(slashParts[1], rec.dept);
+          if (keyAm) {
+            shifts.push({
+              baseKey: keyAm,
+              weeks: parsedFreq.weeks,
+              dows: parsedFreq.dows,
+              startHour: startH,
+              endHour: 13,
+              isBiweeklyUnspecified: parsedFreq.isBiweeklyUnspecified,
+              biweeklyAnchorYmd: parsedFreq.biweeklyAnchorYmd
+            });
+          }
+          if (keyPm) {
+            shifts.push({
+              baseKey: keyPm,
+              weeks: parsedFreq.weeks,
+              dows: parsedFreq.dows,
+              startHour: 15,
+              endHour: endH,
+              isBiweeklyUnspecified: parsedFreq.isBiweeklyUnspecified,
+              biweeklyAnchorYmd: parsedFreq.biweeklyAnchorYmd
+            });
+          }
+          if (!keyAm && !keyPm) {
+            errors.push({
+              category: '拠点名未登録', sourceSheet: rec.sourceSheet, target: targetLabel,
+              message: `拠点マスタに「【${rawBaseName}】(${rec.dept})」が見つかりません`, snippet: line
+            });
+          }
+          return;
+        }
+
         const baseKey = resolveBaseKeyFn(rawBaseName, rec.dept);
         if (!baseKey) {
           errors.push({
@@ -130,29 +311,20 @@ const NoteParser = (() => {
           return;
         }
 
-        const parsedFreq = parseFreqAndDows(freqSpec);
-        if (!parsedFreq) {
-          errors.push({
-            category: '週・曜日解析不能', sourceSheet: rec.sourceSheet, target: targetLabel,
-            message: `頻度・曜日の指定「${freqSpec}」を解釈できません`, snippet: line
-          });
-          return;
-        }
-
-        const startH = roundStartHour(sm[3], sm[4]);
-        const endH = roundEndHour(sm[5], sm[6]);
-        if (endH > startH) {
-          shifts.push({
-            baseKey,
-            weeks: parsedFreq.weeks,
-            dows: parsedFreq.dows,
-            startHour: startH,
-            endHour: endH
-          });
-        }
+        shifts.push({
+          baseKey,
+          weeks: parsedFreq.weeks,
+          dows: parsedFreq.dows,
+          startHour: startH,
+          endHour: endH,
+          isBiweeklyUnspecified: parsedFreq.isBiweeklyUnspecified,
+          biweeklyAnchorYmd: parsedFreq.biweeklyAnchorYmd
+        });
       });
 
-      // 祝日・年末年始の記載漏れは「勤務あり（埋まっている）」扱いにし解析エラー一覧へ出す（要件4.3）
+      if (holidayWork === null && sheetHolFlag !== null) holidayWork = sheetHolFlag;
+      if (yearEndWork === null && sheetYeFlag !== null) yearEndWork = sheetYeFlag;
+
       if (shifts.length > 0 && (holidayWork === null || yearEndWork === null)) {
         errors.push({
           category: '祝日・年末年始記載漏れ', sourceSheet: rec.sourceSheet, target: targetLabel,
@@ -172,7 +344,7 @@ const NoteParser = (() => {
       });
     });
 
-    return { blocks, errors };
+    return { blocks, errors, hasIrregular };
   }
 
   return Object.freeze({

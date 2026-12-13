@@ -1,0 +1,225 @@
+<script>
+const SearchLocationData = (() => {
+  const BASE_ORDER_FALLBACK = ['東京', '神奈川', '埼玉', '千葉', '茨城', '大阪'];
+
+  function isKansaiCardOrPref(pref, area) {
+    if (String(area || '').trim() === '関西') return true;
+    return /^(大阪|兵庫|京都|奈良|滋賀|和歌山)/.test(String(pref || '').trim());
+  }
+
+  function isKansaiDoctor() {
+    const docArea = String((App.state && App.state.doctor && App.state.doctor.area) || '').trim();
+    return docArea === '関西';
+  }
+
+  /** 拠点名から余計な（東京）（小児科）（内科）などの括弧書きをすべて除去して純粋な拠点名にする */
+  function cleanBaseLabel(cardOrName) {
+    let raw = '';
+    if (cardOrName && typeof cardOrName === 'object') {
+      raw = cardOrName.canonical || cardOrName.displayName || cardOrName.baseKey || '';
+    } else {
+      raw = String(cardOrName || '');
+    }
+    return String(raw)
+      .replace(/__.*$/, '')
+      .replace(/[（(][^）)]*[）)]/g, '')
+      .trim();
+  }
+
+  /**
+   * 実カード（マスタ由来）＋設定順序から都道府県チップの並び順を動的構築する
+   * ・通常（関東等）：既知の非関西 → 未知の非関西 → 関西（語尾）
+   * ・関西医師の場合：関西（左端・大阪＋新関西府県） → 既知の非関西 → 未知の非関西
+   */
+  function buildDynamicPrefList() {
+    const cards = (App.state && Array.isArray(App.state.cards)) ? App.state.cards : [];
+    const serverOrder = (App.state && App.state.rules && Array.isArray(App.state.rules.prefOrder) && App.state.rules.prefOrder.length > 0)
+      ? App.state.rules.prefOrder
+      : BASE_ORDER_FALLBACK;
+
+    const kansaiPrefs = new Set(['大阪']);
+    const presentPrefs = new Set();
+
+    cards.forEach(c => {
+      if (!c || !c.pref) return;
+      const p = String(c.pref).trim();
+      if (!p) return;
+      presentPrefs.add(p);
+      if (isKansaiCardOrPref(p, c.area)) {
+        kansaiPrefs.add(p);
+      }
+    });
+
+    const kansaiDoc = isKansaiDoctor();
+    if (presentPrefs.size === 0) {
+      if (kansaiDoc) return ['大阪'].concat(serverOrder.filter(p => p !== '大阪'));
+      return serverOrder.slice();
+    }
+    if (kansaiDoc && Array.from(presentPrefs).every(p => !kansaiPrefs.has(p))) {
+      presentPrefs.add('大阪');
+    }
+
+    const knownNonKansai = [];
+    const knownKansai = [];
+    serverOrder.forEach(p => {
+      if (!presentPrefs.has(p)) return;
+      if (kansaiPrefs.has(p)) knownKansai.push(p);
+      else knownNonKansai.push(p);
+    });
+
+    const extraNonKansai = [];
+    const extraKansai = [];
+    Array.from(presentPrefs).sort((a, b) => a.localeCompare(b, 'ja')).forEach(p => {
+      if (serverOrder.indexOf(p) !== -1) return;
+      if (kansaiPrefs.has(p)) extraKansai.push(p);
+      else extraNonKansai.push(p);
+    });
+
+    if (kansaiDoc) {
+      return knownKansai.concat(extraKansai, knownNonKansai, extraNonKansai);
+    }
+    return knownNonKansai.concat(extraNonKansai, knownKansai, extraKansai);
+  }
+
+  /** 関西医師が初期状態で自動選択すべき関西の都道府県一覧を返す */
+  function getDefaultKansaiPrefs() {
+    const cards = (App.state && Array.isArray(App.state.cards)) ? App.state.cards : [];
+    const set = new Set();
+    cards.forEach(c => {
+      if (!c || !c.pref) return;
+      const p = String(c.pref).trim();
+      if (p && isKansaiCardOrPref(p, c.area)) {
+        set.add(p);
+      }
+    });
+    if (set.size === 0) set.add('大阪');
+    return Array.from(set);
+  }
+
+  function matchesTimeBandLocal(opt, selectedBands) {
+    if (!selectedBands || selectedBands.length === 0) return true;
+    const s = Number(opt.startHour);
+    const e = Number(opt.endHour);
+    return selectedBands.some(band => {
+      if (band === 'am') return s < 13 && e > 9;
+      if (band === 'pm') return s < 18 && e > 15;
+      if (band === 'night') return e > 18 || s >= 17;
+      return true;
+    });
+  }
+
+  /**
+   * 現在の日付・曜日・月範囲・時間帯・各種スイッチ条件において、
+   * 実際に応募可能な空き枠が1つ以上存在する baseKey の Set を返す
+   */
+  function computeAvailableBaseKeySet(sfState) {
+    const availKeys = new Set();
+    const cards = (App.state && Array.isArray(App.state.cards)) ? App.state.cards : [];
+    if (!sfState || cards.length === 0) return availKeys;
+
+    const allowedMonths = new Set(SearchCalendar.getScopedMonths(sfState));
+    const holMap = (App.state && App.state.holidayMap) || {};
+
+    const selectedBands = Array.from(document.querySelectorAll('#step-search input[type="checkbox"][value]:checked'))
+      .map(cb => cb.value)
+      .filter(v => v === 'am' || v === 'pm' || v === 'night');
+
+    const onlyNew = Boolean(document.getElementById('toggleNewOpen') && document.getElementById('toggleNewOpen').checked);
+    const onlyFullDay = Boolean(document.getElementById('toggleFullDay') && document.getElementById('toggleFullDay').checked);
+
+    const isWeeklyOrAvail = sfState.finderMode === 'weekly' || sfState.finderMode === 'available';
+    const onlyHoliday = sfState.finderMode === 'available' && Boolean(document.getElementById('onlyHolidayChk') && document.getElementById('onlyHolidayChk').checked);
+    const excludeHoliday = isWeeklyOrAvail && Boolean(document.getElementById('excludeHolidayChk') && document.getElementById('excludeHolidayChk').checked);
+    const onlyYearEnd = sfState.finderMode === 'available' && Boolean(document.getElementById('onlyYearEndChk') && document.getElementById('onlyYearEndChk').checked);
+    const excludeYearEnd = isWeeklyOrAvail && Boolean(document.getElementById('excludeYearEndChk') && document.getElementById('excludeYearEndChk').checked);
+
+    cards.forEach(card => {
+      if (!card || !card.baseKey) return;
+      if (allowedMonths.size > 0 && !allowedMonths.has(card.ym)) return;
+
+      if (sfState.finderMode === 'cal') {
+        if (sfState.selectedDates.size > 0 && !sfState.selectedDates.has(card.ymd)) return;
+      } else if (sfState.finderMode === 'weekly') {
+        if (sfState.excludedDates.has(card.ymd)) return;
+        if (sfState.selectedDows.size > 0 && !sfState.selectedDows.has(Number(card.dow))) return;
+      } else if (sfState.finderMode === 'available') {
+        if (sfState.excludedDates.has(card.ymd)) return;
+        if (sfState.selectedDows.size > 0 && !sfState.selectedDows.has(Number(card.dow))) return;
+      }
+
+      const isCardHoliday = Boolean(card.isHoliday) || Boolean(holMap[card.ymd]);
+      const isCardYearEnd = Boolean(card.isYearEnd) || (typeof SearchWeekly !== 'undefined' && SearchWeekly.isYearEndYmd(card.ymd));
+
+      if (onlyHoliday && !isCardHoliday) return;
+      if (excludeHoliday && isCardHoliday) return;
+      if (onlyYearEnd && !isCardYearEnd) return;
+      if (excludeYearEnd && isCardYearEnd) return;
+      if (onlyNew && !card.isNewOpen) return;
+
+      const baseOpts = (card.options || []).filter(o => o && o.available !== false);
+      if (baseOpts.length === 0) return;
+
+      const unblockedOpts = baseOpts.filter(opt => {
+        if (typeof CartView !== 'undefined' && CartView.isSelected(card.cardId, opt.id)) return true;
+        if (typeof CartView !== 'undefined' && typeof CartView.isOptionBlocked === 'function') {
+          return !CartView.isOptionBlocked(card.ymd, opt.startHour, opt.endHour, card.cardId, opt.id, card.baseKey).blocked;
+        }
+        return true;
+      });
+      if (unblockedOpts.length === 0) return;
+      if (onlyFullDay && !unblockedOpts.some(o => Number(o.hours) >= 9)) return;
+
+      const visibleOpts = unblockedOpts.filter(o => matchesTimeBandLocal(o, selectedBands));
+      if (visibleOpts.length === 0) return;
+
+      availKeys.add(card.baseKey);
+    });
+
+    return availKeys;
+  }
+
+  /** 指定した都道府県に属する拠点キー一覧を返す（onlyAvailable=true の場合は現在空き枠がある拠点のみ） */
+  function getBaseKeysForPref(pref, sfStateOpt, onlyAvailable) {
+    const keys = new Set();
+    if (!pref) return [];
+    const availSet = (onlyAvailable && sfStateOpt) ? computeAvailableBaseKeySet(sfStateOpt) : null;
+
+    ((App.state && App.state.cards) || []).forEach(c => {
+      if (!c || c.pref !== pref || !c.baseKey) return;
+      if (availSet && !availSet.has(c.baseKey)) return;
+      keys.add(c.baseKey);
+    });
+    return Array.from(keys);
+  }
+
+  /** 選択中の都道府県に属する拠点一覧を [baseKey, cleanName, hasAvailableSlot] の配列で返す */
+  function getScopedBaseEntries(sfState) {
+    if (!sfState || !sfState.selectedPrefs || sfState.selectedPrefs.size === 0) {
+      return [];
+    }
+    const availSet = computeAvailableBaseKeySet(sfState);
+    const baseMap = new Map();
+
+    ((App.state && App.state.cards) || []).forEach(c => {
+      if (!sfState.selectedPrefs.has(c.pref)) return;
+      if (c.baseKey && !baseMap.has(c.baseKey)) {
+        baseMap.set(c.baseKey, cleanBaseLabel(c));
+      }
+    });
+
+    return Array.from(baseMap.entries())
+      .map(([key, name]) => [key, name, availSet.has(key)])
+      .sort((a, b) => a[1].localeCompare(b[1], 'ja'));
+  }
+
+  return {
+    isKansaiDoctor,
+    cleanBaseLabel,
+    buildDynamicPrefList,
+    getDefaultKansaiPrefs,
+    computeAvailableBaseKeySet,
+    getBaseKeysForPref,
+    getScopedBaseEntries
+  };
+})();
+</script>

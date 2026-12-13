@@ -1,0 +1,174 @@
+<style>
+  /* 空き枠カード一覧グリッド・カード本体 */
+  .cards-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; width: 100%; }
+
+  .slot-card {
+    min-width: 0;
+    background: #FFFFFF;
+    border: 1.5px solid #CBD5E1;
+    border-left: 5px solid #64748B;
+    color: #111827;
+    border-radius: var(--radius);
+    padding: 15px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 12px;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+    transition: box-shadow 0.15s ease, border-color 0.15s ease;
+  }
+  .slot-card.single-card-selectable { cursor: pointer; }
+  .slot-card.single-card-selectable:hover {
+    border-color: #94A3B8;
+    box-shadow: 0 6px 14px rgba(15, 23, 42, 0.1);
+  }
+
+  /* 都道府県別テーマカラー */
+  .slot-card.pref-tokyo { border-left-color: #D9044B; background: #FFFCFD; }
+  .slot-card.pref-tokyo .pref-tag { background: #FCE7F3; color: #9D174D; border: 1px solid #F9A8D4; }
+
+  .slot-card.pref-kanagawa { border-left-color: #0F5298; background: #FAFDFE; }
+  .slot-card.pref-kanagawa .pref-tag { background: #DBEAFE; color: #1E40AF; border: 1px solid #93C5FD; }
+
+  .slot-card.pref-chiba { border-left-color: #0E7490; background: #FAFEFF; }
+  .slot-card.pref-chiba .pref-tag { background: #CFFAFE; color: #155E75; border: 1px solid #67E8F9; }
+
+  .slot-card.pref-saitama { border-left-color: #1B7A43; background: #FAFEFB; }
+  .slot-card.pref-saitama .pref-tag { background: #DCFCE7; color: #166534; border: 1px solid #86EFAC; }
+
+  .slot-card.pref-ibaraki { border-left-color: #B45309; background: #FFFDFA; }
+  .slot-card.pref-ibaraki .pref-tag { background: #FEF3C7; color: #92400E; border: 1px solid #FCD34D; }
+
+  .slot-card.pref-osaka { border-left-color: #3730A3; background: #FBFBFE; }
+  .slot-card.pref-osaka .pref-tag { background: #E0E7FF; color: #3730A3; border: 1px solid #A5B4FC; }
+
+  /* 選択中・ロック中カード状態 */
+  .slot-card.card-has-selected {
+    border: 2px solid #D9044B;
+    border-left: 5px solid #D9044B;
+    box-shadow: 0 4px 12px rgba(217, 4, 75, 0.12);
+    background-image: repeating-linear-gradient(
+      -45deg,
+      rgba(217, 4, 75, 0.03) 0px,
+      rgba(217, 4, 75, 0.03) 6px,
+      rgba(255, 255, 255, 0.75) 6px,
+      rgba(255, 255, 255, 0.75) 12px
+    );
+  }
+
+  .slot-card.card-disabled-gray {
+    background-color: #F1F5F9 !important;
+    border-color: #CBD5E1 !important;
+    border-left-color: #94A3B8 !important;
+    color: #64748B !important;
+    opacity: 0.75;
+    cursor: not-allowed !important;
+    box-shadow: none !important;
+  }
+  .slot-card.card-disabled-gray .slot-base-title,
+  .slot-card.card-disabled-gray .wage-main,
+  .slot-card.card-disabled-gray .access-link {
+    color: #64748B !important;
+  }
+  .slot-card.card-disabled-gray .pref-tag,
+  .slot-card.card-disabled-gray .free-time-highlight {
+    background: #E2E8F0 !important;
+    color: #475569 !important;
+    border-color: #CBD5E1 !important;
+  }
+
+  /* カード内テキスト・バッジ */
+  .slot-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .slot-date-line { font-weight: 700; font-size: 14px; color: #111827; }
+  .slot-date-line.hol { color: #B91C1C; }
+  .slot-base-title { font-size: 16px; font-weight: 800; color: #111827; margin-top: 2px; }
+  .slot-meta-line { font-size: 12px; color: #374151; margin-top: 5px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+  .free-time-highlight {
+    display: inline-block;
+    font-size: 13px;
+    font-weight: 800;
+    padding: 2px 9px;
+    border-radius: 6px;
+    background: #FEF08A;
+    color: #111827;
+    border: 1px solid #EAB308;
+  }
+
+  .pref-tag {
+    display: inline-block; padding: 2px 9px; border-radius: 999px;
+    font-size: 11px; font-weight: 700;
+    background: #E2E8F0; color: #1E293B;
+  }
+  .badge-new { background: #DCFCE7; color: #166534; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+  .badge-dist { background: #F1F5F9; color: #334155; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+  .badge-prov { background: var(--warn-bg); color: var(--warn-text); font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+
+  .wage-summary-box {
+    background: #F1F5F9;
+    border: 1px solid #CBD5E1;
+    border-radius: 8px;
+    padding: 9px 12px;
+    font-size: 12px;
+  }
+  .wage-main { font-weight: 700; font-size: 13px; color: #111827; }
+  .wage-sub { color: #4B5563; margin-top: 2px; }
+  .prov-ref-note { color: var(--warn-text); font-size: 11px; font-weight: 600; margin-top: 3px; }
+
+  /* 時間枠選択ボタン */
+  .time-btn-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+  .time-opt-btn {
+    border: 1px solid #CBD5E1;
+    background: #FFFFFF;
+    color: #111827;
+    border-radius: 8px;
+    padding: 7px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+    line-height: 1.35;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .time-opt-btn * { pointer-events: none; }
+  .time-opt-btn.single-choice-tab {
+    flex: 1 1 100%;
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 13px;
+  }
+  .time-opt-btn:hover:not(:disabled) {
+    background: #F8FAFC;
+    border-color: #64748B;
+  }
+  .time-opt-btn.is-selected {
+    background: #D9044B;
+    border-color: #A80038;
+    color: #FFFFFF;
+    box-shadow: 0 2px 6px rgba(217, 4, 75, 0.25);
+  }
+  .time-opt-btn.is-disabled-slot,
+  .time-opt-btn:disabled {
+    background-color: #F1F5F9 !important;
+    border-color: #CBD5E1 !important;
+    color: #64748B !important;
+    opacity: 0.75;
+    cursor: not-allowed !important;
+    pointer-events: none;
+    box-shadow: none !important;
+  }
+  .opt-wage-mini { display: block; font-size: 11px; opacity: 0.88; margin-top: 2px; font-weight: 500; }
+
+  /* カードフッター・ページネーション */
+  .slot-card-foot {
+    display: flex; justify-content: space-between; align-items: center;
+    border-top: 1px solid #E2E8F0;
+    padding-top: 10px; font-size: 12px; gap: 8px; flex-wrap: wrap;
+    color: #4B5563;
+  }
+  .access-link { color: #334155; font-weight: 600; text-decoration: underline; }
+  .access-link:hover { color: #111827; }
+  .access-muted { color: #94A3B8; }
+  .pagination-bar { text-align: center; margin: 16px 0; }
+</style>

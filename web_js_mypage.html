@@ -2,13 +2,30 @@
 const MyPageView = (() => {
   let pendingSelectIds = new Set();
 
+  function isFullTime() {
+    if (typeof CartState !== 'undefined' && typeof CartState.isFullTimeDoctor === 'function') {
+      return CartState.isFullTimeDoctor();
+    }
+    return Boolean(App.state && App.state.doctor && App.state.doctor.isFullTime);
+  }
+
+  function shouldShowWage() {
+    if (typeof CartState !== 'undefined' && typeof CartState.shouldShowWage === 'function') {
+      return CartState.shouldShowWage();
+    }
+    return !isFullTime();
+  }
+
   function renderEmailBox() {
     const host = document.getElementById('mypageMonthMeterGrid');
     if (!host) return;
+    const oldBox = document.querySelector('#step-mypage .mypage-email-card');
+    if (oldBox) oldBox.remove();
+
     const doc = App.state.doctor || {};
     const curEmail = doc.email || '';
 
-    const boxHtml = `<div class="card-panel" style="margin-top:14px;margin-bottom:0;background:#F9FAFB;">
+    const boxHtml = `<div class="card-panel mypage-email-card" style="margin-top:14px;margin-bottom:0;background:#F9FAFB;">
       <div class="field-label">ご登録メールアドレス（結果通知先）</div>
       <div class="btn-row-inline" style="max-width:520px;">
         <input id="mypageEmailInput" type="email" class="text-input" style="flex:1;min-width:220px;" value="${App.esc(curEmail)}" placeholder="example@domain.jp">
@@ -72,11 +89,18 @@ const MyPageView = (() => {
   function render() {
     const mp = App.state.myPage;
     if (!mp) return;
+    const fullTime = isFullTime();
+    const showWage = shouldShowWage();
     const defaultLimit = Number(mp.monthlyLimit || App.state.monthlyLimit || 80);
+    const ownMonthly = (typeof CartState !== 'undefined' && typeof CartState.calcOwnMonthlyStatsMap === 'function')
+      ? CartState.calcOwnMonthlyStatsMap()
+      : {};
 
     const pTitle = document.getElementById('mypagePeriodTitle');
     if (pTitle && App.state.period) {
-      pTitle.textContent = `${App.state.period.periodLabel}（月間上限 ${defaultLimit} 時間）`;
+      pTitle.textContent = fullTime
+        ? `${App.state.period.periodLabel}（所定休出のご応募状況 ／ ※12連勤以上にならないようご注意ください）`
+        : `${App.state.period.periodLabel}（月間上限 ${defaultLimit} 時間）`;
     }
 
     const grid = document.getElementById('mypageMonthMeterGrid');
@@ -84,6 +108,20 @@ const MyPageView = (() => {
       grid.innerHTML = (mp.months || []).map(m => {
         const confirmed = Number(m.confirmedHours !== undefined ? m.confirmedHours : (m.confirmed || 0));
         const pending = Number(m.pendingHours !== undefined ? m.pendingHours : (m.pending || 0));
+        const label = m.monthLabel || m.label || m.ym || '';
+
+        if (fullTime) {
+          const own = ownMonthly[m.ym] || { ownHours: 0, ownDays: 0 };
+          const extra = confirmed + pending;
+          const grandTotal = own.ownHours + extra;
+          return `<div class="month-box">
+            <div class="month-box-title">${App.esc(label)}</div>
+            <div class="month-box-stat">通常勤務：${own.ownHours}時間（${own.ownDays}日）</div>
+            <div class="month-box-stat">所定休出：確定 ${confirmed}時間 ／ 審査中 ${pending}時間</div>
+            <div class="month-box-rem">当月稼働見込：計 ${grandTotal}時間</div>
+          </div>`;
+        }
+
         const limit = Number(m.limit !== undefined ? m.limit : defaultLimit);
         const remRaw = m.remainingHours !== undefined
           ? m.remainingHours
@@ -91,7 +129,6 @@ const MyPageView = (() => {
         const remaining = Number(isNaN(Number(remRaw)) ? Math.max(0, limit - confirmed) : remRaw);
         const isOver = Boolean(m.overLimit) || (confirmed > limit);
         const overTxt = isOver ? `<div class="over-warn-text">月${limit}時間を超過しています</div>` : '';
-        const label = m.monthLabel || m.label || m.ym || '';
 
         return `<div class="month-box">
           <div class="month-box-title">${App.esc(label)}</div>
@@ -101,20 +138,7 @@ const MyPageView = (() => {
         </div>`;
       }).join('');
 
-      const oldBox = document.querySelector('#step-mypage .mypage-email-card');
-      if (oldBox) oldBox.remove();
-      const doc = App.state.doctor || {};
-      const curEmail = doc.email || '';
-      grid.insertAdjacentHTML('afterend',
-        `<div class="card-panel mypage-email-card" style="margin-top:14px;margin-bottom:0;background:#F9FAFB;">
-          <div class="field-label">ご登録メールアドレス（結果通知先）</div>
-          <div class="btn-row-inline" style="max-width:520px;">
-            <input id="mypageEmailInput" type="email" class="text-input" style="flex:1;min-width:220px;" value="${App.esc(curEmail)}" placeholder="example@domain.jp">
-            <button type="button" class="btn-outline-sm" onclick="MyPageView.saveEmail()">メールアドレスを更新</button>
-          </div>
-          <div class="helper-note">ログイン後にいつでも変更できます。ドクターサイト側の登録メールも変更が必要な場合はあわせてご連絡ください。</div>
-        </div>`
-      );
+      renderEmailBox();
     }
 
     const listEl = document.getElementById('mypageEntryList');
@@ -168,7 +192,7 @@ const MyPageView = (() => {
         actionHtml = `<button type="button" class="btn-outline-sm" onclick="MyPageView.requestCancelConfirmed('${App.esc(idStr)}', '${App.esc(en.ymd || '')}', '${App.esc(baseTitle)}', '${App.esc(timeText)}')">キャンセル申請</button>`;
       }
 
-      const wagePart = en.dailyLabel ? `${App.esc(en.dailyLabel)} ／ ` : '';
+      const wagePart = (showWage && en.dailyLabel) ? `${App.esc(en.dailyLabel)} ／ ` : '';
       const receiptPart = en.receiptId ? `受付ID：${App.esc(en.receiptId)}` : '';
 
       return `<div class="entry-row">

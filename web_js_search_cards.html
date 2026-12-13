@@ -1,18 +1,27 @@
 <script>
 const SearchCards = (() => {
   const MAX_CONSECUTIVE_DAYS = 11; // 11連勤以下OK、12連勤以上ロック
+  const DOW_JA = ['日', '月', '火', '水', '木', '金', '土'];
+
+  function resolveDowJa(card) {
+    if (card && card.dowJa) return String(card.dowJa).trim();
+    const d = parseYmdDate(card && card.ymd);
+    return d ? DOW_JA[d.getDay()] : '';
+  }
 
   function resolvePrefClass(card) {
     const raw = String((card && card.pref) || '').trim();
     const area = String((card && card.area) || '').trim();
-    const base = String((card && card.displayName) || '').trim();
+    const label = raw || area || 'その他';
 
-    if (raw.indexOf('茨城') !== -1 || base.indexOf('つくば') !== -1) return { key: '茨城', cls: 'pref-ibaraki' };
-    if (raw.indexOf('埼玉') !== -1 || base.indexOf('越谷') !== -1 || base.indexOf('草加') !== -1 || base.indexOf('南浦和') !== -1) return { key: '埼玉', cls: 'pref-saitama' };
-    if (raw.indexOf('神奈川') !== -1 || base.indexOf('茅ヶ崎') !== -1 || base.indexOf('相模大野') !== -1 || base.indexOf('武蔵小杉') !== -1) return { key: '神奈川', cls: 'pref-kanagawa' };
-    if (raw.indexOf('千葉') !== -1 || base.indexOf('妙典') !== -1 || base.indexOf('柏の葉') !== -1 || base.indexOf('稲毛海岸') !== -1) return { key: '千葉', cls: 'pref-chiba' };
-    if (raw.indexOf('大阪') !== -1 || area === '関西') return { key: '大阪', cls: 'pref-osaka' };
-    return { key: raw || '東京', cls: 'pref-tokyo' };
+    if (raw.indexOf('東京') !== -1) return { key: label, cls: 'pref-tokyo' };
+    if (raw.indexOf('神奈川') !== -1) return { key: label, cls: 'pref-kanagawa' };
+    if (raw.indexOf('千葉') !== -1) return { key: label, cls: 'pref-chiba' };
+    if (raw.indexOf('埼玉') !== -1) return { key: label, cls: 'pref-saitama' };
+    if (raw.indexOf('茨城') !== -1) return { key: label, cls: 'pref-ibaraki' };
+    if (raw.indexOf('大阪') !== -1 || area === '関西') return { key: label, cls: 'pref-osaka' };
+
+    return { key: label, cls: 'pref-other' };
   }
 
   function parseYmdDate(ymd) {
@@ -45,10 +54,12 @@ const SearchCards = (() => {
 
   function getOwnAndCartYmds(excludeCardId) {
     const set = new Set();
-    const profile = App.state.doctorWorkdayProfile;
-    if (profile && profile.ownSlotsByDate) {
-      Object.keys(profile.ownSlotsByDate).forEach(ymd => set.add(ymd));
-    }
+    const ownMap = (typeof CartState !== 'undefined' && typeof CartState.getOwnSlotsMap === 'function')
+      ? CartState.getOwnSlotsMap()
+      : {};
+    Object.keys(ownMap).forEach(ymd => {
+      if (Array.isArray(ownMap[ymd]) && ownMap[ymd].length > 0) set.add(ymd);
+    });
     (App.state.cart || []).forEach(it => {
       if (!it || !it.ymd) return;
       if (excludeCardId && it.cardId === excludeCardId) return;
@@ -69,8 +80,10 @@ const SearchCards = (() => {
 
   function hasAnySearchCriteria() {
     const sf = SearchFilter.state;
+    if (sf.finderMode === 'available') return true;
+
     const hasDate = (sf.finderMode === 'cal' && sf.selectedDates.size > 0) ||
-                    ((sf.finderMode === 'weekly' || sf.finderMode === 'available') && sf.selectedDows.size > 0);
+                    (sf.finderMode === 'weekly' && sf.selectedDows.size > 0);
     const hasLocation = sf.selectedPrefs.size > 0 || sf.selectedBaseKeys.size > 0;
     const selectedBands = Array.from(document.querySelectorAll('#step-search input[type="checkbox"][value]'))
       .filter(cb => cb.checked);
@@ -118,6 +131,7 @@ const SearchCards = (() => {
 
   function render(resetLimit) {
     const sf = SearchFilter;
+    sf.syncDoctorRoleUI();
     sf.renderCalendar();
     sf.syncYearEndVisibility();
     if (resetLimit) sf.state.renderedLimit = sf.PAGE_SIZE;
@@ -127,23 +141,23 @@ const SearchCards = (() => {
     const cacheTimeEl = document.getElementById('cacheTimeLabel');
     if (cacheTimeEl) cacheTimeEl.textContent = App.state.builtAt ? `集計：${App.state.builtAt}` : '';
 
-    if (!hasAnySearchCriteria() && !sf.state.searchExecuted) {
+    if (!sf.state.searchExecuted) {
       document.getElementById('resultCountLabel').textContent = '曜日・日付・勤務地などを選んで「この条件で検索する」を押してください';
       container.innerHTML =
         '<div class="card-panel" style="grid-column: 1 / -1;">' +
-        '<strong>カレンダーの日付や毎週の曜日・勤務地を選び、「この条件で検索する」を押してください。</strong><br>' +
-        '<span class="helper-inline">条件を選ぶまでは全件一覧を表示しません。</span>' +
+        '<strong>日付（または曜日）と勤務地（都道府県）などを選び、「この条件で検索する」を押してください。</strong><br>' +
+        '<span class="helper-inline">※勤務地未選択時は関西エリアは表示されません。関西の枠を探す場合は該当府県にチェックを入れてください。</span>' +
         '</div>';
       if (loadMoreBtn) loadMoreBtn.style.display = 'none';
       return;
     }
 
-    if (!hasAnySearchCriteria() && sf.state.searchExecuted) {
+    if (!hasAnySearchCriteria()) {
       sf.state.searchExecuted = false;
-      document.getElementById('resultCountLabel').textContent = '条件が未選択のためリセットしました';
+      document.getElementById('resultCountLabel').textContent = '条件を選んで「この条件で検索する」を押してください';
       container.innerHTML =
         '<div class="card-panel" style="grid-column: 1 / -1;">' +
-        '<strong>日付や曜日・勤務地・時間帯のいずれかを選んでください。</strong>' +
+        '<strong>日付や曜日・勤務地・時間帯のいずれかを選んでから検索してください。</strong>' +
         '</div>';
       if (loadMoreBtn) loadMoreBtn.style.display = 'none';
       return;
@@ -151,19 +165,21 @@ const SearchCards = (() => {
 
     const filtered = sf.queryFilteredSorted();
     const sum = SearchWeekly.calcSelectedSummary();
-    const showWage = App.state.doctorWorkdayProfile ? Boolean(App.state.doctorWorkdayProfile.showWage) : true;
-    const wageLabel = showWage && sum.hasWage ? ` ／ 目安総額 ${App.fmtYen(sum.totalWage)}円` : '';
+    const showWage = (typeof CartState !== 'undefined' && typeof CartState.shouldShowWage === 'function')
+      ? CartState.shouldShowWage()
+      : true;
+    const wageLabel = (showWage && sum.hasWage) ? ` ／ 目安総額 ${App.fmtYen(sum.totalWage)}円` : '';
     document.getElementById('resultCountLabel').textContent =
       `該当 ${filtered.length.toLocaleString()} 件（選択中 ${sum.workDays}日・${sum.totalHours}h${wageLabel}）`;
 
-    const weeklyBatchHtml = (typeof SearchWeekly !== 'undefined' && typeof SearchWeekly.renderBatchHeader === 'function')
+    const weeklyBatchHtml = (sf.state.finderMode === 'weekly' && typeof SearchWeekly !== 'undefined' && typeof SearchWeekly.renderBatchHeader === 'function')
       ? (SearchWeekly.renderBatchHeader(sf.state) || '')
       : '';
 
     if (filtered.length === 0) {
-      const hasExcl = sf.state.finderMode === 'weekly' && sf.state.excludedDates.size > 0;
+      const hasExcl = (sf.state.finderMode === 'weekly' || sf.state.finderMode === 'available') && sf.state.excludedDates.size > 0;
       const resetExclBtn = hasExcl
-        ? '<br><button type="button" class="btn-outline-sm" style="margin-top:8px;" onclick="SearchFilter.clearExcludedDates()">休み希望の除外をすべて解除する</button>'
+        ? '<br><button type="button" class="btn-outline-sm" style="margin-top:8px;" onclick="SearchFilter.clearExcludedDates()">除外した日付をすべて解除する</button>'
         : '';
       container.innerHTML =
         (weeklyBatchHtml ? `<div style="grid-column: 1 / -1;">${weeklyBatchHtml}</div>` : '') +
@@ -173,19 +189,33 @@ const SearchCards = (() => {
     }
 
     const slice = filtered.slice(0, sf.state.renderedLimit);
+    const ownSlotsMap = (typeof CartState !== 'undefined' && typeof CartState.getOwnSlotsMap === 'function')
+      ? CartState.getOwnSlotsMap()
+      : {};
 
     const cardsHtml = slice.map(({ card, visibleOpts }) => {
       const prefInfo = resolvePrefClass(card);
-      const holTag = card.isHoliday ? `（${App.esc(card.holidayName || '祝日')}）` : '';
-      const dateCls = (card.isHoliday || card.dow === 0) ? 'slot-date-line hol' : 'slot-date-line';
+      const dowStr = resolveDowJa(card);
+      const holName = card.holidayName || (App.state.holidayMap && App.state.holidayMap[card.ymd]) || '';
+      const isHol = Boolean(card.isHoliday || holName);
+      const extraLabel = holName || (isHol ? '祝日' : '');
+      const dateLabel = extraLabel
+        ? `${App.esc(card.ymd)}（${App.esc(dowStr ? `${dowStr}・${extraLabel}` : extraLabel)}）`
+        : `${App.esc(card.ymd)}${dowStr ? `（${App.esc(dowStr)}）` : ''}`;
+      const dateCls = (isHol || Number(card.dow) === 0) ? 'slot-date-line hol' : 'slot-date-line';
       const distKm = sf.state.distanceKmMap[card.baseKey];
       const distBadge = (distKm !== undefined) ? `<span class="badge-dist">約${distKm.toFixed(1)}km</span>` : '';
       const newBadge = card.isNewOpen ? `<span class="badge-new">新規開院</span>` : '';
       const provBadge = (showWage && card.isProvisional) ? `<span class="badge-prov">仮時給対象</span>` : '';
 
+      const ownToday = ownSlotsMap[card.ymd] || [];
+      const ownPartialNote = ownToday.length > 0
+        ? `<span class="badge-dist" style="background:#E0F2FE;color:#0369A1;border:1px solid #7DD3FC;">ご自身の勤務外（当日：${App.esc(ownToday.map(s => `${s.displayName}${s.startHour}-${s.endHour}`).join('・'))}）</span>`
+        : '';
+
       const renderList = (visibleOpts && visibleOpts.length > 0)
         ? visibleOpts
-        : (card.options || []).filter(o => o.available !== false);
+        : (card.options || []).filter(o => o && o.available !== false);
       const isSingle = renderList.length === 1;
       const anySelectedOnCard = renderList.some(o => CartView.isSelected(card.cardId, o.id));
       const consecLocked = isConsecutiveLocked(card);
@@ -205,14 +235,16 @@ const SearchCards = (() => {
         ? (card.minHourlyWage === card.maxHourlyWage
             ? `${App.fmtYen(card.minHourlyWage)}円`
             : `${App.fmtYen(card.minHourlyWage)}〜${App.fmtYen(card.maxHourlyWage)}円`)
-        : '別途ご案内';
-      const maxDailyText = (showWage && card.maxDailyWage !== null) ? `${App.fmtYen(card.maxDailyWage)}円` : '別途ご案内';
+        : '';
+      const maxDailyText = (showWage && card.maxDailyWage !== null) ? `${App.fmtYen(card.maxDailyWage)}円` : '';
       const provRefNote = (showWage && card.isProvisional)
         ? `<div class="prov-ref-note">年末年始・土曜祝日のため仮計算（昨年度実績：時給${App.fmtYen(card.area === '関西' ? 18000 : 20000)}円）</div>`
         : '';
 
       const btnsHtml = optStates.map(({ opt, isPicked, blocked, reason }) => {
-        const wagePart = (showWage && opt.dailyWage !== null) ? `${App.fmtYen(opt.dailyWage)}円（${opt.hours}時間）` : `${opt.hours}時間`;
+        const wagePart = (showWage && opt.dailyWage !== null && opt.dailyWage !== undefined)
+          ? `${App.fmtYen(opt.dailyWage)}円（${opt.hours}時間）`
+          : `${opt.hours}時間`;
         const clsNames = ['time-opt-btn'];
         if (isSingle) clsNames.push('single-choice-tab');
         if (isPicked) clsNames.push('is-selected');
@@ -243,7 +275,7 @@ const SearchCards = (() => {
         ? `<a href="${App.esc(card.accessUrl)}" target="_blank" rel="noopener noreferrer" class="access-link">拠点アクセス・注意事項</a>`
         : `<span class="access-muted">アクセス情報準備中</span>`;
 
-      const weeklySkipBtn = sf.state.finderMode === 'weekly'
+      const weeklySkipBtn = (sf.state.finderMode === 'weekly' || sf.state.finderMode === 'available')
         ? `<button type="button" class="btn-ghost-sm danger" onclick="SearchFilter.excludeSpecificDate('${App.esc(card.ymd)}')">この日を外す</button>`
         : '';
 
@@ -256,7 +288,7 @@ const SearchCards = (() => {
         ? ` data-card-id="${App.esc(card.cardId)}" data-single-option-id="${App.esc(renderList[0].id)}" data-disabled="${singleBlocked ? 'true' : 'false'}" onclick="SearchCards.onSingleCardClick(event, this)"`
         : '';
 
-      const summaryBlockHtml = (!showWage || isSingle)
+      const summaryBlockHtml = (!showWage || isSingle || !maxDailyText)
         ? ''
         : `<div class="wage-summary-box" style="margin-top:10px;">
             <div class="wage-main">${card.isProvisional ? '仮日給目安（最大）' : '日給目安（最大）'}：${maxDailyText} ／ ${card.isProvisional ? '仮時給' : '時給'}：${hourlyText}</div>
@@ -268,12 +300,12 @@ const SearchCards = (() => {
         <div>
           <div class="slot-card-top">
             <div>
-              <div class="${dateCls}">${App.esc(card.ymd)}（${App.esc(card.dowJa)}）${App.esc(holTag)}</div>
+              <div class="${dateCls}">${dateLabel}</div>
               <div class="slot-base-title">【${App.esc(card.displayName)}】</div>
               <div class="slot-meta-line">
                 <span class="pref-tag">${App.esc(prefInfo.key)}</span>
                 <span class="free-time-highlight">空き：${App.esc(card.freeSummary || '')}</span>
-                ${newBadge}${distBadge}${provBadge}
+                ${ownPartialNote}${newBadge}${distBadge}${provBadge}
               </div>
             </div>
             ${weeklySkipBtn}
@@ -307,7 +339,8 @@ const SearchCards = (() => {
     onOptionButtonClick,
     onSingleCardClick,
     render,
-    loadMore
+    loadMore,
+    showMore: loadMore
   };
 })();
 </script>

@@ -3,6 +3,10 @@
  * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 02_SheetResolver.gs, 10_Repo_SheetInit.gs
  */
 const RepoDoctor = (() => {
+  function normHeaderCell(h) {
+    return String(h || '').normalize('NFKC').replace(/[\r\n\s]+/g, '').trim();
+  }
+
   /** 対象年度の「常勤◯年度」「定期非常勤◯年度」シートから医師シフト元データを取得する */
   function loadDoctorShiftRecords(period, ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
@@ -24,11 +28,20 @@ const RepoDoctor = (() => {
       }
       const vals = res.sheet.getDataRange().getDisplayValues();
       const col = res.layout.colMap;
+      const rawHeadersNorm = (res.layout.rawHeaders || []).map(normHeaderCell);
+
+      const breakNoteIdx = rawHeadersNorm.findIndex(h => h.includes('勤務備考') && h.includes('休憩あり'));
+      const mainDutyIdx = rawHeadersNorm.findIndex(h => h === '主務' || h.includes('主務'));
+      const holidayIdx = rawHeadersNorm.findIndex(h => h === '祝日' || h.includes('祝日'));
+      const yearEndIdx = rawHeadersNorm.findIndex(h => h === '年末年始' || h.includes('年末年始'));
 
       for (let r = res.layout.headerRowIndex + 1; r < vals.length; r++) {
         const row = vals[r];
         const name = UtilText.cleanText(row[col.name]);
-        const note = UtilText.cleanText(row[col.note]);
+        let note = UtilText.cleanText(row[col.note]);
+        if (!note && breakNoteIdx >= 0) {
+          note = UtilText.cleanText(row[breakNoteIdx]);
+        }
         if (!name && !note) continue;
 
         const rawDept = UtilText.cleanText(row[col.dept]);
@@ -36,6 +49,9 @@ const RepoDoctor = (() => {
         const joinDate = col.joinDate !== undefined ? UtilDate.toYmd(row[col.joinDate]) : '';
         const leaveDate = col.leaveDate !== undefined ? UtilDate.toYmd(row[col.leaveDate]) : '';
         const licenseNo = col.licenseNo !== undefined ? UtilText.cleanText(row[col.licenseNo]) : '';
+        const mainDuty = mainDutyIdx >= 0 ? UtilText.cleanText(row[mainDutyIdx]) : '';
+        const holidayRule = holidayIdx >= 0 ? UtilText.cleanText(row[holidayIdx]) : '';
+        const yearEndRule = yearEndIdx >= 0 ? UtilText.cleanText(row[yearEndIdx]) : '';
 
         records.push({
           sourceSheet: res.sheetName,
@@ -46,6 +62,9 @@ const RepoDoctor = (() => {
           dept,
           joinDate,
           leaveDate,
+          mainDuty,
+          holidayRule,
+          yearEndRule,
           note
         });
       }
@@ -149,7 +168,6 @@ const RepoDoctor = (() => {
     let updatedInvited = false;
     let updatedMaster = false;
 
-    // 1. 招待医師シートの更新
     const invSh = ss.getSheetByName(Config.SHEETS.INVITED);
     if (invSh && invSh.getLastRow() >= 2) {
       const vals = invSh.getRange(2, 1, invSh.getLastRow() - 1, 5).getValues();
@@ -163,7 +181,6 @@ const RepoDoctor = (() => {
       }
     }
 
-    // 2. 医師マスタ側の動的列更新
     const { map, sheet: masterSheet, colMap } = loadDoctorMasterMap(ss);
     const target = map[cleanLic];
     if (target && colMap.email !== undefined) {

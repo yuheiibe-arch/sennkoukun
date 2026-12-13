@@ -1,0 +1,66 @@
+<style>
+  /* カレンダー凡例・ご自身の勤務日ロック／一部勤務可（黄色で高視認化） */
+  .legend-swatch.has-commit { background: #DCFCE7; border: 2px solid #15803D; }
+  .legend-swatch.is-own-locked {
+    background: repeating-linear-gradient(-45deg, #CBD5E1, #CBD5E1 3px, #E2E8F0 3px, #E2E8F0 6px);
+    border: 1.5px solid #94A3B8;
+  }
+  .legend-swatch.has-own-partial {
+    background: #FEF08A;
+    border: 2px solid #CA8A04;
+  }
+
+  .cal-day-btn.has-commit { background: #DCFCE7; border: 2px solid #15803D; color: #14532D; font-weight: 700; }
+  .cal-day-btn.has-cart { background: #FDE68A; border: 2px solid #D97706; color: #78350F; font-weight: 700; }
+  .cal-day-btn.has-own-partial {
+    background: #FEF08A;
+    border: 2px solid #CA8A04;
+    color: #713F12;
+    font-weight: 800;
+  }
+  .cal-day-btn.is-own-locked,
+  .cal-day-btn.is-own-locked:disabled {
+    background: repeating-linear-gradient(-45deg, #E2E8F0, #E2E8F0 4px, #F1F5F9 4px, #F1F5F9 8px) !important;
+    border: 1px solid #CBD5E1 !important;
+    color: #94A3B8 !important;
+    text-decoration: line-through;
+    cursor: not-allowed !important;
+    opacity: 0.78;
+    box-shadow: none !important;
+  }
+  .cal-day-btn.selected {
+    background: #D9044B !important;
+    color: #FFFFFF !important;
+    border: 2px solid #A80038 !important;
+    font-weight: 700;
+  }
+
+  /* 日付結果タブ */
+  .date-tabs-panel { padding: 12px 16px; margin-bottom: 12px; }
+  .date-tabs-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .date-result-tab {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 7px 14px; border-radius: 8px;
+    border: 1px solid #CBD5E1; background: #F8FAFC; color: #1E293B;
+    font-size: 12px; font-weight: 700; cursor: pointer;
+  }
+  .date-result-tab.active {
+    background: var(--primary); color: #FFFFFF; border-color: var(--primary);
+  }
+  .date-tab-count {
+    display: inline-block; padding: 1px 7px; border-radius: 999px;
+    font-size: 11px; background: rgba(15, 23, 42, 0.08);
+  }
+  .date-result-tab.active .date-tab-count {
+    background: rgba(255, 255, 255, 0.25); color: #FFFFFF;
+  }
+  .date-tabs-subbar {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 10px; flex-wrap: wrap; margin-top: 10px; padding-top: 8px;
+    border-top: 1px dashed #E2E8F0;
+  }
+  .day-done-note { font-size: 12px; font-weight: 700; color: var(--ok-text); }
+  .next-date-btn.is-recommended {
+    box-shadow: 0 0 0 3px rgba(217, 4, 75, 0.2);
+  }
+</style>

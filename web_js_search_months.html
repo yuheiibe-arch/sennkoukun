@@ -23,7 +23,7 @@ const SearchMonths = (() => {
     const area = document.getElementById('monthChecklistArea');
     if (!area) return;
     const allMonths = SearchCalendar.getAllPeriodMonths();
-    if (sfState.checkedMonths.size === 0 && sfState.finderMode === 'weekly') {
+    if (sfState.checkedMonths.size === 0 && (sfState.finderMode === 'weekly' || sfState.finderMode === 'available')) {
       applyAllChecked(sfState);
     }
 
@@ -59,35 +59,80 @@ const SearchMonths = (() => {
     SearchCalendar.render(sfState);
   }
 
+  function ensureHolidayModal() {
+    let modal = document.getElementById('holidayPopupModal');
+    if (modal) return modal;
+
+    modal = document.createElement('div');
+    modal.id = 'holidayPopupModal';
+    modal.className = 'wage-pop-overlay';
+    modal.style.display = 'none';
+    modal.addEventListener('click', ev => {
+      if (ev.target === modal) closeHolidayPopup();
+    });
+    modal.innerHTML = `
+      <div class="wage-pop-dialog" role="dialog" aria-modal="true" aria-labelledby="holidayPopTitle" style="max-width:520px;height:auto;max-height:80vh;">
+        <div class="wage-pop-header">
+          <strong id="holidayPopTitle">該当期間の祝日・年末年始一覧</strong>
+          <button type="button" class="btn-ghost-sm" style="background:#FFFFFF;color:#0F3D68;" onclick="SearchFilter.closeHolidayPopup()">閉じる</button>
+        </div>
+        <div id="holidayPopupBody" class="wage-pop-body"></div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+    return modal;
+  }
+
   function openHolidayPopup(sfState) {
-    const modal = document.getElementById('holidayPopupModal');
+    const modal = ensureHolidayModal();
     const body = document.getElementById('holidayPopupBody');
     if (!modal || !body) return;
 
     const scopedMonths = new Set(SearchCalendar.getScopedMonths(sfState));
     const holMap = App.state.holidayMap || {};
-    const list = [];
+    const itemMap = new Map();
 
-    Object.keys(holMap).sort().forEach(ymd => {
+    Object.keys(holMap).forEach(ymd => {
       if (scopedMonths.size > 0 && !scopedMonths.has(ymd.slice(0, 7))) return;
       const dt = new Date(ymd + 'T00:00:00');
-      const dow = isNaN(dt.getDay()) ? '' : `（${SearchCalendar.DOW_LABELS[dt.getDay()]}）`;
-      list.push(`<div class="holiday-list-item"><strong>${App.esc(ymd)}${App.esc(dow)}</strong>：${App.esc(holMap[ymd])}</div>`);
+      const dow = isNaN(dt.getDay()) ? '' : SearchCalendar.DOW_LABELS[dt.getDay()];
+      itemMap.set(ymd, { ymd, dow, name: holMap[ymd] || '祝日' });
     });
 
     (App.state.cards || []).forEach(c => {
       if (!c || !c.isHoliday) return;
       if (scopedMonths.size > 0 && !scopedMonths.has(c.ym)) return;
-      const line = `<strong>${App.esc(c.ymd)}（${App.esc(c.dowJa)}）</strong>：${App.esc(c.holidayName || '祝日')}`;
-      if (!list.some(item => item.indexOf(c.ymd) !== -1)) {
-        list.push(`<div class="holiday-list-item">${line}</div>`);
+      if (!itemMap.has(c.ymd)) {
+        itemMap.set(c.ymd, { ymd: c.ymd, dow: c.dowJa || '', name: c.holidayName || '祝日' });
       }
     });
 
-    list.sort();
-    body.innerHTML = list.length > 0
-      ? list.join('')
-      : '<div class="helper-inline">選択中の対象期間に該当する祝日データはありません。</div>';
+    const sorted = Array.from(itemMap.values()).sort((a, b) => a.ymd.localeCompare(b.ymd));
+    const periodLabel = (App.state.period && App.state.period.periodLabel) ? App.state.period.periodLabel : '対象期間';
+
+    const yearEndBanner = isLowerHalfPeriod()
+      ? `<div class="wage-info-box" style="margin-bottom:10px;">
+          <strong>年末年始期間：12月29日〜1月3日</strong><br>
+          下期は上記6日間が年末年始扱いとなります。
+        </div>`
+      : '';
+
+    const rowsHtml = sorted.length > 0
+      ? `<div style="display:flex;flex-direction:column;gap:6px;">` +
+          sorted.map(it =>
+            `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border:1px solid #E2E8F0;border-radius:8px;background:#FFF8FA;">
+              <strong style="color:#991B1B;">${App.esc(it.ymd)}${it.dow ? `（${App.esc(it.dow)}）` : ''}</strong>
+              <span style="font-weight:700;color:#1E293B;">${App.esc(it.name)}</span>
+            </div>`
+          ).join('') +
+        `</div>`
+      : '<div class="helper-inline">選択中の対象月に該当する祝日はありません。</div>';
+
+    body.innerHTML = `
+      <div style="font-size:12px;color:#475569;margin-bottom:8px;">対象：${App.esc(periodLabel)}（選択中の対象月のみ表示）</div>
+      ${yearEndBanner}
+      ${rowsHtml}
+    `;
     modal.style.display = 'flex';
   }
 
