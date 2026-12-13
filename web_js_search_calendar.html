@@ -135,10 +135,8 @@ const SearchCalendar = (() => {
             else if (holInfo) titleAttr = `title="${ymd}（${holInfo}）"`;
             else if (hasSlot) titleAttr = `title="${ymd}（空き枠あり）"`;
 
-            const dotHtml = hasSlot ? '<i class="cal-slot-dot" aria-hidden="true"></i>' : '';
-
             html += `<td><button type="button" class="${clsList.join(' ')}" ${titleAttr}
-              onclick="SearchFilter.toggleDate('${ymd}')"><span>${day}</span>${dotHtml}</button></td>`;
+              onclick="SearchFilter.toggleDate('${ymd}')"><span>${day}</span></button></td>`;
             day++;
           }
         }

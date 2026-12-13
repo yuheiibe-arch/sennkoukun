@@ -133,6 +133,7 @@ const App = (() => {
     if (stepName === 'mypage') MyPageView.render();
     if (stepName === 'search') SearchFilter.renderAll();
     if (stepName === 'confirm') CartView.renderConfirm();
+    if (stepName === 'withdraw' && typeof WithdrawView !== 'undefined') WithdrawView.render();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -175,6 +176,7 @@ const App = (() => {
     CartView.renderFloatingCart();
     if (state.step === 'search') SearchFilter.renderAll();
     if (state.step === 'mypage') MyPageView.render();
+    if (state.step === 'withdraw' && typeof WithdrawView !== 'undefined') WithdrawView.render();
   }
 
   function handleBeforeUnload(ev) {

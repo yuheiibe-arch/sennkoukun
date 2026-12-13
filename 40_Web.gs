@@ -112,6 +112,55 @@ function api_getDoctorPortalData(sessionToken, clientToken) {
   }
 }
 
+function api_getWageOverviewData(sessionToken, clientToken) {
+  try {
+    SvcAuth.verifySession(sessionToken, clientToken);
+    const ctx = SvcSlots.getCurrentContext();
+    let payload = null;
+    if (typeof CacheService !== 'undefined') {
+      const cache = CacheService.getScriptCache();
+      const metaRaw = cache.get('SLOTS_CACHE_META_V1');
+      if (metaRaw) {
+        const meta = JSON.parse(metaRaw);
+        const keys = [];
+        for (let i = 0; i < meta.chunkCount; i++) keys.push(`SLOTS_CACHE_CHUNK_V1_${i}`);
+        const got = cache.getAll(keys);
+        let joined = '';
+        for (let i = 0; i < meta.chunkCount; i++) {
+          if (got[`SLOTS_CACHE_CHUNK_V1_${i}`] === undefined || got[`SLOTS_CACHE_CHUNK_V1_${i}`] === null) {
+            joined = '';
+            break;
+          }
+          joined += got[`SLOTS_CACHE_CHUNK_V1_${i}`];
+        }
+        if (joined) payload = JSON.parse(joined);
+      }
+    }
+    const allCards = (payload && Array.isArray(payload.cards)) ? payload.cards : [];
+    const slimCards = allCards.map(c => ({
+      area: c.area || '',
+      pref: c.pref || '',
+      baseKey: c.baseKey || '',
+      canonical: c.canonical || '',
+      displayName: c.displayName || c.canonical || '',
+      dept: c.dept || '',
+      minHourlyWage: c.minHourlyWage,
+      maxHourlyWage: c.maxHourlyWage,
+      hourlyWage: c.hourlyWage,
+      maxDailyWage: c.maxDailyWage,
+      hourlyLabel: c.hourlyLabel || '',
+      showWage: c.showWage
+    }));
+    return {
+      ok: true,
+      periodLabel: ctx.period ? ctx.period.periodLabel : '',
+      cards: slimCards
+    };
+  } catch (err) {
+    return { ok: false, message: err.message || '時給データの取得に失敗しました。' };
+  }
+}
+
 function api_geocodeOrigin(sessionToken, clientToken, queryText) {
   try {
     SvcAuth.verifySession(sessionToken, clientToken);
@@ -130,9 +179,17 @@ function api_submitEntries(sessionToken, clientToken, cartItems) {
   }
 }
 
-function api_withdrawEntry(sessionToken, clientToken, entryId) {
+function api_withdrawEntries(sessionToken, clientToken, entryIds, comment) {
   try {
-    return SvcEntry.withdrawEntry(sessionToken, clientToken, entryId);
+    return SvcEntry.withdrawEntries(sessionToken, clientToken, entryIds, comment);
+  } catch (err) {
+    return { ok: false, message: err.message || '取り下げ処理中にエラーが発生しました。' };
+  }
+}
+
+function api_withdrawEntry(sessionToken, clientToken, entryId, comment) {
+  try {
+    return SvcEntry.withdrawEntry(sessionToken, clientToken, entryId, comment);
   } catch (err) {
     return { ok: false, message: err.message || '取り下げ処理中にエラーが発生しました。' };
   }

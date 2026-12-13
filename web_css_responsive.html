@@ -7,7 +7,7 @@
   }
 
   @media (max-width: 760px) {
-    body { padding-bottom: 84px; }
+    body { padding-bottom: 64px; }
     .main-container { margin-top: 10px; padding: 0 10px; }
     .header-inner { padding: 6px 10px; gap: 6px; }
     .corporate-logo { height: 28px; width: 28px; }
@@ -18,33 +18,48 @@
     .doctor-pill { font-size: 10px; padding: 2px 8px; }
     .btn-ghost-sm { padding: 3px 8px; font-size: 11px; }
 
+    .finder-tab-btn { padding: 10px 10px; gap: 4px; flex-direction: column; align-items: flex-start; }
+    .finder-tab-btn strong { font-size: 12px; }
+    .finder-tab-btn span { font-size: 10px; }
+
     .months-grid-6 { grid-template-columns: repeat(2, 1fr); gap: 8px; }
     .cards-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
     .filter-block { flex-direction: column; }
     .filter-label-col { width: 100%; border-left: none; border-bottom: 2px solid var(--accent-bar); padding: 7px 12px; font-size: 12px; }
     .filter-body-col { padding: 10px 12px; }
 
-    /* スマホで日付タブを横スクロールにして縦積み解消 */
     .date-tabs-panel { padding: 8px 10px; margin-bottom: 8px; }
     .date-tabs-row { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; }
     .date-result-tab { flex: 0 0 auto; padding: 5px 10px; font-size: 11px; }
     .date-tabs-subbar { margin-top: 6px; padding-top: 6px; }
 
-    /* スマホ下部固定バーをコンパクト化 */
-    .floating-cart-inner { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; }
-    .cart-count-line { font-size: 12px; gap: 4px; }
-    .cart-meters { gap: 4px; margin-top: 2px; }
-    .meter-chip { font-size: 10px; padding: 1px 6px; }
-    .floating-cart .btn-row-inline { gap: 6px; }
-    .floating-cart .btn-primary { padding: 7px 14px; font-size: 12px; }
-    .floating-cart .sm-btn { padding: 5px 10px; font-size: 11px; }
+    /* スマホ下部固定バー：月別チップを常時展開せず1行でスッキリ表示 */
+    .floating-cart { box-shadow: 0 -3px 12px rgba(15, 23, 42, 0.12); }
+    .floating-cart-inner { flex-direction: row; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 10px; }
+    .cart-info { min-width: 0; flex: 1; }
+    .cart-count-line { font-size: 11px; gap: 4px; flex-wrap: wrap; align-items: center; }
+    .cart-meters { display: none; }
+    .sp-cart-over-badge {
+      display: inline-block;
+      background: #FEF2F2;
+      color: #B91C1C;
+      border: 1px solid #FCA5A5;
+      border-radius: 999px;
+      padding: 1px 6px;
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .cart-drawer { max-height: 62vh; overflow-y: auto; padding: 12px; }
+    .floating-cart .btn-row-inline { gap: 5px; flex-shrink: 0; }
+    .floating-cart .btn-primary { padding: 7px 11px; font-size: 11px; white-space: nowrap; }
+    .floating-cart .sm-btn { padding: 6px 8px; font-size: 11px; white-space: nowrap; }
   }
 
   body.force-sp .search-layout-grid { grid-template-columns: minmax(0, 1fr); }
   body.force-sp .search-sidebar { display: none; }
   body.force-sp .sp-inspect-btn { display: inline-block; margin-left: 4px; padding: 4px 10px; font-size: 11px; }
   body.force-sp .pc-inspect-link { display: none; }
-  body.force-sp { padding-bottom: 84px; }
+  body.force-sp { padding-bottom: 64px; }
   body.force-sp .main-container { margin-top: 10px; padding: 0 10px; }
   body.force-sp .header-inner { padding: 6px 10px; gap: 6px; }
   body.force-sp .corporate-logo { height: 28px; width: 28px; }
@@ -54,6 +69,9 @@
   body.force-sp .header-user { width: 100%; gap: 4px; }
   body.force-sp .doctor-pill { font-size: 10px; padding: 2px 8px; }
   body.force-sp .btn-ghost-sm { padding: 3px 8px; font-size: 11px; }
+  body.force-sp .finder-tab-btn { padding: 10px 10px; gap: 4px; flex-direction: column; align-items: flex-start; }
+  body.force-sp .finder-tab-btn strong { font-size: 12px; }
+  body.force-sp .finder-tab-btn span { font-size: 10px; }
   body.force-sp .months-grid-6 { grid-template-columns: minmax(0, 1fr); }
   body.force-sp .cards-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   body.force-sp .filter-block { flex-direction: column; }
@@ -63,13 +81,25 @@
   body.force-sp .date-tabs-row { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; }
   body.force-sp .date-result-tab { flex: 0 0 auto; padding: 5px 10px; font-size: 11px; }
   body.force-sp .date-tabs-subbar { margin-top: 6px; padding-top: 6px; }
-  body.force-sp .floating-cart-inner { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; }
-  body.force-sp .cart-count-line { font-size: 12px; gap: 4px; }
-  body.force-sp .cart-meters { gap: 4px; margin-top: 2px; }
-  body.force-sp .meter-chip { font-size: 10px; padding: 1px 6px; }
-  body.force-sp .floating-cart .btn-row-inline { gap: 6px; }
-  body.force-sp .floating-cart .btn-primary { padding: 7px 14px; font-size: 12px; }
-  body.force-sp .floating-cart .sm-btn { padding: 5px 10px; font-size: 11px; }
+  body.force-sp .floating-cart { box-shadow: 0 -3px 12px rgba(15, 23, 42, 0.12); }
+  body.force-sp .floating-cart-inner { flex-direction: row; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 10px; }
+  body.force-sp .cart-info { min-width: 0; flex: 1; }
+  body.force-sp .cart-count-line { font-size: 11px; gap: 4px; flex-wrap: wrap; align-items: center; }
+  body.force-sp .cart-meters { display: none; }
+  body.force-sp .sp-cart-over-badge {
+    display: inline-block;
+    background: #FEF2F2;
+    color: #B91C1C;
+    border: 1px solid #FCA5A5;
+    border-radius: 999px;
+    padding: 1px 6px;
+    font-size: 10px;
+    font-weight: 700;
+  }
+  body.force-sp .cart-drawer { max-height: 62vh; overflow-y: auto; padding: 12px; }
+  body.force-sp .floating-cart .btn-row-inline { gap: 5px; flex-shrink: 0; }
+  body.force-sp .floating-cart .btn-primary { padding: 7px 11px; font-size: 11px; white-space: nowrap; }
+  body.force-sp .floating-cart .sm-btn { padding: 6px 8px; font-size: 11px; white-space: nowrap; }
 
   body.force-pc .search-layout-grid { grid-template-columns: minmax(0, 1fr) 315px; }
   body.force-pc .search-sidebar { display: block; }

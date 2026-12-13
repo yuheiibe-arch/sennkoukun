@@ -4,7 +4,7 @@
  */
 const SvcEntry = (() => {
   /**
-   * 医師画面向けに応募ステータスを表示用ラベルへ変換する（要件3 / 5.7）
+   * 医師画面向けに応募ステータスを表示用ラベルへ変換する
    * ・確定・お見送りは結果メール送信済（mailStatus === '送信済'）の枠だけ開示し、それまでは「審査中」とする
    */
   function toDoctorVisibleStatus(entry) {
@@ -26,19 +26,29 @@ const SvcEntry = (() => {
 
     const monthStatsMap = {};
     ctx.period.months.forEach(ym => {
-      monthStatsMap[ym] = { ym, monthNum: Number(ym.split('-')[1]), confirmedHours: 0, pendingHours: 0, remainHours: ctx.monthlyLimit };
+      const [yStr, mStr] = ym.split('-');
+      monthStatsMap[ym] = {
+        ym,
+        monthNum: Number(mStr),
+        monthLabel: `${Number(yStr)}年${Number(mStr)}月`,
+        confirmedHours: 0,
+        pendingHours: 0,
+        remainHours: ctx.monthlyLimit,
+        remainingHours: ctx.monthlyLimit,
+        limit: ctx.monthlyLimit,
+        overLimit: false
+      };
     });
 
-    const activeCommitments = []; // 追加応募時の自身の時間重複ブロック用（審査中または確定）
+    const activeCommitments = [];
     const formattedEntries = myEntries.map(e => {
       const visStatus = toDoctorVisibleStatus(e);
       const st = monthStatsMap[e.ym];
       if (st) {
-        if (visStatus === '確定') st.confirmedHours += e.hours;
-        else if (visStatus === '審査中') st.pendingHours += e.hours;
+        if (visStatus === '確定') st.confirmedHours += Number(e.hours || 0);
+        else if (visStatus === '審査中') st.pendingHours += Number(e.hours || 0);
       }
 
-      // 医師画面で「審査中」または「確定」として生きている枠（ただし事務局内部で見送り確定済・未送信の枠も念のため重複ブロック維持）
       if (visStatus === '確定' || visStatus === '審査中') {
         activeCommitments.push({
           entryId: e.entryId,
@@ -49,6 +59,7 @@ const SvcEntry = (() => {
           startHour: e.startHour,
           endHour: e.endHour,
           hours: e.hours,
+          status: visStatus,
           visibleStatus: visStatus
         });
       }
@@ -70,13 +81,18 @@ const SvcEntry = (() => {
         dailyWage: e.dailyWage,
         wageDetail: e.wageDetail,
         isProvisional: e.isProvisional,
+        status: visStatus,
         visibleStatus: visStatus,
         canWithdraw: (visStatus === '審査中' && e.status === '未処理')
       };
     });
 
     Object.values(monthStatsMap).forEach(st => {
-      st.remainHours = Math.max(0, ctx.monthlyLimit - st.confirmedHours);
+      const rem = Math.max(0, ctx.monthlyLimit - st.confirmedHours);
+      st.remainHours = rem;
+      st.remainingHours = rem;
+      st.limit = ctx.monthlyLimit;
+      st.overLimit = st.confirmedHours > ctx.monthlyLimit;
     });
 
     return {
@@ -89,11 +105,6 @@ const SvcEntry = (() => {
     };
   }
 
-  /**
-   * 選択中リスト（カート）の一括応募送信（要件5.6 / 9）
-   * ・LockServiceで排他制御し、送信直前に空き枠を再検証
-   * ・他医師で確定済になった枠が含まれていればその枠だけ除外して残りを登録し通知する
-   */
   function submitCartEntries(sessionToken, clientToken, cartItems) {
     const doctor = SvcAuth.verifySession(sessionToken, clientToken);
     if (!Array.isArray(cartItems) || cartItems.length === 0) {
@@ -107,13 +118,11 @@ const SvcEntry = (() => {
       if (!ctx.period.isOpen) throw new Error('現在は先行応募の公開期間外です。');
       if (ctx.stopAccept) throw new Error('現在、新規応募の受付を停止しております。');
 
-      // 最新の希望集約と最新の空き枠カードを取得して再検証
       const existingEntries = RepoEntry.getAllEntries(ctx.ss);
       const slotData = SvcSlots.getSlotsForDoctor(doctor.area, doctor.dept);
       const cardMap = {};
       slotData.cards.forEach(c => { cardMap[c.cardId] = c; });
 
-      // 自身の既存応募枠（未処理・確定）
       const myActive = existingEntries.filter(
         e => e.licenseNo === doctor.licenseNo && (e.status === '未処理' || e.status === '確定')
       );
@@ -140,7 +149,6 @@ const SvcEntry = (() => {
           return;
         }
 
-        // 自分自身の既存応募または今回カート内の他枠との時間重複チェック
         const selfConflict = acceptedForOverlapCheck.find(
           a => a.ymd === card.ymd && UtilDate.hasHourOverlap(a.startHour, a.endHour, matchedOpt.startHour, matchedOpt.endHour)
         );
@@ -197,10 +205,8 @@ const SvcEntry = (() => {
         staffName: ''
       }));
 
-      // 1. まず末尾に追記（行順序を変えない）
       RepoEntry.appendEntries(newEntries, ctx.ss);
 
-      // 2. 被りフラグと当月確定累計のみ再評価して上書き（行順そのまま）
       const invited = RepoEntry.getInvitedDoctors(ctx.ss);
       const afterAll = RepoEntry.getAllEntries(ctx.ss);
       const evaluated = DomainOverlap.evaluateEntries(afterAll, invited, ctx.period, ctx.monthlyLimit);
@@ -228,26 +234,45 @@ const SvcEntry = (() => {
     }
   }
 
-  /** マイページからの審査中枠の取り下げ（要件5.7: 確定・お見送り・下書き作成済以降は取り下げ不可） */
-  function withdrawEntry(sessionToken, clientToken, entryIdInput) {
+  /** マイページからの審査中枠の一括取り下げ（複数選択・コメント対応） */
+  function withdrawEntries(sessionToken, clientToken, entryIdsInput, commentInput) {
     const doctor = SvcAuth.verifySession(sessionToken, clientToken);
-    const targetId = UtilText.cleanText(entryIdInput);
-    if (!targetId) throw new Error('取り下げ対象のIDが指定されていません。');
+    const rawIds = Array.isArray(entryIdsInput) ? entryIdsInput : [entryIdsInput];
+    const targetIds = Array.from(new Set(rawIds.map(id => UtilText.cleanText(id)).filter(Boolean)));
+    const comment = UtilText.cleanText(commentInput || '').slice(0, 500);
+
+    if (targetIds.length === 0) {
+      throw new Error('取り下げ対象の枠が選択されていません。');
+    }
 
     const lock = LockService.getScriptLock();
     lock.waitLock(20000);
     try {
       const ctx = SvcSlots.getCurrentContext();
       const entries = RepoEntry.getAllEntries(ctx.ss);
-      const target = entries.find(e => e.entryId === targetId && e.licenseNo === doctor.licenseNo);
+      const targetSet = new Set(targetIds);
+      const withdrawnItems = [];
 
-      if (!target) throw new Error('該当する応募枠が見つかりません。');
-      if (target.status === '取り下げ') throw new Error('すでに取り下げ済みです。');
-      if (target.status !== '未処理' || target.mailStatus === '送信済') {
-        throw new Error('事務局にて審査完了・確定手続きに入っているため、画面からの取り下げはできません。');
-      }
+      targetIds.forEach(id => {
+        const hit = entries.find(e => e.entryId === id && e.licenseNo === doctor.licenseNo);
+        if (!hit) {
+          throw new Error(`該当する応募枠（ID: ${id}）が見つかりません。`);
+        }
+        if (hit.status === '取り下げ') {
+          throw new Error(`${UtilDate.toSlashYmd(hit.ymd)}【${hit.base}】はすでに取り下げ済みです。`);
+        }
+        if (hit.status !== '未処理' || hit.mailStatus === '送信済') {
+          throw new Error(`${UtilDate.toSlashYmd(hit.ymd)}【${hit.base}】は審査完了・確定手続きに入っているため取り下げできません。`);
+        }
+      });
 
-      target.status = '取り下げ';
+      entries.forEach(e => {
+        if (e.licenseNo === doctor.licenseNo && targetSet.has(e.entryId)) {
+          e.status = '取り下げ';
+          withdrawnItems.push(`${UtilDate.toSlashYmd(e.ymd)}【${e.base}】${e.startHour}:00-${e.endHour}:00`);
+        }
+      });
+
       const invited = RepoEntry.getInvitedDoctors(ctx.ss);
       const evaluated = DomainOverlap.evaluateEntries(entries, invited, ctx.period, ctx.monthlyLimit);
       RepoEntry.writeEntriesAll(evaluated.entries, ctx.ss);
@@ -257,14 +282,18 @@ const SvcEntry = (() => {
         SvcSlots.rebuildSlotsCache({ refreshHolidays: false, refreshCoords: false });
       }
 
+      const commentPart = comment ? ` / コメント:${comment}` : '';
       RepoEntry.appendAccessLog(
         clientToken, doctor.licenseNo, '応募取り下げ', '成功',
-        `${target.entryId} (${target.ymd} ${target.base} ${target.startHour}-${target.endHour})`, ctx.ss
+        `${withdrawnItems.join(', ')}${commentPart}`, ctx.ss
       );
 
       return {
         ok: true,
-        message: `${UtilDate.toSlashYmd(target.ymd)}【${target.base}】${target.startHour}:00-${target.endHour}:00 の応募を取り下げました。`,
+        withdrawnCount: withdrawnItems.length,
+        withdrawnItems,
+        comment,
+        message: `${withdrawnItems.length} 件の審査中枠を取り下げました。`,
         myPage: buildMyPageData(doctor, ctx.ss)
       };
     } finally {
@@ -272,9 +301,15 @@ const SvcEntry = (() => {
     }
   }
 
+  /** 単件取り下げの互換ラッパー */
+  function withdrawEntry(sessionToken, clientToken, entryIdInput, commentInput) {
+    return withdrawEntries(sessionToken, clientToken, [entryIdInput], commentInput);
+  }
+
   return Object.freeze({
     buildMyPageData,
     submitCartEntries,
+    withdrawEntries,
     withdrawEntry
   });
 })();

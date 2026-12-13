@@ -1,0 +1,85 @@
+<script>
+const SearchWagePopup = (() => {
+  let activeAreaTab = '関東';
+  let activeKantoSubTab = 'すべて';
+
+  function getSourceCards() {
+    return Array.isArray(App.state && App.state.cards) ? App.state.cards : [];
+  }
+
+  function renderFallback(body) {
+    if (!body) return;
+    body.innerHTML = `
+      <div class="wage-compact-warn">
+        <strong>【社外秘・スクショ禁止】</strong> 年度・期により変更あり ／ 時給構成：<strong>午前 ＞ 夜間 ＞ 午後</strong>（集まりにくい拠点・遠方拠点に地域加算）
+      </div>
+      <div class="helper-inline">時給集計モジュールを読み込み中です。</div>
+    `;
+  }
+
+  function render() {
+    if (typeof SearchWagePopupView !== 'undefined' && SearchWagePopupView.ensureModal) {
+      SearchWagePopupView.ensureModal();
+    }
+    const body = document.getElementById('wagePopupBody');
+    if (typeof SearchWagePopupData === 'undefined' || typeof SearchWagePopupView === 'undefined') {
+      renderFallback(body);
+      return;
+    }
+
+    const src = getSourceCards();
+    const kantoRowsAll = SearchWagePopupData.sortKantoRows(
+      SearchWagePopupData.buildAreaSummaryRows(src, '関東')
+    );
+    const kansaiRows = SearchWagePopupData.sortKansaiRows(
+      SearchWagePopupData.buildAreaSummaryRows(src, '関西')
+    );
+    const subTabs = SearchWagePopupData.getKantoSubTabs(kantoRowsAll);
+    if (subTabs.indexOf(activeKantoSubTab) === -1) {
+      activeKantoSubTab = 'すべて';
+    }
+
+    SearchWagePopupView.renderContent({
+      activeAreaTab,
+      activeKantoSubTab,
+      kantoRowsAll,
+      kansaiRows,
+      subTabs
+    });
+  }
+
+  function switchTab(areaName) {
+    activeAreaTab = areaName === '関西' ? '関西' : '関東';
+    render();
+  }
+
+  function switchKantoSubTab(subName) {
+    activeKantoSubTab = subName || 'すべて';
+    render();
+  }
+
+  function open(initialArea) {
+    if (typeof SearchWagePopupView !== 'undefined' && SearchWagePopupView.ensureModal) {
+      SearchWagePopupView.ensureModal();
+    }
+    if (initialArea === '関西' || initialArea === '関東') {
+      activeAreaTab = initialArea;
+    } else if (App.state && App.state.doctor && App.state.doctor.area === '関西') {
+      activeAreaTab = '関西';
+    } else {
+      activeAreaTab = '関東';
+    }
+
+    const modal = document.getElementById('wagePopupModal');
+    if (modal) modal.style.display = 'flex';
+    render();
+  }
+
+  function close() {
+    const modal = document.getElementById('wagePopupModal');
+    if (modal) modal.style.display = 'none';
+  }
+
+  return { open, close, switchTab, switchKantoSubTab };
+})();
+</script>

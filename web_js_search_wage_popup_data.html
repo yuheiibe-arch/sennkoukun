@@ -1,0 +1,238 @@
+<script>
+const SearchWagePopupData = (() => {
+  const KANTO_PREF_ORDER = ['東京', '神奈川', '埼玉', '千葉', '茨城'];
+
+  function normalizeBaseKeyName(card) {
+    const raw = String((card && (card.canonical || card.displayName)) || '').trim();
+    return raw.replace(/（[^）]*）\s*$/, '').replace(/\([^)]*\)\s*$/, '').trim();
+  }
+
+  function normalizeYmdKey(ymd) {
+    return String(ymd || '').replace(/\//g, '-').trim();
+  }
+
+  function extractCardYmd(card) {
+    if (!card) return '';
+    return normalizeYmdKey(card.ymd || card.date || card.day || '');
+  }
+
+  function isHolidayYmd(ymd) {
+    const norm = normalizeYmdKey(ymd);
+    if (!norm) return false;
+    const holMap = (App.state && App.state.holidayMap) || {};
+    if (holMap[norm] || holMap[String(ymd || '')]) return true;
+    const holArr = Array.isArray(App.state && App.state.holidayYmds) ? App.state.holidayYmds : [];
+    return holArr.some(h => normalizeYmdKey(h) === norm);
+  }
+
+  function isWeekendOrHolidayCard(card) {
+    if (!card) return false;
+    if (card.isHoliday || card.isYearEnd || card.isWeekend) return true;
+
+    const ymd = extractCardYmd(card);
+    if (ymd && isHolidayYmd(ymd)) return true;
+
+    const dow = Number(card.dow);
+    if (dow === 0 || dow === 6) return true;
+
+    const dowJa = String(card.dowJa || card.weekday || '');
+    if (dowJa.indexOf('土') !== -1 || dowJa.indexOf('日') !== -1 || dowJa.indexOf('祝') !== -1) {
+      return true;
+    }
+
+    if (/^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
+      const parts = ymd.split('-');
+      const dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+      const dayNum = dt.getDay();
+      if (dayNum === 0 || dayNum === 6) return true;
+    }
+    return false;
+  }
+
+  // 単独時間帯（am / pm / night）か連結枠かを判別する
+  function classifyStandalonePeriod(opt) {
+    if (!opt) return null;
+    const idStr = String(opt.id || '').toLowerCase().trim();
+    const lbl = String(opt.label || opt.name || opt.slotName || '').trim();
+
+    if (idStr === 'am' || (lbl.indexOf('午前') === 0 && lbl.indexOf('＋') === -1 && lbl.indexOf('+') === -1)) {
+      return 'am';
+    }
+    if (idStr === 'pm' || (lbl.indexOf('午後') === 0 && lbl.indexOf('＋') === -1 && lbl.indexOf('+') === -1)) {
+      return 'pm';
+    }
+    if (idStr === 'night' || (lbl.indexOf('夜間') === 0 && lbl.indexOf('＋') === -1 && lbl.indexOf('+') === -1)) {
+      return 'night';
+    }
+    return null;
+  }
+
+  function toPositiveNumber(rawVal) {
+    const n = Number(rawVal);
+    if (isNaN(n) || n <= 0) return null;
+    return Math.round(n);
+  }
+
+  // 時給値のみを参照する（日給÷時間数の逆算は一切行わない）
+  function extractSlotHourlyBounds(opt) {
+    if (!opt || opt.available === false) return { lo: null, hi: null };
+    const hDirect = toPositiveNumber(opt.hourlyWage);
+    const hMin = toPositiveNumber(opt.minHourly);
+    const hMax = toPositiveNumber(opt.maxHourly);
+
+    let lo = Infinity;
+    let hi = 0;
+    [hDirect, hMin, hMax].forEach(v => {
+      if (v !== null) {
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+    });
+
+    if (!isFinite(lo) || hi <= 0) return { lo: null, hi: null };
+    return { lo, hi };
+  }
+
+  function formatMinMaxYen(minV, maxV) {
+    const hasMin = minV !== null && minV !== undefined && isFinite(minV) && minV > 0;
+    const hasMax = maxV !== null && maxV !== undefined && isFinite(maxV) && maxV > 0;
+    if (!hasMin && !hasMax) return '—';
+    const lo = hasMin ? minV : maxV;
+    const hi = hasMax ? maxV : minV;
+    return lo === hi ? `${App.fmtYen(lo)}円` : `${App.fmtYen(lo)}〜${App.fmtYen(hi)}円`;
+  }
+
+  function buildAreaSummaryRows(sourceCards, areaName) {
+    const cards = (sourceCards || []).filter(c => c && c.area === areaName && c.showWage !== false);
+    const byBase = new Map();
+
+    cards.forEach(c => {
+      const cleanName = normalizeBaseKeyName(c) || c.baseKey || '';
+      const dept = String(c.dept || '').trim();
+      const key = `${cleanName}__${dept}`;
+
+      const cMinH = toPositiveNumber(c.minHourlyWage);
+      const cMaxH = toPositiveNumber(c.maxHourlyWage);
+
+      const hasDateOrDowInfo = Boolean(
+        extractCardYmd(c) || c.dow !== undefined || c.dowJa || c.weekday || c.isHoliday || c.isYearEnd || c.isWeekend
+      );
+      const isWe = hasDateOrDowInfo ? isWeekendOrHolidayCard(c) : false;
+
+      const cur = byBase.get(key) || {
+        baseKey: key,
+        name: cleanName || key,
+        dept,
+        pref: String(c.pref || '').trim(),
+        group: String(c.group || '').trim(),
+        minH: Infinity,
+        maxH: 0,
+        amMin: Infinity, amMax: 0,
+        pmMin: Infinity, pmMax: 0,
+        ntMin: Infinity, ntMax: 0,
+        wdMinD: Infinity, wdMaxD: 0,
+        weMinD: Infinity, weMaxD: 0,
+        sampleLabel: c.hourlyLabel || ''
+      };
+
+      if (!cur.group && c.group) cur.group = String(c.group).trim();
+      if (!cur.pref && c.pref) cur.pref = String(c.pref).trim();
+      if (cMinH !== null && cMinH < cur.minH) cur.minH = cMinH;
+      if (cMaxH !== null && cMaxH > cur.maxH) cur.maxH = cMaxH;
+
+      if (Array.isArray(c.options)) {
+        c.options.forEach(opt => {
+          const { lo: oLo, hi: oHi } = extractSlotHourlyBounds(opt);
+          if (oLo !== null && oLo < cur.minH) cur.minH = oLo;
+          if (oHi !== null && oHi > cur.maxH) cur.maxH = oHi;
+
+          const periodKey = classifyStandalonePeriod(opt);
+          if (periodKey === 'am') {
+            if (oLo !== null && oLo < cur.amMin) cur.amMin = oLo;
+            if (oHi !== null && oHi > cur.amMax) cur.amMax = oHi;
+          } else if (periodKey === 'pm') {
+            if (oLo !== null && oLo < cur.pmMin) cur.pmMin = oLo;
+            if (oHi !== null && oHi > cur.pmMax) cur.pmMax = oHi;
+          } else if (periodKey === 'night') {
+            if (oLo !== null && oLo < cur.ntMin) cur.ntMin = oLo;
+            if (oHi !== null && oHi > cur.ntMax) cur.ntMax = oHi;
+          }
+
+          const optDaily = toPositiveNumber(opt && opt.dailyWage);
+          if (optDaily !== null) {
+            if (isWe) {
+              if (optDaily < cur.weMinD) cur.weMinD = optDaily;
+              if (optDaily > cur.weMaxD) cur.weMaxD = optDaily;
+            } else {
+              if (optDaily < cur.wdMinD) cur.wdMinD = optDaily;
+              if (optDaily > cur.wdMaxD) cur.wdMaxD = optDaily;
+            }
+          }
+        });
+      }
+
+      const maxD = toPositiveNumber(c.maxDailyWage);
+      if (maxD !== null) {
+        if (isWe) {
+          if (maxD > cur.weMaxD) cur.weMaxD = maxD;
+          if (maxD < cur.weMinD) cur.weMinD = maxD;
+        } else {
+          if (maxD > cur.wdMaxD) cur.wdMaxD = maxD;
+          if (maxD < cur.wdMinD) cur.wdMinD = maxD;
+        }
+      }
+
+      if (!cur.sampleLabel && c.hourlyLabel) cur.sampleLabel = c.hourlyLabel;
+      byBase.set(key, cur);
+    });
+
+    return Array.from(byBase.values()).map(item => ({
+      ...item,
+      minH: isFinite(item.minH) ? item.minH : null,
+      maxH: item.maxH > 0 ? item.maxH : null,
+      amMin: isFinite(item.amMin) ? item.amMin : null,
+      amMax: item.amMax > 0 ? item.amMax : null,
+      pmMin: isFinite(item.pmMin) ? item.pmMin : null,
+      pmMax: item.pmMax > 0 ? item.pmMax : null,
+      ntMin: isFinite(item.ntMin) ? item.ntMin : null,
+      ntMax: item.ntMax > 0 ? item.ntMax : null,
+      wdMinD: isFinite(item.wdMinD) ? item.wdMinD : null,
+      wdMaxD: item.wdMaxD > 0 ? item.wdMaxD : null,
+      weMinD: isFinite(item.weMinD) ? item.weMinD : null,
+      weMaxD: item.weMaxD > 0 ? item.weMaxD : null
+    }));
+  }
+
+  function sortKantoRows(rows) {
+    return (rows || []).slice().sort((a, b) => {
+      const diff = (b.maxH || 0) - (a.maxH || 0);
+      if (diff !== 0) return diff;
+      return String(a.name).localeCompare(String(b.name), 'ja');
+    });
+  }
+
+  function sortKansaiRows(rows) {
+    return (rows || []).slice().sort((a, b) => {
+      const aEast = String(a.name).indexOf('東岸和田') !== -1 ? 1 : 0;
+      const bEast = String(b.name).indexOf('東岸和田') !== -1 ? 1 : 0;
+      if (aEast !== bEast) return bEast - aEast;
+      return String(a.name).localeCompare(String(b.name), 'ja');
+    });
+  }
+
+  function getKantoSubTabs(kantoRows) {
+    const presentPrefs = Array.from(new Set((kantoRows || []).map(r => r.pref).filter(Boolean)));
+    const ordered = KANTO_PREF_ORDER.filter(p => presentPrefs.indexOf(p) !== -1);
+    const others = presentPrefs.filter(p => KANTO_PREF_ORDER.indexOf(p) === -1);
+    return ['すべて'].concat(ordered, others);
+  }
+
+  return {
+    formatMinMaxYen,
+    buildAreaSummaryRows,
+    sortKantoRows,
+    sortKansaiRows,
+    getKantoSubTabs
+  };
+})();
+</script>

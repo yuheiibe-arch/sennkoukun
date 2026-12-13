@@ -1,0 +1,24 @@
+<!-- 取り下げ確認画面（複数選択・コメント入力・送信確定） -->
+<section id="step-withdraw" class="card-panel step-panel" style="display:none;">
+  <h1 class="page-heading">審査中枠の取り下げ確認</h1>
+  <p class="page-lead">取り下げをご希望される審査中の枠とコメントをご確認のうえ、「この内容で取り下げを送信する」を押してください。</p>
+
+  <div id="withdrawSummaryBox" class="month-box" style="margin-bottom:14px;"></div>
+
+  <div id="withdrawTargetList" style="margin-bottom:14px;"></div>
+
+  <div class="email-box" style="margin-bottom:14px;">
+    <label class="field-label" for="withdrawCommentInput">取り下げ理由・連絡コメント（任意）</label>
+    <textarea id="withdrawCommentInput" class="text-input" rows="3" maxlength="500"
+      style="width:100%;min-height:84px;resize:vertical;"
+      placeholder="例：スケジュールの都合により調整が必要となったため、上記日程の審査中枠を取り下げます。"></textarea>
+    <div class="helper-note">入力されたコメントは取り下げ記録に保存されます（最大500文字）。</div>
+  </div>
+
+  <div id="withdrawErrorBox" class="alert-box error" style="display:none;margin-bottom:12px;"></div>
+
+  <div class="btn-row">
+    <button type="button" class="btn-secondary" onclick="WithdrawView.cancelAndBack()">マイページへ戻る</button>
+    <button id="withdrawSubmitBtn" type="button" class="btn-primary" onclick="WithdrawView.submitWithdraw()">この内容で取り下げを送信する</button>
+  </div>
+</section>

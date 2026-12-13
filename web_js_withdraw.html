@@ -1,0 +1,160 @@
+<script>
+const WithdrawView = (() => {
+  let selectedIds = new Set();
+  let commentText = '';
+
+  function setSelectedIds(ids) {
+    selectedIds = new Set((ids || []).map(String).filter(Boolean));
+  }
+
+  function getSelectedIds() {
+    return Array.from(selectedIds);
+  }
+
+  function openConfirmScreen(ids) {
+    if (Array.isArray(ids)) {
+      setSelectedIds(ids);
+    }
+    const errBox = document.getElementById('withdrawErrorBox');
+    if (errBox) {
+      errBox.style.display = 'none';
+      errBox.textContent = '';
+    }
+    App.switchStep('withdraw');
+  }
+
+  function cancelAndBack() {
+    App.switchStep('mypage');
+  }
+
+  function toggleItem(entryId, checked) {
+    if (!entryId) return;
+    if (checked) selectedIds.add(String(entryId));
+    else selectedIds.delete(String(entryId));
+    render();
+  }
+
+  function render() {
+    const mp = App.state.myPage || {};
+    const allEntries = mp.entries || [];
+    const withdrawable = allEntries.filter(en => en.canWithdraw !== false && (en.visibleStatus || en.status) === '審査中');
+
+    // すでに存在しなくなったIDを除外
+    const validIds = new Set(withdrawable.map(e => String(e.entryId)));
+    selectedIds = new Set(Array.from(selectedIds).filter(id => validIds.has(id)));
+
+    const chosen = withdrawable.filter(e => selectedIds.has(String(e.entryId)));
+    const totalHours = chosen.reduce((sum, e) => sum + Number(e.hours || 0), 0);
+
+    const summaryEl = document.getElementById('withdrawSummaryBox');
+    if (summaryEl) {
+      summaryEl.innerHTML = `
+        <div class="month-box-title">取り下げ対象サマリー</div>
+        <div class="month-box-stat">選択中：<strong>${chosen.length} 枠</strong>（合計 ${totalHours} 時間）</div>
+        <div class="month-box-note">※チェックを外すと取り下げ対象から除外されます（確定済みの枠はキャンセル申請をご利用ください）。</div>
+      `;
+    }
+
+    const listEl = document.getElementById('withdrawTargetList');
+    if (listEl) {
+      if (withdrawable.length === 0) {
+        listEl.innerHTML = '<p class="helper-inline">現在、取り下げ可能な審査中の枠はありません。</p>';
+      } else {
+        listEl.innerHTML = withdrawable.map(en => {
+          const idStr = String(en.entryId || '');
+          const checked = selectedIds.has(idStr) ? 'checked' : '';
+          const baseTitle = en.displayName || en.base || '';
+          const timeText = `${en.startHour}:00〜${en.endHour}:00`;
+          return `<label class="entry-row" style="cursor:pointer;">
+            <div class="btn-row-inline" style="gap:12px;">
+              <input type="checkbox" ${checked} onchange="WithdrawView.toggleItem('${App.esc(idStr)}', this.checked)">
+              <div>
+                <span class="st-badge st-審査中">審査中</span>
+                <strong>${App.esc(en.ymd || '')}${en.dowJa ? `（${App.esc(en.dowJa)}）` : ''}</strong> 【${App.esc(baseTitle)}】 ${App.esc(timeText)}（${App.esc(en.hours)}時間）
+                <div class="wage-sub">受付ID：${App.esc(en.receiptId || '')} ／ 明細ID：${App.esc(idStr)}</div>
+              </div>
+            </div>
+            <span class="helper-inline">${checked ? '取り下げ対象' : '保持する'}</span>
+          </label>`;
+        }).join('');
+      }
+    }
+
+    const commentEl = document.getElementById('withdrawCommentInput');
+    if (commentEl) {
+      commentEl.value = commentText;
+    }
+
+    const submitBtn = document.getElementById('withdrawSubmitBtn');
+    if (submitBtn) {
+      submitBtn.disabled = chosen.length === 0;
+    }
+  }
+
+  async function submitWithdraw() {
+    const ids = getSelectedIds();
+    const errBox = document.getElementById('withdrawErrorBox');
+    const submitBtn = document.getElementById('withdrawSubmitBtn');
+
+    if (ids.length === 0) {
+      if (errBox) {
+        errBox.textContent = '取り下げ対象の枠を1件以上選択してください。';
+        errBox.style.display = 'block';
+      }
+      return;
+    }
+
+    const commentEl = document.getElementById('withdrawCommentInput');
+    commentText = commentEl ? commentEl.value.trim() : '';
+
+    if (errBox) errBox.style.display = 'none';
+    if (submitBtn) submitBtn.disabled = true;
+
+    try {
+      const res = await App.callServer(
+        'api_withdrawEntries',
+        [App.state.sessionToken, App.state.clientToken, ids, commentText],
+        '選択された枠を取り下げています...'
+      );
+      if (!res || !res.ok) {
+        if (errBox) {
+          errBox.textContent = (res && res.message) || '取り下げ処理に失敗しました。';
+          errBox.style.display = 'block';
+        }
+        if (submitBtn) submitBtn.disabled = false;
+        return;
+      }
+
+      selectedIds.clear();
+      commentText = '';
+      if (commentEl) commentEl.value = '';
+      if (res.myPage) App.state.myPage = res.myPage;
+
+      await App.refreshPortalData();
+      App.switchStep('mypage');
+
+      const noticeEl = document.getElementById('mypageNoticeBanner');
+      if (noticeEl) {
+        noticeEl.style.display = 'block';
+        noticeEl.textContent = res.message || `${ids.length} 件の審査中枠を取り下げました。`;
+      }
+    } catch (err) {
+      if (errBox) {
+        errBox.textContent = err.message || '通信エラーが発生しました。';
+        errBox.style.display = 'block';
+      }
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  }
+
+  return {
+    setSelectedIds,
+    getSelectedIds,
+    openConfirmScreen,
+    cancelAndBack,
+    toggleItem,
+    render,
+    submitWithdraw
+  };
+})();
+</script>

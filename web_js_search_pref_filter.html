@@ -1,0 +1,46 @@
+<script>
+const SearchPrefFilter = (() => {
+  function orderPrefsOsakaLast(prefs) {
+    const list = Array.from(new Set((prefs || []).filter(Boolean)));
+    const nonOsaka = list.filter(p => p !== '大阪');
+    const osaka = list.filter(p => p === '大阪');
+    return nonOsaka.concat(osaka);
+  }
+
+  function renderHtml(prefs) {
+    const orderedPrefs = orderPrefsOsakaLast(prefs);
+    const itemsHtml = orderedPrefs.map((pref, idx) => {
+      const sep = idx < orderedPrefs.length - 1 ? '<span class="pref-slash"> / </span>' : '';
+      return `
+        <label class="chip-check">
+          <input type="checkbox" name="sfPref" value="${App.esc(pref)}" onchange="SearchFilter.onPrefChange()">
+          <span>${App.esc(pref)}</span>
+        </label>${sep}
+      `;
+    }).join('');
+
+    return `
+      <tr>
+        <th>勤務地</th>
+        <td>
+          <div class="pref-chip-row">${itemsHtml}</div>
+          <div class="wage-sub-actions">
+            <button type="button" class="btn-outline-sm" onclick="SearchBaseModal.open()">拠点を選択・絞り込み</button>
+            <span id="selectedBasesSummary" class="helper-inline">すべて（選択なし＝全拠点）</span>
+          </div>
+        </td>
+      </tr>
+    `;
+  }
+
+  function syncUi(sfState) {
+    const selected = Array.isArray(sfState.prefs) ? sfState.prefs : [];
+    const boxes = document.querySelectorAll('input[name="sfPref"]');
+    boxes.forEach(box => {
+      box.checked = selected.indexOf(box.value) !== -1;
+    });
+  }
+
+  return { renderHtml, syncUi, orderPrefsOsakaLast };
+})();
+</script>

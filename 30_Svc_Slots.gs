@@ -145,7 +145,7 @@ const SvcSlots = (() => {
     };
   }
 
-  /** 招待医師のエリア・診療科に合致する空き枠カードのみを高速取得する（他エリア・他科は画面に渡さない） */
+  /** 招待医師の診療科に合致する空き枠カードを取得する（他エリア・他科は画面に渡さない） */
   function getSlotsForDoctor(area, dept) {
     const ctx = getCurrentContext();
     let payload = loadPayloadFromCache(ctx.period.matrixSheetName);
@@ -154,7 +154,7 @@ const SvcSlots = (() => {
       payload = loadPayloadFromCache(ctx.period.matrixSheetName);
     }
     const filteredCards = (payload ? payload.cards : []).filter(
-      c => c.area === area && c.dept === dept
+      c => c.dept === dept && (!area || c.area === area || c.area === '関東' || c.area === '関西')
     );
     return {
       period: ctx.period,
