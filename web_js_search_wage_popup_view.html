@@ -19,55 +19,45 @@ const SearchWagePopupView = (() => {
   }
 
   function formatTimeSlotsLines(row) {
-    const amStr = SearchWagePopupData.formatMinMaxYen(row.amMin, row.amMax);
-    const pmStr = SearchWagePopupData.formatMinMaxYen(row.pmMin, row.pmMax);
-    const ntStr = SearchWagePopupData.formatMinMaxYen(row.ntMin, row.ntMax);
-
-    const hasAnySplit = amStr !== '—' || pmStr !== '—' || ntStr !== '—';
-    if (!hasAnySplit) {
-      const fb = SearchWagePopupData.formatMinMaxYen(row.minH, row.maxH);
-      return `<div class="wage-time-stack">
-        <div class="wage-time-line"><span class="wage-time-key">全体</span><span class="wage-time-val">${App.esc(fb !== '—' ? fb : (row.sampleLabel || '別途ご案内'))}</span></div>
-      </div>`;
-    }
-
     return `<div class="wage-time-stack">
-      <div class="wage-time-line"><span class="wage-time-key">午前</span><span class="wage-time-val">${App.esc(amStr)}</span></div>
-      <div class="wage-time-line"><span class="wage-time-key">午後</span><span class="wage-time-val">${App.esc(pmStr)}</span></div>
-      <div class="wage-time-line"><span class="wage-time-key">夜間</span><span class="wage-time-val">${App.esc(ntStr)}</span></div>
+      <div class="wage-time-line"><span class="wage-time-key">午前</span><span class="wage-time-val">${App.esc(row.amText || '—')}</span></div>
+      <div class="wage-time-line"><span class="wage-time-key">午後</span><span class="wage-time-val">${App.esc(row.pmText || '—')}</span></div>
+      <div class="wage-time-line"><span class="wage-time-key">夜間</span><span class="wage-time-val">${App.esc(row.ntText || '—')}</span></div>
     </div>`;
   }
 
-  function renderTable(rows, emptyMsg, includeAreaSub) {
+  function formatTierBadge(row) {
+    if (row.isHighTier) {
+      return '<span class="wage-tier-badge high">高水準</span>';
+    }
+    return '<span class="wage-tier-badge std">標準</span>';
+  }
+
+  function renderTable(rows, emptyMsg, areaClass) {
     if (!rows || rows.length === 0) {
       return `<div class="helper-inline">${App.esc(emptyMsg)}</div>`;
     }
-    return `<table class="wage-popup-table">
+    return `<table class="wage-popup-table ${areaClass}">
       <thead>
         <tr>
-          <th>順位／拠点</th>
-          ${includeAreaSub ? '<th>グループ／都道府県</th>' : '<th>都道府県</th>'}
+          <th>水準</th>
+          <th>拠点</th>
+          <th>エリア</th>
           <th>時給（午前・午後・夜間）</th>
-          <th>1日あたり日給（平日）</th>
-          <th>1日あたり日給（土日祝）</th>
+          <th>1日あたり日給上限（平日）</th>
+          <th>1日あたり日給上限（土日祝）</th>
         </tr>
       </thead>
       <tbody>
-        ${rows.map((r, idx) => {
-          const deptTag = r.dept ? ` <span class="helper-inline">（${App.esc(r.dept)}）</span>` : '';
-          const areaLabel = includeAreaSub
-            ? [r.group, r.pref].filter(Boolean).join('/') || '—'
-            : (r.pref || '—');
-          const wdText = SearchWagePopupData.formatMinMaxYen(r.wdMinD, r.wdMaxD);
-          const weText = SearchWagePopupData.formatMinMaxYen(r.weMinD, r.weMaxD);
-          const isEastKishiwada = String(r.name).indexOf('東岸和田') !== -1;
-          const badge = isEastKishiwada ? ' <span class="wage-tag-plus">＋2,000円加算</span>' : '';
-          return `<tr>
-            <td><strong>${idx + 1}. ${App.esc(r.name)}</strong>${deptTag}${badge}</td>
-            <td>${App.esc(areaLabel)}</td>
+        ${rows.map(r => {
+          const areaLabel = r.area || r.pref || '—';
+          return `<tr class="${areaClass}">
+            <td class="wage-tier-cell">${formatTierBadge(r)}</td>
+            <td><strong>${App.esc(r.name)}</strong></td>
+            <td class="wage-area-cell ${areaClass}">${App.esc(areaLabel)}</td>
             <td>${formatTimeSlotsLines(r)}</td>
-            <td>${App.esc(wdText)}</td>
-            <td>${App.esc(weText)}</td>
+            <td>${App.esc(r.wdDailyText || '—')}</td>
+            <td>${App.esc(r.weDailyText || '—')}</td>
           </tr>`;
         }).join('')}
       </tbody>
@@ -83,6 +73,8 @@ const SearchWagePopupView = (() => {
     const kantoRowsAll = opts.kantoRowsAll || [];
     const kansaiRows = opts.kansaiRows || [];
     const subTabs = opts.subTabs || ['すべて'];
+    const sheetName = opts.sheetName || '';
+    const periodLabel = opts.periodLabel || '';
 
     const filteredKantoRows = activeKantoSubTab === 'すべて'
       ? kantoRowsAll
@@ -102,31 +94,35 @@ const SearchWagePopupView = (() => {
     `;
 
     const tabContentHtml = isKanto
-      ? `<div class="wage-section-block">
-          <div class="wage-section-head">関東エリア（時給順ソート表／${App.esc(activeKantoSubTab)}）</div>
+      ? `<div class="wage-section-block is-kanto">
+          <div class="wage-section-head kanto">関東エリア（高水準〜標準／時給降順／${App.esc(activeKantoSubTab)}）</div>
           ${kantoSubTabsHtml}
-          ${renderTable(filteredKantoRows, '該当する関東エリア枠データがありません。', true)}
+          ${renderTable(filteredKantoRows, '該当する関東エリアデータがありません。', 'area-kanto')}
         </div>`
-      : `<div class="wage-section-block">
-          <div class="wage-section-head">関西エリア（東岸和田を除き一律／東岸和田＋2,000円）</div>
-          <div class="wage-kansai-note">※関西エリアは東岸和田を除き一律基準です。東岸和田は基準に対して＋2,000円の加算対象です。土日祝は土・日・祝日の1日あたり日給を表示します。</div>
-          ${renderTable(kansaiRows, '関西エリアは東岸和田を除き一律基準（東岸和田は＋2,000円区分）です。現在表示中の枠データはありません。', false)}
+      : `<div class="wage-section-block is-kansai">
+          <div class="wage-section-head kansai">関西エリア（高水準〜標準／時給降順）</div>
+          ${renderTable(kansaiRows, '該当する関西エリアデータがありません。', 'area-kansai')}
         </div>`;
 
+    const metaParts = [periodLabel, sheetName ? `参照シート：${sheetName}` : ''].filter(Boolean).join(' ／ ');
+
     body.innerHTML = `
-      <div class="wage-compact-warn" role="alert">
+      <div class="wage-secret-box" role="alert">
         <span class="wage-secret-badge">【社外秘】</span>
-        <span class="wage-warn-text">
-          <strong>警告：</strong>スクリーンショット撮影・複製・外部共有禁止 ／ 年度・期により変更となる場合があります ／ 時給水準：<strong>午前 ＞ 夜間 ＞ 午後</strong>（募集状況や遠方等の条件により地域加算を設定）
-        </span>
+        <span class="wage-secret-msg">スクリーンショット撮影・複製・外部共有は禁止されています</span>
+      </div>
+
+      <div class="wage-info-box">
+        ${metaParts ? `<strong>${App.esc(metaParts)}</strong><br>` : ''}
+        年度・期により変更となる場合があります ／ 水準目安：<strong>高水準</strong>（エリア平均超え）・<strong>標準</strong>（基本基準・各区分内は時給降順）
       </div>
 
       <div class="wage-area-tabs" role="tablist" aria-label="エリア別時給一覧">
-        <button type="button" class="wage-area-tab ${isKanto ? 'active' : ''}" onclick="SearchWagePopup.switchTab('関東')">
-          関東（時給順） <span class="wage-tab-cnt">${kantoRowsAll.length}</span>
+        <button type="button" class="wage-area-tab kanto-tab ${isKanto ? 'active' : ''}" onclick="SearchWagePopup.switchTab('関東')">
+          関東 <span class="wage-tab-cnt">${kantoRowsAll.length}</span>
         </button>
-        <button type="button" class="wage-area-tab ${!isKanto ? 'active' : ''}" onclick="SearchWagePopup.switchTab('関西')">
-          関西（東岸和田＋2,000円） <span class="wage-tab-cnt">${kansaiRows.length}</span>
+        <button type="button" class="wage-area-tab kansai-tab ${!isKanto ? 'active' : ''}" onclick="SearchWagePopup.switchTab('関西')">
+          関西 <span class="wage-tab-cnt">${kansaiRows.length}</span>
         </button>
       </div>
 

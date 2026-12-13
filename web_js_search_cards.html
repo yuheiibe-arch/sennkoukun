@@ -70,13 +70,14 @@ const SearchCards = (() => {
   function hasAnySearchCriteria() {
     const sf = SearchFilter.state;
     const hasDate = (sf.finderMode === 'cal' && sf.selectedDates.size > 0) ||
-                    (sf.finderMode === 'weekly' && sf.selectedDows.size > 0);
+                    ((sf.finderMode === 'weekly' || sf.finderMode === 'available') && sf.selectedDows.size > 0);
     const hasLocation = sf.selectedPrefs.size > 0 || sf.selectedBaseKeys.size > 0;
     const selectedBands = Array.from(document.querySelectorAll('#step-search input[type="checkbox"][value]'))
       .filter(cb => cb.checked);
     const newOpen = document.getElementById('toggleNewOpen') && document.getElementById('toggleNewOpen').checked;
     const fullDay = document.getElementById('toggleFullDay') && document.getElementById('toggleFullDay').checked;
-    return hasDate || hasLocation || selectedBands.length > 0 || Boolean(newOpen) || Boolean(fullDay);
+    const highWage = document.getElementById('toggleHighWage') && document.getElementById('toggleHighWage').checked;
+    return hasDate || hasLocation || selectedBands.length > 0 || Boolean(newOpen) || Boolean(fullDay) || Boolean(highWage);
   }
 
   function getSelectableOptionsForCard(card) {
@@ -123,7 +124,8 @@ const SearchCards = (() => {
 
     const container = document.getElementById('slotCardsContainer');
     const loadMoreBtn = document.getElementById('loadMoreBtn');
-    document.getElementById('cacheTimeLabel').textContent = App.state.builtAt ? `集計：${App.state.builtAt}` : '';
+    const cacheTimeEl = document.getElementById('cacheTimeLabel');
+    if (cacheTimeEl) cacheTimeEl.textContent = App.state.builtAt ? `集計：${App.state.builtAt}` : '';
 
     if (!hasAnySearchCriteria() && !sf.state.searchExecuted) {
       document.getElementById('resultCountLabel').textContent = '曜日・日付・勤務地などを選んで「この条件で検索する」を押してください';
@@ -154,7 +156,9 @@ const SearchCards = (() => {
     document.getElementById('resultCountLabel').textContent =
       `該当 ${filtered.length.toLocaleString()} 件（選択中 ${sum.workDays}日・${sum.totalHours}h${wageLabel}）`;
 
-    const weeklyBatchHtml = SearchWeekly.renderBatchHeader(sf.state);
+    const weeklyBatchHtml = (typeof SearchWeekly !== 'undefined' && typeof SearchWeekly.renderBatchHeader === 'function')
+      ? (SearchWeekly.renderBatchHeader(sf.state) || '')
+      : '';
 
     if (filtered.length === 0) {
       const hasExcl = sf.state.finderMode === 'weekly' && sf.state.excludedDates.size > 0;
@@ -162,7 +166,7 @@ const SearchCards = (() => {
         ? '<br><button type="button" class="btn-outline-sm" style="margin-top:8px;" onclick="SearchFilter.clearExcludedDates()">休み希望の除外をすべて解除する</button>'
         : '';
       container.innerHTML =
-        `<div style="grid-column: 1 / -1;">${weeklyBatchHtml}</div>` +
+        (weeklyBatchHtml ? `<div style="grid-column: 1 / -1;">${weeklyBatchHtml}</div>` : '') +
         `<div class="card-panel" style="grid-column: 1 / -1;">選択された条件に該当する空き枠がありません。別の条件をお試しください。${resetExclBtn}</div>`;
       if (loadMoreBtn) loadMoreBtn.style.display = 'none';
       return;
@@ -179,7 +183,9 @@ const SearchCards = (() => {
       const newBadge = card.isNewOpen ? `<span class="badge-new">新規開院</span>` : '';
       const provBadge = (showWage && card.isProvisional) ? `<span class="badge-prov">仮時給対象</span>` : '';
 
-      const renderList = (visibleOpts && visibleOpts.length > 0) ? visibleOpts : (card.options || []).filter(o => o.available !== false);
+      const renderList = (visibleOpts && visibleOpts.length > 0)
+        ? visibleOpts
+        : (card.options || []).filter(o => o.available !== false);
       const isSingle = renderList.length === 1;
       const anySelectedOnCard = renderList.some(o => CartView.isSelected(card.cardId, o.id));
       const consecLocked = isConsecutiveLocked(card);
@@ -266,7 +272,7 @@ const SearchCards = (() => {
               <div class="slot-base-title">【${App.esc(card.displayName)}】</div>
               <div class="slot-meta-line">
                 <span class="pref-tag">${App.esc(prefInfo.key)}</span>
-                <span class="free-time-highlight">空き：${App.esc(card.freeSummary)}</span>
+                <span class="free-time-highlight">空き：${App.esc(card.freeSummary || '')}</span>
                 ${newBadge}${distBadge}${provBadge}
               </div>
             </div>
@@ -277,13 +283,13 @@ const SearchCards = (() => {
         </div>
         <div class="slot-card-foot">
           ${accessHtml}
-          <span>${App.esc(card.dept)}</span>
+          <span>${App.esc(card.dept || '')}</span>
         </div>
       </article>`;
     }).join('');
 
     container.innerHTML =
-      `<div style="grid-column: 1 / -1;">${weeklyBatchHtml}</div>` +
+      (weeklyBatchHtml ? `<div style="grid-column: 1 / -1;">${weeklyBatchHtml}</div>` : '') +
       cardsHtml;
 
     if (loadMoreBtn) {

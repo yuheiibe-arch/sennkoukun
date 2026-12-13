@@ -76,37 +76,43 @@
     overflow-y: auto;
     padding: 14px 16px 20px;
   }
-  .wage-compact-warn {
+  .wage-secret-box {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 10px;
+    flex-wrap: wrap;
     background: #FEF2F2;
-    border: 1.5px solid #EF4444;
-    border-left: 6px solid #B91C1C;
-    color: #450A0A;
+    border: 1.5px solid #DC2626;
+    border-left: 6px solid #991B1B;
     border-radius: 6px;
-    padding: 9px 12px;
-    margin-bottom: 10px;
-    font-size: 12px;
-    line-height: 1.6;
+    padding: 8px 12px;
+    margin-bottom: 8px;
   }
   .wage-secret-badge {
     display: inline-block;
-    background: #B91C1C;
+    background: #991B1B;
     color: #FFFFFF;
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 800;
-    letter-spacing: 0.06em;
-    padding: 2px 9px;
+    letter-spacing: 0.08em;
+    padding: 2px 10px;
     border-radius: 4px;
     white-space: nowrap;
-    flex-shrink: 0;
   }
-  .wage-warn-text {
-    flex: 1;
-    min-width: 0;
-    word-break: normal;
-    overflow-wrap: anywhere;
+  .wage-secret-msg {
+    font-weight: 800;
+    color: #991B1B;
+    font-size: 12px;
+  }
+  .wage-info-box {
+    background: #F8FAFC;
+    border: 1px solid #CBD5E1;
+    color: #334155;
+    border-radius: 6px;
+    padding: 7px 12px;
+    margin-bottom: 12px;
+    font-size: 11.5px;
+    line-height: 1.55;
   }
   .wage-area-tabs {
     display: flex;
@@ -129,9 +135,14 @@
     font-weight: 700;
     cursor: pointer;
   }
-  .wage-area-tab.active {
-    background: #0F5298;
-    border-color: #0F5298;
+  .wage-area-tab.kanto-tab.active {
+    background: #0369A1;
+    border-color: #0369A1;
+    color: #FFFFFF;
+  }
+  .wage-area-tab.kansai-tab.active {
+    background: #BE123C;
+    border-color: #BE123C;
     color: #FFFFFF;
   }
   .wage-tab-cnt {
@@ -163,22 +174,13 @@
     cursor: pointer;
   }
   .wage-sub-tab.active {
-    background: #FFF1F2;
-    border-color: #D9044B;
-    color: #9D0337;
+    background: #E0F2FE;
+    border-color: #0369A1;
+    color: #0369A1;
   }
   .wage-sub-cnt {
     font-size: 10.5px;
     opacity: 0.85;
-  }
-  .wage-kansai-note {
-    font-size: 11.5px;
-    color: #334155;
-    background: #F8FAFC;
-    border: 1px solid #E2E8F0;
-    border-radius: 6px;
-    padding: 6px 10px;
-    margin-bottom: 8px;
   }
   .wage-section-block {
     margin-top: 6px;
@@ -186,10 +188,16 @@
   .wage-section-head {
     font-weight: 800;
     font-size: 13px;
-    color: #0F3D68;
-    border-left: 4px solid #D9044B;
     padding-left: 8px;
     margin-bottom: 8px;
+  }
+  .wage-section-head.kanto {
+    color: #0369A1;
+    border-left: 4px solid #0284C7;
+  }
+  .wage-section-head.kansai {
+    color: #9F1239;
+    border-left: 4px solid #E11D48;
   }
   .wage-popup-table {
     width: 100%;
@@ -208,17 +216,51 @@
     background: #F1F5F9;
     font-weight: 700;
     color: #0F172A;
+    white-space: nowrap;
   }
-  .wage-tag-plus {
+  .wage-popup-table tr.area-kanto td {
+    background: #F8FBFF;
+  }
+  .wage-popup-table tr.area-kanto:nth-child(even) td {
+    background: #EFF6FF;
+  }
+  .wage-popup-table tr.area-kansai td {
+    background: #FFF8FA;
+  }
+  .wage-popup-table tr.area-kansai:nth-child(even) td {
+    background: #FFF1F4;
+  }
+  .wage-area-cell.area-kanto {
+    background: #E0F2FE !important;
+    color: #0369A1;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .wage-area-cell.area-kansai {
+    background: #FFE4E6 !important;
+    color: #9F1239;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .wage-tier-cell {
+    white-space: nowrap;
+  }
+  .wage-tier-badge {
     display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .wage-tier-badge.high {
     background: #FFF1F2;
     color: #BE123C;
     border: 1px solid #FDA4AF;
-    border-radius: 999px;
-    padding: 1px 7px;
-    font-size: 10px;
-    font-weight: 700;
-    margin-left: 4px;
+  }
+  .wage-tier-badge.std {
+    background: #F1F5F9;
+    color: #475569;
+    border: 1px solid #CBD5E1;
   }
   .wage-time-stack {
     display: flex;
@@ -231,6 +273,7 @@
     gap: 6px;
     font-size: 11.5px;
     line-height: 1.4;
+    white-space: nowrap;
   }
   .wage-time-key {
     display: inline-block;

@@ -2,37 +2,35 @@
 const SearchWagePopup = (() => {
   let activeAreaTab = '関東';
   let activeKantoSubTab = 'すべて';
+  let masterCache = null;
+  let fetchingPromise = null;
 
-  function getSourceCards() {
-    return Array.isArray(App.state && App.state.cards) ? App.state.cards : [];
-  }
-
-  function renderFallback(body) {
-    if (!body) return;
-    body.innerHTML = `
-      <div class="wage-compact-warn">
-        <strong>【社外秘・スクショ禁止】</strong> 年度・期により変更あり ／ 時給構成：<strong>午前 ＞ 夜間 ＞ 午後</strong>（集まりにくい拠点・遠方拠点に地域加算）
-      </div>
-      <div class="helper-inline">時給集計モジュールを読み込み中です。</div>
-    `;
-  }
-
-  function render() {
+  function renderTableBody() {
     if (typeof SearchWagePopupView !== 'undefined' && SearchWagePopupView.ensureModal) {
       SearchWagePopupView.ensureModal();
     }
     const body = document.getElementById('wagePopupBody');
-    if (typeof SearchWagePopupData === 'undefined' || typeof SearchWagePopupView === 'undefined') {
-      renderFallback(body);
+    if (!body || typeof SearchWagePopupData === 'undefined' || typeof SearchWagePopupView === 'undefined') {
       return;
     }
 
-    const src = getSourceCards();
-    const kantoRowsAll = SearchWagePopupData.sortKantoRows(
-      SearchWagePopupData.buildAreaSummaryRows(src, '関東')
+    if (!masterCache || !Array.isArray(masterCache.rows) || masterCache.rows.length === 0) {
+      body.innerHTML = `
+        <div class="wage-secret-box" role="alert">
+          <span class="wage-secret-badge">【社外秘】</span>
+          <span class="wage-secret-msg">スクリーンショット撮影・複製・外部共有は禁止されています</span>
+        </div>
+        <div class="helper-inline">時給マスタを取得しています...</div>
+      `;
+      return;
+    }
+
+    const srcRows = masterCache.rows;
+    const kantoRowsAll = SearchWagePopupData.sortTierRows(
+      SearchWagePopupData.buildRowsFromMaster(srcRows, '関東')
     );
-    const kansaiRows = SearchWagePopupData.sortKansaiRows(
-      SearchWagePopupData.buildAreaSummaryRows(src, '関西')
+    const kansaiRows = SearchWagePopupData.sortTierRows(
+      SearchWagePopupData.buildRowsFromMaster(srcRows, '関西')
     );
     const subTabs = SearchWagePopupData.getKantoSubTabs(kantoRowsAll);
     if (subTabs.indexOf(activeKantoSubTab) === -1) {
@@ -44,18 +42,63 @@ const SearchWagePopup = (() => {
       activeKantoSubTab,
       kantoRowsAll,
       kansaiRows,
-      subTabs
+      subTabs,
+      sheetName: masterCache.sheetName || '',
+      periodLabel: masterCache.periodLabel || ''
     });
+  }
+
+  function prefetchMaster() {
+    if (masterCache && Array.isArray(masterCache.rows) && masterCache.rows.length > 0) {
+      return Promise.resolve(masterCache);
+    }
+    if (fetchingPromise) return fetchingPromise;
+
+    fetchingPromise = new Promise(resolve => {
+      try {
+        if (typeof google !== 'undefined' && google.script && google.script.run) {
+          const sToken = (typeof App !== 'undefined' && App.state) ? App.state.sessionToken : '';
+          const cToken = (typeof App !== 'undefined' && App.state) ? App.state.clientToken : '';
+          google.script.run
+            .withSuccessHandler(res => {
+              fetchingPromise = null;
+              if (res && res.ok && Array.isArray(res.rows) && res.rows.length > 0) {
+                masterCache = res;
+                const modal = document.getElementById('wagePopupModal');
+                if (modal && modal.style.display !== 'none') {
+                  renderTableBody();
+                }
+              }
+              resolve(masterCache);
+            })
+            .withFailureHandler(() => {
+              fetchingPromise = null;
+              resolve(null);
+            })
+            .api_getWageMasterPopupData(sToken, cToken);
+          return;
+        }
+      } catch (e) {
+        fetchingPromise = null;
+      }
+      resolve(null);
+    });
+
+    return fetchingPromise;
+  }
+
+  function getMasterCache() {
+    return masterCache;
   }
 
   function switchTab(areaName) {
     activeAreaTab = areaName === '関西' ? '関西' : '関東';
-    render();
+    renderTableBody();
   }
 
   function switchKantoSubTab(subName) {
     activeKantoSubTab = subName || 'すべて';
-    render();
+    renderTableBody();
   }
 
   function open(initialArea) {
@@ -64,7 +107,7 @@ const SearchWagePopup = (() => {
     }
     if (initialArea === '関西' || initialArea === '関東') {
       activeAreaTab = initialArea;
-    } else if (App.state && App.state.doctor && App.state.doctor.area === '関西') {
+    } else if (typeof App !== 'undefined' && App.state && App.state.doctor && App.state.doctor.area === '関西') {
       activeAreaTab = '関西';
     } else {
       activeAreaTab = '関東';
@@ -72,7 +115,11 @@ const SearchWagePopup = (() => {
 
     const modal = document.getElementById('wagePopupModal');
     if (modal) modal.style.display = 'flex';
-    render();
+
+    renderTableBody();
+    if (!masterCache) {
+      prefetchMaster();
+    }
   }
 
   function close() {
@@ -80,6 +127,14 @@ const SearchWagePopup = (() => {
     if (modal) modal.style.display = 'none';
   }
 
-  return { open, close, switchTab, switchKantoSubTab };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('load', () => {
+      setTimeout(() => {
+        prefetchMaster();
+      }, 200);
+    });
+  }
+
+  return { open, close, switchTab, switchKantoSubTab, prefetchMaster, getMasterCache };
 })();
 </script>

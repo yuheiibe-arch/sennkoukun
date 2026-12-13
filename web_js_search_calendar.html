@@ -10,23 +10,74 @@ const SearchCalendar = (() => {
     return s;
   }
 
-  function getCommittedYmdSet() {
-    const s = new Set();
+  function getOwnWorkInfoMap() {
+    // ymd -> { hasOwn: true, isFullDayLock: boolean, freeBands: string[] }
+    const map = {};
+    const profile = App.state.doctorWorkdayProfile;
+    if (profile && profile.ownSlotsByDate && typeof profile.ownSlotsByDate === 'object') {
+      Object.keys(profile.ownSlotsByDate).forEach(ymd => {
+        if (!ymd) return;
+        const slots = Array.isArray(profile.ownSlotsByDate[ymd]) ? profile.ownSlotsByDate[ymd] : [];
+        const hasAm = slots.some(sl => Number(sl.startHour) < 13 && Number(sl.endHour) > 9);
+        const hasPm = slots.some(sl => Number(sl.startHour) < 18 && Number(sl.endHour) > 15);
+        const hasNight = slots.some(sl => Number(sl.endHour) >= 18 || Number(sl.startHour) >= 17);
+        const freeBands = [];
+        if (!hasAm) freeBands.push('午前可');
+        if (!hasPm) freeBands.push('午後可');
+        if (!hasNight) freeBands.push('夜間可');
+        map[ymd] = {
+          hasOwn: true,
+          isFullDayLock: freeBands.length === 0,
+          freeBands
+        };
+      });
+    }
+
     const commits = (App.state.myPage && App.state.myPage.activeCommitments) || [];
     commits.forEach(c => {
-      if (c && c.ymd) s.add(c.ymd);
+      if (!c || !c.ymd) return;
+      if (!map[c.ymd]) {
+        map[c.ymd] = { hasOwn: true, isFullDayLock: false, freeBands: [] };
+      } else {
+        map[c.ymd].hasOwn = true;
+      }
     });
+
     const entries = (App.state.myPage && App.state.myPage.entries) || [];
     entries.forEach(e => {
-      if (e && e.status === '確定' && e.ymd) s.add(e.ymd);
+      if (e && e.status === '確定' && e.ymd && !map[e.ymd]) {
+        map[e.ymd] = { hasOwn: true, isFullDayLock: false, freeBands: [] };
+      }
     });
+
+    return map;
+  }
+
+  function getCommittedYmdSet() {
+    const s = new Set();
+    const ownMap = getOwnWorkInfoMap();
+    Object.keys(ownMap).forEach(ymd => s.add(ymd));
     return s;
   }
 
-  function getSlotYmdSet() {
+  function getSlotYmdSet(sfState) {
     const s = new Set();
+    const isAvailMode = sfState && sfState.finderMode === 'available';
     (App.state.cards || []).forEach(c => {
-      if (c && c.ymd) s.add(c.ymd);
+      if (!c || !c.ymd) return;
+      if (!isAvailMode) {
+        s.add(c.ymd);
+        return;
+      }
+      // 「勤務できる日から探す」モードでは、選択可能な枠が1つ以上ある日だけ候補にする
+      const opts = (c.options || []).filter(o => {
+        if (!o || o.available === false) return false;
+        if (typeof CartView !== 'undefined' && typeof CartView.isOptionBlocked === 'function') {
+          return !CartView.isOptionBlocked(c.ymd, o.startHour, o.endHour, c.cardId, o.id, c.baseKey).blocked;
+        }
+        return true;
+      });
+      if (opts.length > 0) s.add(c.ymd);
     });
     return s;
   }
@@ -65,9 +116,11 @@ const SearchCalendar = (() => {
     const area = document.getElementById('calendarArea');
     if (!area) return;
 
-    const slotYmds = getSlotYmdSet();
+    const isAvailMode = sfState && sfState.finderMode === 'available';
+    const slotYmds = getSlotYmdSet(sfState);
     const cartYmds = getCartYmdSet();
-    const commitYmds = getCommittedYmdSet();
+    const ownMap = getOwnWorkInfoMap();
+    const commitYmds = new Set(Object.keys(ownMap));
     const months = buildTargetMonths(sfState);
     const isSingle = sfState.calendarSpan === '1m';
     const scopedMonths = getScopedMonths(sfState);
@@ -114,10 +167,14 @@ const SearchCalendar = (() => {
             const hasSlot = slotYmds.has(ymd);
             const isSel = sfState.selectedDates.has(ymd);
             const hasCart = cartYmds.has(ymd);
+            const ownInfo = ownMap[ymd];
             const hasCommit = commitYmds.has(ymd);
             const holInfo = App.state.holidayMap && App.state.holidayMap[ymd];
             const isSunOrHol = Boolean(holInfo) || col === 0;
             const isSat = !isSunOrHol && col === 6;
+
+            // 「勤務できる日から探す」モードでは、空き枠がない日や終日勤務ロックの日は選択不可にする
+            const isLockedInAvail = isAvailMode && (!hasSlot || (ownInfo && ownInfo.isFullDayLock));
 
             const clsList = ['cal-day-btn'];
             if (isSunOrHol) clsList.push('is-sun-hol');
@@ -128,15 +185,21 @@ const SearchCalendar = (() => {
             if (hasCommit) clsList.push('has-commit');
             if (hasCart) clsList.push('has-cart');
             if (isSel) clsList.push('selected');
+            if (isLockedInAvail) clsList.push('is-disabled-slot');
 
-            let titleAttr = `title="${ymd}"`;
-            if (hasCommit) titleAttr = `title="${ymd}（確定済み）"`;
-            else if (hasCart) titleAttr = `title="${ymd}（選択済み）"`;
-            else if (holInfo) titleAttr = `title="${ymd}（${holInfo}）"`;
-            else if (hasSlot) titleAttr = `title="${ymd}（空き枠あり）"`;
+            const freeNote = (ownInfo && ownInfo.freeBands && ownInfo.freeBands.length > 0)
+              ? `（自院勤務あり／${ownInfo.freeBands.join('・')}）`
+              : (hasCommit ? '（自院勤務・確定済み）' : '');
 
-            html += `<td><button type="button" class="${clsList.join(' ')}" ${titleAttr}
-              onclick="SearchFilter.toggleDate('${ymd}')"><span>${day}</span></button></td>`;
+            let titleAttr = `title="${ymd}${freeNote}"`;
+            if (holInfo) titleAttr = `title="${ymd}（${holInfo}）${freeNote}"`;
+            else if (hasCart) titleAttr = `title="${ymd}（選択済み）${freeNote}"`;
+            else if (hasSlot) titleAttr = `title="${ymd}（空き枠あり）${freeNote}"`;
+
+            const disabledAttr = isLockedInAvail ? ' disabled aria-disabled="true"' : '';
+            const clickAttr = isLockedInAvail ? '' : ` onclick="SearchFilter.toggleDate('${ymd}')"`;
+
+            html += `<td><button type="button" class="${clsList.join(' ')}" ${titleAttr}${disabledAttr}${clickAttr}><span>${day}</span></button></td>`;
             day++;
           }
         }

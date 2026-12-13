@@ -1,0 +1,43 @@
+<section id="step-confirm" class="step-panel" style="display:none;">
+  <div class="card-panel">
+    <div class="panel-head-flex">
+      <div>
+        <h1 class="page-heading">ご希望枠の確認・送信</h1>
+        <p class="page-lead">内容をご確認のうえ「先行応募を送信する」を押してください。不要な枠はチェックを外すと除外できます。</p>
+      </div>
+      <div class="btn-row-inline">
+        <button type="button" class="btn-secondary" onclick="App.switchStep('search')">
+          <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12.5 4.5L7 10l5.5 5.5" stroke-linecap="round" stroke-linejoin="round"/></svg>枠を追加・修正する
+        </button>
+      </div>
+    </div>
+
+    <div id="confirmError" class="banner error-banner" style="display:none;"></div>
+    <div id="confirmMonthSummary"></div>
+  </div>
+
+  <div class="card-panel">
+    <h2 class="section-title">選択中の希望枠一覧</h2>
+    <div id="confirmCartList"></div>
+
+    <div class="search-action-footer" style="margin-top:20px;">
+      <button type="button" class="btn-secondary" onclick="App.goBack()">前の画面に戻る</button>
+      <button type="button" id="submitEntriesBtn" class="btn-primary" onclick="CartConfirm.submitAll()">
+        先行応募を送信する
+      </button>
+    </div>
+  </div>
+</section>
+
+<section id="step-complete" class="step-panel" style="display:none;">
+  <div class="card-panel">
+    <h1 class="page-heading">先行応募を受け付けました</h1>
+    <p id="completeDetailText" class="page-lead"></p>
+    <p class="helper-note">受付番号：<strong id="completeReceiptId"></strong></p>
+    <div id="completeSkippedBox" class="banner" style="display:none;white-space:pre-line;"></div>
+    <div class="btn-row-inline" style="margin-top:16px;">
+      <button type="button" class="btn-primary" onclick="App.switchStep('mypage')">マイページで確認する</button>
+      <button type="button" class="btn-secondary" onclick="App.switchStep('search')">空き枠検索へ戻る</button>
+    </div>
+  </div>
+</section>

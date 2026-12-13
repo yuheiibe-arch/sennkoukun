@@ -1,20 +1,42 @@
 <script>
 const SearchLocation = (() => {
-  const PREFS_DEFAULT = ['東京', '千葉', '神奈川', '埼玉', '茨城', '大阪'];
+  const PREFS_DEFAULT = ['東京', '神奈川', '埼玉', '千葉', '茨城', '大阪'];
+
+  function sortPrefsOsakaLast(prefs) {
+    const unique = Array.from(new Set((prefs || []).filter(Boolean)));
+    const nonOsaka = unique.filter(p => p !== '大阪');
+    const osaka = unique.filter(p => p === '大阪');
+    return nonOsaka.concat(osaka);
+  }
+
+  function getScopedBaseEntries(sfState) {
+    if (!sfState || !sfState.selectedPrefs || sfState.selectedPrefs.size === 0) {
+      return [];
+    }
+    const baseMap = new Map();
+    (App.state.cards || []).forEach(c => {
+      if (!sfState.selectedPrefs.has(c.pref)) return;
+      if (c.baseKey && !baseMap.has(c.baseKey)) {
+        baseMap.set(c.baseKey, c.displayName || c.canonical || c.baseKey);
+      }
+    });
+    return Array.from(baseMap.entries()).sort((a, b) => a[1].localeCompare(b[1], 'ja'));
+  }
 
   function renderPrefChips(sfState) {
     const el = document.getElementById('prefFilterChips');
     if (!el) return;
     const prefsFromCards = Array.from(new Set((App.state.cards || []).map(c => c.pref).filter(Boolean)));
-    const merged = Array.from(new Set(prefsFromCards.concat(PREFS_DEFAULT)));
-    const list = merged.length > 0 ? merged : PREFS_DEFAULT;
+    const merged = prefsFromCards.length > 0 ? prefsFromCards.concat(PREFS_DEFAULT) : PREFS_DEFAULT;
+    const list = sortPrefsOsakaLast(merged);
 
-    el.innerHTML = list.map(pref => {
+    el.innerHTML = list.map((pref, idx) => {
       const active = sfState.selectedPrefs.has(pref);
+      const slashHtml = idx < list.length - 1 ? '<span class="pref-slash" aria-hidden="true">/</span>' : '';
       return `<label class="chip-check ${active ? 'active' : ''}">
         <input type="checkbox" ${active ? 'checked' : ''} onchange="SearchFilter.togglePref('${App.esc(pref)}')">
         <span>${App.esc(pref)}</span>
-      </label>`;
+      </label>${slashHtml}`;
     }).join('');
   }
 
@@ -23,16 +45,19 @@ const SearchLocation = (() => {
     const summary = document.getElementById('selectedBasesSummary');
     if (!drawer || !summary) return;
 
-    const baseMap = new Map();
-    (App.state.cards || []).forEach(c => {
-      if (sfState.selectedPrefs.size > 0 && !sfState.selectedPrefs.has(c.pref)) return;
-      if (c.baseKey && !baseMap.has(c.baseKey)) {
-        const areaPrefix = c.area ? `${c.area}／` : '';
-        baseMap.set(c.baseKey, `${areaPrefix}${c.displayName || c.canonical || c.baseKey}`);
-      }
+    if (!sfState.selectedPrefs || sfState.selectedPrefs.size === 0) {
+      drawer.style.display = 'none';
+      drawer.innerHTML = '';
+      summary.textContent = '勤務地（都道府県）を選ぶと拠点が表示されます';
+      return;
+    }
+
+    const entries = getScopedBaseEntries(sfState);
+    const validKeys = new Set(entries.map(e => e[0]));
+    Array.from(sfState.selectedBaseKeys).forEach(k => {
+      if (!validKeys.has(k)) sfState.selectedBaseKeys.delete(k);
     });
 
-    const entries = Array.from(baseMap.entries()).sort((a, b) => a[1].localeCompare(b[1], 'ja'));
     drawer.style.display = sfState.baseDrawerOpen ? 'grid' : 'none';
     drawer.innerHTML = entries.map(([key, name]) => {
       const checked = sfState.selectedBaseKeys.has(key) ? 'checked' : '';
@@ -43,7 +68,7 @@ const SearchLocation = (() => {
     }).join('');
 
     summary.textContent = sfState.selectedBaseKeys.size === 0
-      ? 'すべて（選択なし＝全拠点）'
+      ? `選択中エリアの全拠点（${entries.length} 拠点）`
       : `${sfState.selectedBaseKeys.size} 拠点を指定中`;
   }
 
@@ -68,6 +93,6 @@ const SearchLocation = (() => {
     return { map, label: res.origin.label || queryText };
   }
 
-  return { renderPrefChips, renderBaseDrawer, computeDistanceMap };
+  return { renderPrefChips, renderBaseDrawer, getScopedBaseEntries, computeDistanceMap };
 })();
 </script>

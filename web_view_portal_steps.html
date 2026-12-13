@@ -1,4 +1,3 @@
-<!-- 4: マイページ -->
 <section id="step-mypage" class="step-panel" style="display:none;">
   <div class="card-panel">
     <div class="panel-head-flex">
@@ -25,7 +24,7 @@
   </div>
 </section>
 
-<!-- 5・6: 空き枠検索・絞り込み・ソート・カード一覧＆時間選択 -->
+
 <section id="step-search" class="step-panel" style="display:none;">
   <div class="search-layout-grid">
     <div class="search-main-col">
@@ -36,7 +35,6 @@
           <span id="cacheTimeLabel" class="cache-time"></span>
         </div>
 
-        <!-- 探し方タブバー -->
         <div class="entry-finder-bar">
           <div class="entry-finder-tabs" role="tablist" aria-label="空き枠の探し方">
             <button type="button" id="finderTabCal" class="finder-tab-btn active" onclick="SearchFilter.setFinderMode('cal')">
@@ -49,13 +47,17 @@
               <strong>毎週から探す</strong>
               <span>曜日・祝日/年末年始除外</span>
             </button>
+            <button type="button" id="finderTabAvailable" class="finder-tab-btn" onclick="SearchFilter.setFinderMode('available')">
+              <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <strong>勤務できる日から探す</strong>
+              <span>空き時間帯・曜日</span>
+            </button>
           </div>
           <button type="button" class="btn-outline-sm" onclick="SearchFilter.openHolidayPopup()">
             <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 9v4.5M10 6.8h.01" stroke-linecap="round"/></svg>該当期間の祝日を確認
           </button>
         </div>
 
-        <!-- 月のチェック指定（増減可） -->
         <div class="filter-block">
           <div class="filter-label-col">対象月の増減</div>
           <div class="filter-body-col">
@@ -72,7 +74,6 @@
           </div>
         </div>
 
-        <!-- カレンダー指定ブロック -->
         <div id="calFilterBlock" class="filter-block">
           <div class="filter-label-col">カレンダー日程</div>
           <div class="filter-body-col">
@@ -87,7 +88,6 @@
           </div>
         </div>
 
-        <!-- 毎週（曜日＋祝日・年末年始除外）指定ブロック -->
         <div id="weeklyFilterBlock" class="filter-block" style="display:none;">
           <div class="filter-label-col">毎週の曜日・除外</div>
           <div class="filter-body-col">
@@ -114,7 +114,7 @@
               <button type="button" class="btn-outline-sm" onclick="SearchFilter.toggleBasePicker()">
                 <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 17s5.5-4.7 5.5-9.5a5.5 5.5 0 1 0-11 0C4.5 12.3 10 17 10 17z"/><circle cx="10" cy="7.5" r="2"/></svg>拠点を選択・絞り込み
               </button>
-              <span id="selectedBasesSummary" class="filter-summary-text">すべて（選択なし＝全拠点）</span>
+              <span id="selectedBasesSummary" class="filter-summary-text">勤務地（都道府県）を選ぶと拠点が表示されます</span>
             </div>
             <div id="basePickerDrawer" class="base-drawer" style="display:none;"></div>
           </div>
@@ -131,6 +131,7 @@
             <div class="toggle-group">
               <label class="switch-label"><input id="toggleNewOpen" type="checkbox" onchange="SearchFilter.onFilterChange()"><span>新規開院のみ</span></label>
               <label class="switch-label"><input id="toggleFullDay" type="checkbox" onchange="SearchFilter.onFilterChange()"><span>終日枠ありのみ</span></label>
+              <label class="switch-label"><input id="toggleHighWage" type="checkbox" onchange="SearchFilter.onFilterChange()"><span>高時給</span></label>
             </div>
           </div>
         </div>
@@ -146,118 +147,61 @@
         </div>
       </div>
 
-      <!-- 検索結果クイックバー＆並び替え -->
-      <div class="sort-bar card-panel">
-        <div class="quick-filter-strip">
-          <button type="button" class="quick-tab-chip" onclick="SearchFilter.setFinderMode('cal')">
-            <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12.5" rx="2"/><path d="M3 8.5h14"/></svg>日程・カレンダー
+      <div class="results-toolbar">
+        <div class="view-mode-tabs" role="tablist" aria-label="表示形式">
+          <button type="button" id="viewTabCal" class="view-mode-btn active" onclick="SearchTabs.setViewMode('calendar')">
+            <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12.5" rx="2"/><path d="M3 8.5h14M7 3v3M13 3v3" stroke-linecap="round"/></svg>日程・カレンダー
           </button>
-          <button type="button" class="quick-tab-chip" onclick="SearchFilter.setFinderMode('weekly')">
+          <button type="button" id="viewTabWeekly" class="view-mode-btn" onclick="SearchTabs.setViewMode('weekly')">
             <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6.5h12M4 10.5h12M4 14.5h8" stroke-linecap="round"/></svg>毎週・曜日指定
           </button>
-          <button type="button" class="quick-tab-chip" onclick="SearchFilter.toggleBasePicker()">
-            <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 17s5.5-4.7 5.5-9.5a5.5 5.5 0 1 0-11 0C4.5 12.3 10 17 10 17z"/><circle cx="10" cy="7.5" r="2"/></svg>勤務地・拠点 ∨
-          </button>
-          <button type="button" class="quick-tab-chip" onclick="SearchFilter.openHolidayPopup()">
-            <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 9v4.5M10 6.8h.01" stroke-linecap="round"/></svg>祝日一覧
+          <button type="button" id="viewTabBase" class="view-mode-btn" onclick="SearchTabs.setViewMode('base')">
+            <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 17s5.5-4.7 5.5-9.5a5.5 5.5 0 1 0-11 0C4.5 12.3 10 17 10 17z"/><circle cx="10" cy="7.5" r="2"/></svg>勤務地・拠点
           </button>
         </div>
 
         <div class="sort-controls">
-          <label for="sortFieldSelect" class="sort-label">並び替え：</label>
-          <select id="sortFieldSelect" class="select-input" onchange="SearchFilter.onSortChange()">
+          <span class="sort-label">並び替え：</span>
+          <select id="sortFieldSelect" class="sort-select" onchange="SearchFilter.onSortChange()">
             <option value="date">日付順</option>
-            <option value="distance">距離順（最寄駅・郵便番号）</option>
-            <option value="pref">都道府県・拠点順</option>
-            <option value="base">拠点名順（五十音）</option>
-            <option value="wage">日給順</option>
+            <option value="time">時間帯順</option>
+            <option value="wage">時給・日給順</option>
+            <option value="base">拠点名順</option>
+            <option value="pref">勤務地順</option>
+            <option value="distance">自宅・最寄り駅からの距離順</option>
           </select>
-          <button type="button" id="sortDirBtn" class="btn-outline-sm" onclick="SearchFilter.toggleSortDir()">昇順</button>
-        </div>
-
-        <div id="distanceInputBox" class="distance-box" style="display:none;">
-          <input id="originQueryInput" type="text" class="text-input sm-input" placeholder="最寄駅または郵便番号（例：東京駅 / 134-0088）">
-          <button type="button" class="btn-primary sm-btn" onclick="SearchFilter.applyDistanceSort()">距離を計算して並べる</button>
-          <span id="distanceStatusText" class="helper-inline">入力内容は保存されません</span>
+          <button type="button" id="sortDirBtn" class="sort-dir-btn" onclick="SearchFilter.toggleSortDir()">昇順</button>
         </div>
       </div>
 
-      <div id="slotCardsContainer" class="cards-grid"></div>
-      <div class="pagination-bar">
-        <button type="button" id="loadMoreBtn" class="btn-secondary" style="display:none;" onclick="SearchCards.loadMore()">さらに表示する</button>
+      <div id="distanceOriginBar" class="distance-origin-bar" style="display:none;">
+        <div class="distance-input-wrap">
+          <input id="distanceOriginInput" type="text" class="text-input" placeholder="自宅住所または最寄り駅を入力（例：東京駅、葛西駅）">
+          <button type="button" class="btn-outline-sm" onclick="SearchFilter.applyDistanceSort()">距離を計算して並べる</button>
+        </div>
+        <span id="distanceStatusText" class="helper-inline"></span>
+      </div>
+
+      <div id="weeklyActionBar" class="weekly-action-bar" style="display:none;"></div>
+      <div id="slotCardsContainer"></div>
+      <div id="loadMoreArea" class="load-more-area" style="display:none;">
+        <button type="button" class="btn-secondary" onclick="SearchCards.showMore()">さらに表示する</button>
       </div>
     </div>
 
-    <aside id="searchSidebar" class="search-sidebar card-panel">
-      <div class="sidebar-head">
-        <div class="sidebar-title">
-          <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3.5 4.5h2l1.8 8.5h8.2l1.5-6H6.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8.5" cy="16" r="1.2"/><circle cx="14.5" cy="16" r="1.2"/></svg>選択中のご希望枠
+    <aside class="search-side-col">
+      <div class="side-cart-card">
+        <div class="side-cart-head">
+          <h2>選択中の希望枠</h2>
+          <button type="button" class="link-reset" onclick="CartView.clearAll()">リセット</button>
         </div>
-        <div class="btn-row-inline" style="gap:6px;">
-          <button type="button" class="link-reset" onclick="CartView.clearAllCart()">リセット</button>
-          <span id="sidebarCountBadge" class="sidebar-badge">0 件</span>
+        <div id="sideCartMonths" class="side-month-list"></div>
+        <div id="sideCartItems" class="side-cart-items"></div>
+        <div class="side-cart-actions">
+          <button type="button" class="btn-secondary block-btn" onclick="CartView.saveDraftNow()">一時保存</button>
+          <button type="button" id="sideGoConfirmBtn" class="btn-primary block-btn" onclick="App.switchStep('confirm')">確認画面へ進む</button>
         </div>
-      </div>
-      <div id="sidebarMeters" class="sidebar-meters"></div>
-      <div id="sidebarCartList" class="sidebar-list"></div>
-      <div class="sidebar-actions">
-        <button type="button" class="btn-secondary full-w sm-btn" onclick="CartView.saveDraftNow()">
-          <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 3.5h8l2.5 2.5v10.5H5V3.5z" stroke-linejoin="round"/><path d="M7.5 3.5v4h5v-4" stroke-linejoin="round"/></svg>一時保存
-        </button>
-        <button id="sidebarGoConfirmBtn" type="button" class="btn-primary full-w" disabled onclick="App.switchStep('confirm')">
-          <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8" stroke-linecap="round" stroke-linejoin="round"/></svg>確認画面へ進む
-        </button>
       </div>
     </aside>
-  </div>
-
-  <!-- 該当期間の祝日ポップアップ -->
-  <div id="holidayPopupModal" class="holiday-modal-backdrop" style="display:none;" onclick="SearchFilter.closeHolidayPopup()">
-    <div class="holiday-modal-card" onclick="event.stopPropagation()">
-      <div class="holiday-modal-head">
-        <strong>該当期間の祝日一覧</strong>
-        <button type="button" class="btn-ghost-sm" onclick="SearchFilter.closeHolidayPopup()">閉じる</button>
-      </div>
-      <div id="holidayPopupBody" class="holiday-modal-body"></div>
-    </div>
-  </div>
-</section>
-
-<!-- 7: 応募内容の確認 -->
-<section id="step-confirm" class="card-panel step-panel" style="display:none;">
-  <h1 class="page-heading">応募内容の確認</h1>
-  <p class="page-lead">選択中のご希望枠と、対象月ごとの合計時間・当月目安月給をご確認ください。送信後の修正はできません（審査中の取り下げは可能です）。</p>
-  <div id="confirmMonthSummary" class="confirm-months"></div>
-  <div id="confirmCartList"></div>
-  <div id="confirmError" class="alert-box error" style="display:none;"></div>
-  <div class="btn-row">
-    <button type="button" class="btn-secondary" onclick="CartView.returnToSearch()">戻る</button>
-    <button type="button" class="btn-secondary" onclick="CartView.saveDraftNow()">
-      <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 3.5h8l2.5 2.5v10.5H5V3.5z" stroke-linejoin="round"/><path d="M7.5 3.5v4h5v-4" stroke-linejoin="round"/></svg>一時保存
-    </button>
-    <button type="button" class="btn-secondary" onclick="CartView.returnToSearch()">枠を追加・修正する</button>
-    <button id="submitEntriesBtn" type="button" class="btn-primary" onclick="CartView.submitAll()">
-      <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3.5 10l13-6.5-3.5 13-3.5-4.5-6-2z" stroke-linejoin="round"/></svg>この内容で先行応募を送信する
-    </button>
-  </div>
-</section>
-
-<!-- 8: 送信完了 -->
-<section id="step-complete" class="card-panel step-panel" style="display:none;">
-  <div class="complete-box">
-    <div class="complete-icon">完了</div>
-    <h1 class="page-heading">先行応募を受け付けました</h1>
-    <p class="page-lead">受付番号：<strong id="completeReceiptId"></strong></p>
-    <p id="completeDetailText" class="complete-desc"></p>
-    <div id="completeSkippedBox" class="alert-box error" style="display:none;"></div>
-    <p class="helper-note">審査完了後、ご登録メールアドレス宛に結果をご連絡いたします。<br>お問い合わせや確認をご希望の場合は、ドクターサイトよりご連絡をお願いいたします。</p>
-    <div class="btn-row center">
-      <button type="button" class="btn-secondary" onclick="App.switchStep('mypage')">
-        <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="6.5" r="3.2"/><path d="M4 16.5c0-2.8 2.7-4.5 6-4.5s6 1.7 6 4.5" stroke-linecap="round"/></svg>マイページで確認する
-      </button>
-      <button type="button" class="btn-primary" onclick="CartView.returnToSearch()">
-        <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M13.5 13.5L17 17" stroke-linecap="round"/></svg>続けて別の枠を探す
-      </button>
-    </div>
   </div>
 </section>

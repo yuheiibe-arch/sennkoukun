@@ -16,9 +16,7 @@ const CartState = (() => {
       window.localStorage.setItem(getDraftKey(), JSON.stringify(payload));
       const el = document.getElementById('draftSaveStatus');
       if (el) el.textContent = `（${payload.savedAt} 一時保存済み）`;
-    } catch (e) {
-      // ストレージ制限時は無視
-    }
+    } catch (e) {}
   }
 
   function restoreDraftIfAvailable() {
@@ -28,16 +26,14 @@ const CartState = (() => {
       const parsed = JSON.parse(raw);
       if (!parsed || !Array.isArray(parsed.items) || parsed.items.length === 0) return;
 
-      const validCardIds = new Set(App.state.cards.map(c => c.cardId));
+      const validCardIds = new Set((App.state.cards || []).map(c => c.cardId));
       const restored = parsed.items.filter(it => validCardIds.has(it.cardId));
       if (restored.length > 0 && App.state.cart.length === 0) {
         App.state.cart = restored;
         const el = document.getElementById('draftSaveStatus');
         if (el && parsed.savedAt) el.textContent = `（${parsed.savedAt} 保存分を復元）`;
       }
-    } catch (e) {
-      // 破損データは無視
-    }
+    } catch (e) {}
   }
 
   function clearSavedDraft() {
@@ -49,7 +45,7 @@ const CartState = (() => {
   }
 
   function isSelected(cardId, optionId) {
-    return App.state.cart.some(item => item.cardId === cardId && item.optionId === optionId);
+    return (App.state.cart || []).some(item => item.cardId === cardId && item.optionId === optionId);
   }
 
   function isNightOrLateSlot(startHour, endHour) {
@@ -74,20 +70,21 @@ const CartState = (() => {
     return (aEnds18 && bIsNight) || (bEnds18 && aIsNight);
   }
 
+  // 既存勤務・確定枠がある日でも、空いている時間帯（例：午前勤務のみなら午後・夜間）はブロックしない
   function isOptionBlocked(ymd, startHour, endHour, ignoreCardId, ignoreOptionId, targetBaseKey) {
     const commits = (App.state.myPage && App.state.myPage.activeCommitments) || [];
     for (let i = 0; i < commits.length; i++) {
       const c = commits[i];
-      if (c.ymd !== ymd) continue;
+      if (!c || c.ymd !== ymd) continue;
       if (App.hasHourOverlapClient(c.startHour, c.endHour, startHour, endHour)) {
-        return { blocked: true, reason: `既に応募済みの枠（${c.displayName} ${c.startHour}-${c.endHour}）と時間が重なります` };
+        return { blocked: true, reason: `既定勤務（${c.displayName || '自院'} ${c.startHour}-${c.endHour}）と時間が重なります` };
       }
       if (hasCrossBaseTransferConflict(targetBaseKey, startHour, endHour, c.baseKey, c.startHour, c.endHour)) {
         return { blocked: true, reason: '18:00までの勤務後は18:00以降に別拠点へ選択不可' };
       }
     }
 
-    for (let i = 0; i < App.state.cart.length; i++) {
+    for (let i = 0; i < (App.state.cart || []).length; i++) {
       const item = App.state.cart[i];
       if (item.cardId === ignoreCardId && item.optionId === ignoreOptionId) continue;
       if (item.ymd !== ymd) continue;
@@ -123,7 +120,7 @@ const CartState = (() => {
       };
     });
 
-    App.state.cart.forEach(item => {
+    (App.state.cart || []).forEach(item => {
       if (!map[item.ym]) {
         map[item.ym] = {
           ym: item.ym,

@@ -22,6 +22,30 @@ const SearchFilter = (() => {
     searchExecuted: false
   };
 
+  function isFullTimeDoctor() {
+    const d = App.state && App.state.doctor;
+    if (!d) return false;
+    if (d.isFullTime === true) return true;
+    const raw = String(d.employmentType || d.workType || d.doctorType || d.category || d.role || '').trim();
+    return raw.indexOf('常勤') !== -1 || raw.toLowerCase().indexOf('full') !== -1;
+  }
+
+  function syncSortOptionsForDoctor() {
+    const sel = document.getElementById('sortFieldSelect');
+    if (!sel) return;
+    const hideWage = isFullTimeDoctor();
+    Array.from(sel.options).forEach(opt => {
+      if (opt.value === 'wage') {
+        opt.hidden = hideWage;
+        opt.disabled = hideWage;
+      }
+    });
+    if (hideWage && sel.value === 'wage') {
+      sel.value = 'date';
+      state.sortField = 'date';
+    }
+  }
+
   function refreshAfterChange(resetCards) {
     SearchSummary.render(state);
     if (state.searchExecuted) SearchCards.render(Boolean(resetCards));
@@ -34,7 +58,10 @@ const SearchFilter = (() => {
   function syncYearEndVisibility() { SearchMonths.syncYearEndVisibility(); }
 
   function setFinderMode(mode) {
-    state.finderMode = mode === 'weekly' ? 'weekly' : 'cal';
+    if (mode === 'weekly') state.finderMode = 'weekly';
+    else if (mode === 'available') state.finderMode = 'available';
+    else state.finderMode = 'cal';
+
     state.dateTab = state.finderMode === 'weekly' ? 'dow' : 'cal';
     if (state.finderMode === 'weekly') {
       SearchMonths.applyAllChecked(state);
@@ -43,12 +70,23 @@ const SearchFilter = (() => {
     }
 
     const isWeekly = state.finderMode === 'weekly';
-    document.getElementById('finderTabCal').classList.toggle('active', !isWeekly);
-    document.getElementById('finderTabWeekly').classList.toggle('active', isWeekly);
-    document.getElementById('calFilterBlock').style.display = isWeekly ? 'none' : 'flex';
-    document.getElementById('weeklyFilterBlock').style.display = isWeekly ? 'flex' : 'none';
+    const isAvailable = state.finderMode === 'available';
+
+    const tabCal = document.getElementById('finderTabCal');
+    const tabWeekly = document.getElementById('finderTabWeekly');
+    const tabAvail = document.getElementById('finderTabAvailable');
+    if (tabCal) tabCal.classList.toggle('active', state.finderMode === 'cal');
+    if (tabWeekly) tabWeekly.classList.toggle('active', isWeekly);
+    if (tabAvail) tabAvail.classList.toggle('active', isAvailable);
+
+    const calBlock = document.getElementById('calFilterBlock');
+    const weeklyBlock = document.getElementById('weeklyFilterBlock');
+    if (calBlock) calBlock.style.display = isWeekly ? 'none' : 'flex';
+    if (weeklyBlock) weeklyBlock.style.display = (isWeekly || isAvailable) ? 'flex' : 'none';
+
     SearchMonths.renderChecklist(state);
     SearchCalendar.render(state);
+    SearchCalendar.renderDow(state);
     SearchMonths.syncYearEndVisibility();
     refreshAfterChange(true);
   }
@@ -115,13 +153,26 @@ const SearchFilter = (() => {
   function togglePref(pref) {
     if (state.selectedPrefs.has(pref)) state.selectedPrefs.delete(pref);
     else state.selectedPrefs.add(pref);
-    if (state.selectedPrefs.size > 0) state.baseDrawerOpen = true;
+
+    const scopedKeys = new Set(SearchLocation.getScopedBaseEntries(state).map(e => e[0]));
+    Array.from(state.selectedBaseKeys).forEach(k => {
+      if (!scopedKeys.has(k)) state.selectedBaseKeys.delete(k);
+    });
+
+    state.baseDrawerOpen = state.selectedPrefs.size > 0;
     SearchLocation.renderPrefChips(state);
     SearchLocation.renderBaseDrawer(state);
     refreshAfterChange(true);
   }
 
-  function toggleBasePicker() { state.baseDrawerOpen = !state.baseDrawerOpen; SearchLocation.renderBaseDrawer(state); }
+  function toggleBasePicker() {
+    if (state.selectedPrefs.size === 0) {
+      SearchLocation.renderBaseDrawer(state);
+      return;
+    }
+    state.baseDrawerOpen = !state.baseDrawerOpen;
+    SearchLocation.renderBaseDrawer(state);
+  }
 
   function toggleBase(baseKey) {
     if (state.selectedBaseKeys.has(baseKey)) state.selectedBaseKeys.delete(baseKey);
@@ -157,8 +208,12 @@ const SearchFilter = (() => {
     state.selectedBaseKeys.clear(); state.baseDrawerOpen = false;
     state.monthOffset = 0; state.renderedLimit = PAGE_SIZE; state.searchExecuted = false;
     SearchMonths.closeHolidayPopup();
-    document.getElementById('finderTabCal').classList.add('active');
-    document.getElementById('finderTabWeekly').classList.remove('active');
+    const tabCal = document.getElementById('finderTabCal');
+    const tabWeekly = document.getElementById('finderTabWeekly');
+    const tabAvail = document.getElementById('finderTabAvailable');
+    if (tabCal) tabCal.classList.add('active');
+    if (tabWeekly) tabWeekly.classList.remove('active');
+    if (tabAvail) tabAvail.classList.remove('active');
     document.getElementById('calFilterBlock').style.display = 'flex';
     document.getElementById('weeklyFilterBlock').style.display = 'none';
     renderAll();
@@ -166,7 +221,7 @@ const SearchFilter = (() => {
 
   function resetFilters() {
     document.querySelectorAll('#step-search input[type="checkbox"][value]').forEach(cb => { cb.checked = false; });
-    ['toggleNewOpen', 'toggleFullDay', 'excludeHolidayChk', 'excludeYearEndChk'].forEach(id => {
+    ['toggleNewOpen', 'toggleFullDay', 'toggleHighWage', 'excludeHolidayChk', 'excludeYearEndChk'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.checked = false;
     });
@@ -174,6 +229,7 @@ const SearchFilter = (() => {
   }
 
   function renderAll() {
+    syncSortOptionsForDoctor();
     SearchMonths.syncYearEndVisibility();
     SearchMonths.renderChecklist(state);
     SearchCalendar.render(state);
@@ -186,6 +242,7 @@ const SearchFilter = (() => {
 
   return {
     state, PAGE_SIZE,
+    isFullTimeDoctor, syncSortOptionsForDoctor,
     setFinderMode, setDateTab: setFinderMode, toggleMonthCheck, resetMonthRange,
     syncYearEndVisibility, openHolidayPopup, closeHolidayPopup,
     setCalendarSpan, shiftMonth, toggleDate, clearDates, toggleDow,

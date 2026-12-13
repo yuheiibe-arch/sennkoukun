@@ -1,0 +1,103 @@
+<script>
+const SearchHighWage = (() => {
+  const CHECKBOX_ID = 'toggleHighWage';
+
+  function renderCheckboxHtml() {
+    return `
+      <label class="chip-check">
+        <input type="checkbox" id="${CHECKBOX_ID}" onchange="SearchHighWage.onToggle()">
+        <span>高時給（平均超え）</span>
+      </label>
+    `;
+  }
+
+  function isChecked() {
+    const el = document.getElementById(CHECKBOX_ID);
+    return Boolean(el && el.checked);
+  }
+
+  function onToggle() {
+    if (typeof SearchFilter !== 'undefined' && typeof SearchFilter.onFilterChange === 'function') {
+      SearchFilter.onFilterChange();
+    }
+  }
+
+  // 選択中の時間帯（am / pm / night）を取得。未選択なら ['am', 'pm', 'night']
+  function getTargetBands() {
+    const bands = [];
+    const amEl = document.querySelector('input[name="sfBand"][value="am"]');
+    const pmEl = document.querySelector('input[name="sfBand"][value="pm"]');
+    const ntEl = document.querySelector('input[name="sfBand"][value="night"]');
+    if (amEl && amEl.checked) bands.push('am');
+    if (pmEl && pmEl.checked) bands.push('pm');
+    if (ntEl && ntEl.checked) bands.push('night');
+    return bands.length > 0 ? bands : ['am', 'pm', 'night'];
+  }
+
+  function extractBaseBandWage(card, bands) {
+    const list = [];
+    const opts = Array.isArray(card.options) ? card.options : [];
+    opts.forEach(o => {
+      if (o && o.available === false) return;
+      const idStr = String(o.id || '').toLowerCase();
+      if (idStr.indexOf('rem_') === 0) return;
+      const matchBand = bands.some(b => {
+        if (b === 'am') return idStr === 'am' || (Array.isArray(o.bandTags) && o.bandTags.indexOf('am') !== -1);
+        if (b === 'pm') return idStr === 'pm' || (Array.isArray(o.bandTags) && o.bandTags.indexOf('pm') !== -1);
+        if (b === 'night') return idStr === 'night' || (Array.isArray(o.bandTags) && o.bandTags.indexOf('night') !== -1);
+        return false;
+      });
+      if (!matchBand) return;
+      const h = Number(o.hourlyWage || o.maxHourly || o.minHourly);
+      if (!isNaN(h) && h > 0) list.push(h);
+    });
+    if (list.length > 0) {
+      return list.reduce((a, b) => a + b, 0) / list.length;
+    }
+    const fb = Number(card.maxHourlyWage || card.minHourlyWage);
+    return (!isNaN(fb) && fb > 0) ? fb : null;
+  }
+
+  // 指定されたカード群の中から、対象時間帯の平均時給を上回る拠点キー（Set）を返す
+  function getAboveAverageBaseKeys(cards) {
+    const bands = getTargetBands();
+    const baseScores = new Map();
+
+    (Array.isArray(cards) ? cards : []).forEach(c => {
+      if (!c || !c.baseKey) return;
+      const w = extractBaseBandWage(c, bands);
+      if (w === null) return;
+      const cur = baseScores.get(c.baseKey) || { sum: 0, cnt: 0 };
+      cur.sum += w;
+      cur.cnt += 1;
+      baseScores.set(c.baseKey, cur);
+    });
+
+    const avgs = new Map();
+    let totalSum = 0;
+    let totalCnt = 0;
+    baseScores.forEach((v, k) => {
+      const avg = v.sum / v.cnt;
+      avgs.set(k, avg);
+      totalSum += avg;
+      totalCnt += 1;
+    });
+
+    const overallAvg = totalCnt > 0 ? totalSum / totalCnt : 0;
+    const result = new Set();
+    avgs.forEach((avg, k) => {
+      if (overallAvg > 0 && avg > overallAvg) {
+        result.add(k);
+      }
+    });
+    return result;
+  }
+
+  return {
+    renderCheckboxHtml,
+    isChecked,
+    onToggle,
+    getAboveAverageBaseKeys
+  };
+})();
+</script>

@@ -1,7 +1,7 @@
 <script>
 const SearchQuery = (() => {
   function matchesTimeBand(opt, selectedBands) {
-    if (selectedBands.length === 0) return true;
+    if (!selectedBands || selectedBands.length === 0) return true;
     const s = Number(opt.startHour);
     const e = Number(opt.endHour);
     return selectedBands.some(band => {
@@ -10,6 +10,78 @@ const SearchQuery = (() => {
       if (band === 'night') return e >= 18 || s >= 17;
       return true;
     });
+  }
+
+  function extractHourlyFromOption(opt, card) {
+    if (opt) {
+      const hDirect = Number(opt.hourlyWage);
+      if (!isNaN(hDirect) && hDirect > 0) return hDirect;
+      const hMax = Number(opt.maxHourly);
+      if (!isNaN(hMax) && hMax > 0) return hMax;
+      const hMin = Number(opt.minHourly);
+      if (!isNaN(hMin) && hMin > 0) return hMin;
+    }
+    if (card) {
+      const cMax = Number(card.maxHourlyWage);
+      if (!isNaN(cMax) && cMax > 0) return cMax;
+      const cMin = Number(card.minHourlyWage);
+      if (!isNaN(cMin) && cMin > 0) return cMin;
+    }
+    return null;
+  }
+
+  function computeAboveAverageBaseKeys(sourceCards, selectedBands) {
+    const targetBands = (selectedBands && selectedBands.length > 0) ? selectedBands : ['am', 'pm', 'night'];
+    const baseTotals = new Map();
+
+    (sourceCards || []).forEach(card => {
+      if (!card || !card.baseKey) return;
+      const opts = (card.options || []).filter(o => o && o.available !== false);
+      const matched = opts.filter(o => matchesTimeBand(o, targetBands));
+      const hourlies = matched
+        .map(o => extractHourlyFromOption(o, card))
+        .filter(v => v !== null);
+
+      if (hourlies.length === 0) {
+        const fb = extractHourlyFromOption(null, card);
+        if (fb !== null) hourlies.push(fb);
+      }
+      if (hourlies.length === 0) return;
+
+      const avgOnCard = hourlies.reduce((a, b) => a + b, 0) / hourlies.length;
+      const cur = baseTotals.get(card.baseKey) || { sum: 0, cnt: 0 };
+      cur.sum += avgOnCard;
+      cur.cnt += 1;
+      baseTotals.set(card.baseKey, cur);
+    });
+
+    const baseAvgs = new Map();
+    let sumAll = 0;
+    let cntAll = 0;
+    baseTotals.forEach((v, k) => {
+      const avg = v.sum / v.cnt;
+      baseAvgs.set(k, avg);
+      sumAll += avg;
+      cntAll += 1;
+    });
+
+    const overallAvg = cntAll > 0 ? sumAll / cntAll : 0;
+    const aboveSet = new Set();
+    baseAvgs.forEach((avg, k) => {
+      if (overallAvg > 0 && avg > overallAvg) {
+        aboveSet.add(k);
+      }
+    });
+    return aboveSet;
+  }
+
+  function getCardPrimaryHour(row) {
+    const opts = (row && row.visibleOpts && row.visibleOpts.length > 0)
+      ? row.visibleOpts
+      : ((row && row.card && row.card.options) || []).filter(o => o && o.available !== false);
+    if (opts.length === 0) return 99;
+    const hours = opts.map(o => Number(o.startHour)).filter(h => !isNaN(h));
+    return hours.length > 0 ? Math.min.apply(null, hours) : 99;
   }
 
   function compareRows(a, b, sfState) {
@@ -29,9 +101,17 @@ const SearchQuery = (() => {
     } else if (sfState.sortField === 'base') {
       const nCmp = String(ca.displayName || '').localeCompare(String(cb.displayName || ''), 'ja');
       if (nCmp !== 0) return nCmp * dir;
+    } else if (sfState.sortField === 'time') {
+      const tCmp = getCardPrimaryHour(a) - getCardPrimaryHour(b);
+      if (tCmp !== 0) return tCmp * dir;
     } else if (sfState.sortField === 'wage') {
-      const wCmp = Number(ca.maxDailyWage || 0) - Number(cb.maxDailyWage || 0);
-      if (wCmp !== 0) return wCmp * dir;
+      const hideWage = typeof SearchFilter !== 'undefined' && typeof SearchFilter.isFullTimeDoctor === 'function'
+        ? SearchFilter.isFullTimeDoctor()
+        : false;
+      if (!hideWage) {
+        const wCmp = Number(ca.maxDailyWage || 0) - Number(cb.maxDailyWage || 0);
+        if (wCmp !== 0) return wCmp * dir;
+      }
     }
 
     const dCmp = String(ca.ymd || '').localeCompare(String(cb.ymd || ''));
@@ -47,32 +127,46 @@ const SearchQuery = (() => {
       .map(cb => cb.value);
     const onlyNew = Boolean(document.getElementById('toggleNewOpen') && document.getElementById('toggleNewOpen').checked);
     const onlyFullDay = Boolean(document.getElementById('toggleFullDay') && document.getElementById('toggleFullDay').checked);
-    const excludeHoliday = sfState.finderMode === 'weekly' && Boolean(document.getElementById('excludeHolidayChk') && document.getElementById('excludeHolidayChk').checked);
-    const excludeYearEnd = sfState.finderMode === 'weekly' && Boolean(document.getElementById('excludeYearEndChk') && document.getElementById('excludeYearEndChk').checked);
+    const onlyHighWage = Boolean(document.getElementById('toggleHighWage') && document.getElementById('toggleHighWage').checked);
+    const applyDateConditions = sfState.finderMode === 'weekly' || sfState.finderMode === 'available';
+    const excludeHoliday = applyDateConditions && Boolean(document.getElementById('excludeHolidayChk') && document.getElementById('excludeHolidayChk').checked);
+    const excludeYearEnd = applyDateConditions && Boolean(document.getElementById('excludeYearEndChk') && document.getElementById('excludeYearEndChk').checked);
     const holMap = App.state.holidayMap || {};
     const allowedMonths = new Set(SearchCalendar.getScopedMonths(sfState));
+    const allCards = App.state.cards || [];
+    const highWageBaseKeys = onlyHighWage ? computeAboveAverageBaseKeys(allCards, selectedBands) : null;
 
     const rows = [];
-    (App.state.cards || []).forEach(card => {
+    allCards.forEach(card => {
       if (allowedMonths.size > 0 && !allowedMonths.has(card.ym)) return;
       if (sfState.finderMode === 'cal' && sfState.selectedDates.size > 0 && !sfState.selectedDates.has(card.ymd)) return;
+
       if (sfState.finderMode === 'weekly') {
         if (sfState.excludedDates.has(card.ymd)) return;
         if (sfState.selectedDows.size > 0 && !sfState.selectedDows.has(Number(card.dow))) return;
         if (!ignoreWeeklyDowTab && sfState.activeWeeklyDow !== null && Number(card.dow) !== Number(sfState.activeWeeklyDow)) return;
-        if (excludeHoliday && (Boolean(card.isHoliday) || Boolean(holMap[card.ymd]))) return;
-        if (excludeYearEnd && (Boolean(card.isYearEnd) || SearchWeekly.isYearEndYmd(card.ymd))) return;
       }
+
+      if (sfState.finderMode === 'available') {
+        if (sfState.selectedDows.size > 0 && !sfState.selectedDows.has(Number(card.dow))) return;
+        if (!ignoreWeeklyDowTab && sfState.activeWeeklyDow !== null && Number(card.dow) !== Number(sfState.activeWeeklyDow)) return;
+      }
+
+      if (excludeHoliday && (Boolean(card.isHoliday) || Boolean(holMap[card.ymd]))) return;
+      if (excludeYearEnd && (Boolean(card.isYearEnd) || (typeof SearchWeekly !== 'undefined' && SearchWeekly.isYearEndYmd(card.ymd)))) return;
+
       if (sfState.selectedPrefs.size > 0 && !sfState.selectedPrefs.has(card.pref)) return;
       if (sfState.selectedBaseKeys.size > 0 && !sfState.selectedBaseKeys.has(card.baseKey)) return;
       if (onlyNew && !card.isNewOpen) return;
+      if (onlyHighWage && highWageBaseKeys && !highWageBaseKeys.has(card.baseKey)) return;
 
-      const baseOpts = (card.options || []).filter(o => o.available !== false);
+      const baseOpts = (card.options || []).filter(o => o && o.available !== false);
       if (onlyFullDay && !baseOpts.some(o => Number(o.hours) >= 9)) return;
 
       const timeMatched = baseOpts.filter(o => matchesTimeBand(o, selectedBands));
       if (timeMatched.length === 0) return;
 
+      // 既存勤務や他枠と時間が重なる枠を除外し、空いている時間帯（例：午前勤務のみなら午後・夜間）は残す
       const visibleOpts = timeMatched.filter(opt => {
         if (CartView.isSelected(card.cardId, opt.id)) return true;
         return !CartView.isOptionBlocked(card.ymd, opt.startHour, opt.endHour, card.cardId, opt.id, card.baseKey).blocked;

@@ -5,6 +5,7 @@ const App = (() => {
 
   const state = {
     step: 'auth',
+    prevStep: 'search',
     layoutMode: 'pc',
     clientToken: '',
     sessionToken: '',
@@ -100,7 +101,9 @@ const App = (() => {
   function setPreferredEnvironment(env) {
     state.layoutMode = env === 'sp' ? 'sp' : 'pc';
     applyLayoutClass();
-    if (state.step === 'search') SearchFilter.renderCalendar();
+    if (state.step === 'search' && typeof SearchFilter !== 'undefined' && typeof SearchFilter.renderCalendar === 'function') {
+      SearchFilter.renderCalendar();
+    }
   }
 
   function toggleLayoutMode() {
@@ -109,6 +112,7 @@ const App = (() => {
 
   function updateBanner() {
     const b = document.getElementById('globalBanner');
+    if (!b) return;
     if (!state.period) { b.style.display = 'none'; return; }
     const msgs = [];
     if (!state.period.isOpen) msgs.push(`現在は先行応募の公開期間外です（対象：${state.period.periodLabel}）。`);
@@ -122,19 +126,49 @@ const App = (() => {
   }
 
   function switchStep(stepName) {
+    if (state.step && state.step !== stepName && state.step !== 'auth') {
+      state.prevStep = state.step;
+    }
     state.step = stepName;
     document.querySelectorAll('.step-panel').forEach(el => { el.style.display = 'none'; });
     const target = document.getElementById('step-' + stepName);
     if (target) target.style.display = 'block';
 
     const showCartBar = Boolean(state.doctor) && (stepName === 'search' || stepName === 'mypage');
-    document.getElementById('floatingCartBar').style.display = showCartBar ? 'block' : 'none';
+    const cartBar = document.getElementById('floatingCartBar');
+    if (cartBar) cartBar.style.display = showCartBar ? 'block' : 'none';
 
-    if (stepName === 'mypage') MyPageView.render();
-    if (stepName === 'search') SearchFilter.renderAll();
-    if (stepName === 'confirm') CartView.renderConfirm();
-    if (stepName === 'withdraw' && typeof WithdrawView !== 'undefined') WithdrawView.render();
+    try {
+      if (stepName === 'mypage' && typeof MyPageView !== 'undefined' && typeof MyPageView.render === 'function') {
+        MyPageView.render();
+      } else if (stepName === 'search' && typeof SearchFilter !== 'undefined' && typeof SearchFilter.renderAll === 'function') {
+        SearchFilter.renderAll();
+      } else if (stepName === 'confirm') {
+        if (typeof CartView !== 'undefined' && typeof CartView.renderConfirm === 'function') {
+          CartView.renderConfirm();
+        } else if (typeof CartConfirm !== 'undefined' && typeof CartConfirm.render === 'function') {
+          CartConfirm.render();
+        }
+      } else if (stepName === 'withdraw' && typeof WithdrawView !== 'undefined' && typeof WithdrawView.render === 'function') {
+        WithdrawView.render();
+      }
+    } catch (e) {
+      // 描画例外時も画面遷移自体は完了させる
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function goBack() {
+    if (!state.doctor) {
+      switchStep('auth');
+      return;
+    }
+    if (state.step === 'confirm') {
+      switchStep('search');
+      return;
+    }
+    const targetStep = (state.prevStep && state.prevStep !== state.step) ? state.prevStep : 'search';
+    switchStep(targetStep);
   }
 
   function goHome() {
@@ -147,8 +181,10 @@ const App = (() => {
     state.doctor = null;
     state.cart = [];
     try { window.sessionStorage.removeItem(SESSION_KEY); } catch (e) {}
-    document.getElementById('headerUserArea').style.display = 'none';
-    document.getElementById('floatingCartBar').style.display = 'none';
+    const userArea = document.getElementById('headerUserArea');
+    const cartBar = document.getElementById('floatingCartBar');
+    if (userArea) userArea.style.display = 'none';
+    if (cartBar) cartBar.style.display = 'none';
     switchStep('auth');
   }
 
@@ -171,11 +207,14 @@ const App = (() => {
       CartView.restoreDraftIfAvailable();
     }
 
-    document.getElementById('headerPeriodText').textContent = state.period ? state.period.periodLabel : '';
+    const periodEl = document.getElementById('headerPeriodText');
+    if (periodEl) periodEl.textContent = state.period ? state.period.periodLabel : '';
     updateBanner();
-    CartView.renderFloatingCart();
-    if (state.step === 'search') SearchFilter.renderAll();
-    if (state.step === 'mypage') MyPageView.render();
+    if (typeof CartView !== 'undefined' && typeof CartView.renderFloatingCart === 'function') {
+      CartView.renderFloatingCart();
+    }
+    if (state.step === 'search' && typeof SearchFilter !== 'undefined') SearchFilter.renderAll();
+    if (state.step === 'mypage' && typeof MyPageView !== 'undefined') MyPageView.render();
     if (state.step === 'withdraw' && typeof WithdrawView !== 'undefined') WithdrawView.render();
   }
 
@@ -205,7 +244,8 @@ const App = (() => {
         state.period = boot.period;
         state.stopAccept = Boolean(boot.stopAccept);
         state.monthlyLimit = Number(boot.monthlyLimit) || 80;
-        document.getElementById('headerPeriodText').textContent = boot.period.periodLabel;
+        const periodEl = document.getElementById('headerPeriodText');
+        if (periodEl) periodEl.textContent = boot.period.periodLabel;
         updateBanner();
       }
     } catch (e) {
@@ -218,7 +258,7 @@ const App = (() => {
 
   return {
     state, esc, fmtYen, hasHourOverlapClient, callServer,
-    setPreferredEnvironment, switchStep, goHome, logout, refreshPortalData, toggleLayoutMode
+    setPreferredEnvironment, switchStep, goBack, goHome, logout, refreshPortalData, toggleLayoutMode
   };
 })();
 </script>
