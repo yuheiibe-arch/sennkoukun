@@ -24,7 +24,7 @@
   <?!= includeHtml('web_css_responsive') ?>
 </head>
 <body>
-  <div id="topProgressTrack" class="progress-track"><div class="progress-bar"></div></div>
+  <div id="topProgressTrack" class="progress-track" style="display:none !important;"><div class="progress-bar"></div></div>
 
   <header class="app-header">
     <div class="header-inner">
@@ -130,6 +130,7 @@
     })();
   </script>
   <?!= includeHtml('web_js_api') ?>
+  <?!= includeHtml('web_js_loading_circle') ?>
   <?!= includeHtml('web_js_auth') ?>
   <?!= includeHtml('web_js_search_calendar') ?>
   <?!= includeHtml('web_js_search_location_data') ?>
@@ -149,6 +150,7 @@
   <?!= includeHtml('web_js_search_tabs') ?>
   <?!= includeHtml('web_js_search_cards') ?>
   <?!= includeHtml('web_js_cart_state') ?>
+  <?!= includeHtml('web_js_cart_render') ?>
   <?!= includeHtml('web_js_cart') ?>
   <?!= includeHtml('web_js_confirm') ?>
   <?!= includeHtml('web_js_mypage') ?>

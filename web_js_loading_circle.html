@@ -1,0 +1,310 @@
+<script>
+const CircleLoader = (() => {
+  const RADIUS = 16;
+  const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+  let timer = null;
+  let hideTimer = null;
+  let progress = 0;
+  let activeCalls = 0;
+  let isFinishing = false;
+
+  function ensureStructure() {
+    const track = document.getElementById('topProgressTrack');
+    if (track) track.style.display = 'none';
+
+    const card = document.getElementById('globalLoadingCard');
+    if (!card) return null;
+
+    const dot = card.querySelector('.spinner-dot');
+    if (dot) dot.style.display = 'none';
+
+    let gauge = document.getElementById('capsCircleGauge');
+    if (!gauge) {
+      card.style.alignItems = 'center';
+      card.style.gap = '14px';
+
+      gauge = document.createElement('div');
+      gauge.id = 'capsCircleGauge';
+      gauge.style.cssText = 'position:relative;width:42px;height:42px;flex-shrink:0;';
+      gauge.innerHTML = `
+        <svg width="42" height="42" viewBox="0 0 42 42" style="transform:rotate(-90deg);display:block;">
+          <circle cx="21" cy="21" r="${RADIUS}" fill="none" stroke="#FCE7F3" stroke-width="4"></circle>
+          <circle id="capsCircleArc" cx="21" cy="21" r="${RADIUS}" fill="none" stroke="#D9044B" stroke-width="4"
+            stroke-linecap="round"
+            stroke-dasharray="${CIRCUMFERENCE.toFixed(2)}"
+            stroke-dashoffset="${CIRCUMFERENCE.toFixed(2)}"
+            style="transition:stroke-dashoffset 0.14s ease-out;"></circle>
+        </svg>
+        <span id="capsCirclePct" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:800;color:#9D174D;">0%</span>
+      `;
+      card.insertBefore(gauge, card.firstChild);
+
+      const textEl = document.getElementById('globalLoadingText');
+      if (textEl && !document.getElementById('capsCircleTextWrap')) {
+        const wrap = document.createElement('div');
+        wrap.id = 'capsCircleTextWrap';
+        wrap.style.cssText = 'display:flex;flex-direction:column;gap:2px;min-width:0;';
+        textEl.style.fontWeight = '700';
+        textEl.style.color = '#0F172A';
+
+        const sub = document.createElement('span');
+        sub.id = 'capsCircleSubText';
+        sub.style.cssText = 'font-size:11.5px;color:#64748B;font-weight:500;';
+        sub.textContent = 'サーバーと通信しています...';
+
+        card.insertBefore(wrap, textEl);
+        wrap.appendChild(textEl);
+        wrap.appendChild(sub);
+      }
+    }
+    return card;
+  }
+
+  function createNoteElement(id) {
+    const note = document.createElement('div');
+    note.id = id;
+    note.style.cssText = [
+      'display:none;',
+      'margin-top:12px;',
+      'padding:9px 12px;',
+      'border-radius:8px;',
+      'background:#FFF1F5;',
+      'border:1px solid #FBCFE8;',
+      'color:#9D174D;',
+      'font-size:12px;',
+      'font-weight:600;'
+    ].join('');
+    return note;
+  }
+
+  function ensureTransitionNotes() {
+    if (!document.getElementById('capsAuthTransitionNote')) {
+      const authHost = document.querySelector('#step-auth .auth-form') || document.getElementById('step-auth');
+      if (authHost) authHost.appendChild(createNoteElement('capsAuthTransitionNote'));
+    }
+    if (!document.getElementById('capsConfirmTransitionNote')) {
+      const confirmPanel = document.querySelector('#step-confirm .card-panel:last-of-type') || document.getElementById('step-confirm');
+      if (confirmPanel) confirmPanel.appendChild(createNoteElement('capsConfirmTransitionNote'));
+    }
+  }
+
+  function getActiveStepNote() {
+    const confirmStep = document.getElementById('step-confirm');
+    if (confirmStep && confirmStep.style.display !== 'none') {
+      return document.getElementById('capsConfirmTransitionNote');
+    }
+    const authStep = document.getElementById('step-auth');
+    if (authStep && authStep.style.display !== 'none') {
+      return document.getElementById('capsAuthTransitionNote');
+    }
+    return null;
+  }
+
+  function showTransitionNote(msg) {
+    ensureTransitionNotes();
+    const note = getActiveStepNote();
+    if (!note) return;
+    note.textContent = msg || '次の画面を準備しています — 少々お待ちください...';
+    note.style.display = 'block';
+  }
+
+  function hideAllTransitionNotes() {
+    ['capsAuthTransitionNote', 'capsConfirmTransitionNote'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = 'none';
+    });
+  }
+
+  function updateGauge(pct, msgOpt, finishingOpt) {
+    const card = ensureStructure();
+    if (!card) return;
+
+    const safePct = Math.max(0, Math.min(100, Math.round(pct)));
+    const offset = CIRCUMFERENCE * (1 - safePct / 100);
+
+    const arc = document.getElementById('capsCircleArc');
+    const pctEl = document.getElementById('capsCirclePct');
+    const textEl = document.getElementById('globalLoadingText');
+    const subEl = document.getElementById('capsCircleSubText');
+
+    if (arc) arc.setAttribute('stroke-dashoffset', offset.toFixed(2));
+    if (pctEl) pctEl.textContent = `${safePct}%`;
+    if (msgOpt && textEl) textEl.textContent = msgOpt;
+    if (subEl) {
+      if (finishingOpt || safePct >= 100) {
+        subEl.style.color = '#9D174D';
+        subEl.style.fontWeight = '600';
+        subEl.textContent = '完了しました。画面を切り替えています — 少々お待ちください...';
+      } else {
+        subEl.style.color = '#64748B';
+        subEl.style.fontWeight = '500';
+        subEl.textContent = safePct < 35
+          ? 'サーバーと通信しています...'
+          : safePct < 80
+            ? 'データを処理しています...'
+            : 'まもなく完了します...';
+      }
+    }
+  }
+
+  function hideAfterPaint() {
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+    if (hideTimer) {
+      clearTimeout(hideTimer);
+      hideTimer = null;
+    }
+    activeCalls = 0;
+    isFinishing = false;
+    progress = 0;
+
+    const finishHide = () => {
+      const card = document.getElementById('globalLoadingCard');
+      if (card && activeCalls === 0 && !isFinishing) {
+        card.style.display = 'none';
+      }
+    };
+
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => requestAnimationFrame(finishHide));
+    } else {
+      finishHide();
+    }
+  }
+
+  function start(msg) {
+    activeCalls++;
+    isFinishing = false;
+    if (hideTimer) {
+      clearTimeout(hideTimer);
+      hideTimer = null;
+    }
+
+    const card = ensureStructure();
+    if (card) card.style.display = 'flex';
+
+    if (progress <= 0 || progress >= 95) {
+      progress = 15;
+    }
+    updateGauge(progress, msg, false);
+
+    if (!timer) {
+      timer = setInterval(() => {
+        if (activeCalls <= 0 || isFinishing) return;
+        if (progress < 92) {
+          const step = progress < 50 ? 9 : progress < 78 ? 5 : 2;
+          progress = Math.min(92, progress + step);
+          updateGauge(progress, null, false);
+        }
+      }, 180);
+    }
+  }
+
+  function done() {
+    activeCalls = Math.max(0, activeCalls - 1);
+    if (activeCalls > 0) return;
+
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+
+    isFinishing = true;
+    progress = 100;
+    updateGauge(100, null, true);
+
+    showTransitionNote('通信が完了しました。画面を切り替えています — 少々お待ちください...');
+
+    hideTimer = setTimeout(() => {
+      if (activeCalls === 0) {
+        hideAfterPaint();
+      }
+    }, 180);
+  }
+
+  function setCircularLoading(message, isLoading) {
+    if (isLoading) start(message);
+    else done();
+  }
+
+  function bindActionWatchers() {
+    const authForm = document.querySelector('#step-auth form');
+    if (authForm && !authForm.__circleSubmitBound) {
+      authForm.addEventListener('submit', () => {
+        showTransitionNote('認証処理中です。完了後、次の画面へ切り替えます — 少々お待ちください...');
+      });
+      authForm.__circleSubmitBound = true;
+    }
+
+    const submitBtn = document.getElementById('submitEntriesBtn');
+    if (submitBtn && !submitBtn.__circleSubmitBound) {
+      submitBtn.addEventListener('click', () => {
+        if (!submitBtn.disabled) {
+          showTransitionNote('先行応募を送信中です。完了後、受付完了画面へ切り替えます — 少々お待ちください...');
+        }
+      });
+      submitBtn.__circleSubmitBound = true;
+    }
+  }
+
+  function hookApp() {
+    ensureStructure();
+    ensureTransitionNotes();
+    bindActionWatchers();
+
+    if (typeof App === 'undefined' || !App) return false;
+
+    if (typeof App.setLoading === 'function' && !App.__circleSetLoadingHooked) {
+      const origSet = App.setLoading.bind(App);
+      App.setLoading = function(isLoading, msg) {
+        origSet(isLoading, msg);
+        const track = document.getElementById('topProgressTrack');
+        if (track) track.style.display = 'none';
+        if (isLoading) start(msg);
+        else done();
+      };
+      App.__circleSetLoadingHooked = true;
+    } else if (typeof App.callServer === 'function' && !App.__circleCallHooked) {
+      const origCall = App.callServer.bind(App);
+      App.callServer = async function(fnName, args, loadingMsg) {
+        const show = Boolean(loadingMsg);
+        if (show) start(loadingMsg);
+        try {
+          return await origCall(fnName, args, loadingMsg);
+        } finally {
+          if (show) done();
+        }
+      };
+      App.__circleCallHooked = true;
+    }
+
+    if (typeof App.switchStep === 'function' && !App.__circleSwitchStepHooked) {
+      const origSwitch = App.switchStep.bind(App);
+      App.switchStep = function(stepName) {
+        hideAllTransitionNotes();
+        const ret = origSwitch(stepName);
+        if (isFinishing) {
+          hideAfterPaint();
+        }
+        return ret;
+      };
+      App.__circleSwitchStepHooked = true;
+    }
+
+    return true;
+  }
+
+  if (typeof window !== 'undefined') {
+    if (!hookApp()) {
+      window.addEventListener('DOMContentLoaded', () => {
+        hookApp();
+        bindActionWatchers();
+      });
+    }
+  }
+
+  return { start, done, hideImmediately: hideAfterPaint, setCircularLoading };
+})();
+</script>

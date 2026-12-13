@@ -105,38 +105,52 @@ const MyPageView = (() => {
 
     const grid = document.getElementById('mypageMonthMeterGrid');
     if (grid) {
-      grid.innerHTML = (mp.months || []).map(m => {
+      const selectedMonths = (mp.months || []).filter(m => {
         const confirmed = Number(m.confirmedHours !== undefined ? m.confirmedHours : (m.confirmed || 0));
         const pending = Number(m.pendingHours !== undefined ? m.pendingHours : (m.pending || 0));
-        const label = m.monthLabel || m.label || m.ym || '';
-
         if (fullTime) {
           const own = ownMonthly[m.ym] || { ownHours: 0, ownDays: 0 };
-          const extra = confirmed + pending;
-          const grandTotal = own.ownHours + extra;
+          return (confirmed + pending + Number(own.ownHours || 0)) > 0;
+        }
+        return (confirmed + pending) > 0;
+      });
+
+      if (selectedMonths.length === 0) {
+        grid.innerHTML = '<div class="helper-inline" style="padding:6px 2px;">現在、確定または審査中の時間がある月はありません。</div>';
+      } else {
+        grid.innerHTML = selectedMonths.map(m => {
+          const confirmed = Number(m.confirmedHours !== undefined ? m.confirmedHours : (m.confirmed || 0));
+          const pending = Number(m.pendingHours !== undefined ? m.pendingHours : (m.pending || 0));
+          const label = m.monthLabel || m.label || m.ym || '';
+
+          if (fullTime) {
+            const own = ownMonthly[m.ym] || { ownHours: 0, ownDays: 0 };
+            const extra = confirmed + pending;
+            const grandTotal = own.ownHours + extra;
+            return `<div class="month-box">
+              <div class="month-box-title">${App.esc(label)}</div>
+              <div class="month-box-stat">通常勤務：${own.ownHours}時間（${own.ownDays}日）</div>
+              <div class="month-box-stat">所定休出：確定 ${confirmed}時間 ／ 審査中 ${pending}時間</div>
+              <div class="month-box-rem">当月稼働見込：計 ${grandTotal}時間</div>
+            </div>`;
+          }
+
+          const limit = Number(m.limit !== undefined ? m.limit : defaultLimit);
+          const remRaw = m.remainingHours !== undefined
+            ? m.remainingHours
+            : (m.remainHours !== undefined ? m.remainHours : Math.max(0, limit - confirmed));
+          const remaining = Number(isNaN(Number(remRaw)) ? Math.max(0, limit - confirmed) : remRaw);
+          const isOver = Boolean(m.overLimit) || (confirmed > limit);
+          const overTxt = isOver ? `<div class="over-warn-text">月${limit}時間を超過しています</div>` : '';
+
           return `<div class="month-box">
             <div class="month-box-title">${App.esc(label)}</div>
-            <div class="month-box-stat">通常勤務：${own.ownHours}時間（${own.ownDays}日）</div>
-            <div class="month-box-stat">所定休出：確定 ${confirmed}時間 ／ 審査中 ${pending}時間</div>
-            <div class="month-box-rem">当月稼働見込：計 ${grandTotal}時間</div>
+            <div class="month-box-stat">確定：${confirmed}時間 ／ 審査中：${pending}時間</div>
+            <div class="month-box-rem">残り目安：${remaining}時間（上限${limit}時間）</div>
+            ${overTxt}
           </div>`;
-        }
-
-        const limit = Number(m.limit !== undefined ? m.limit : defaultLimit);
-        const remRaw = m.remainingHours !== undefined
-          ? m.remainingHours
-          : (m.remainHours !== undefined ? m.remainHours : Math.max(0, limit - confirmed));
-        const remaining = Number(isNaN(Number(remRaw)) ? Math.max(0, limit - confirmed) : remRaw);
-        const isOver = Boolean(m.overLimit) || (confirmed > limit);
-        const overTxt = isOver ? `<div class="over-warn-text">月${limit}時間を超過しています</div>` : '';
-
-        return `<div class="month-box">
-          <div class="month-box-title">${App.esc(label)}</div>
-          <div class="month-box-stat">確定：${confirmed}時間 ／ 審査中：${pending}時間</div>
-          <div class="month-box-rem">残り目安：${remaining}時間（上限${limit}時間）</div>
-          ${overTxt}
-        </div>`;
-      }).join('');
+        }).join('');
+      }
 
       renderEmailBox();
     }
