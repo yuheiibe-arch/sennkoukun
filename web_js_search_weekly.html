@@ -1,0 +1,123 @@
+<script>
+const SearchWeekly = (() => {
+  function isYearEndYmd(ymd) {
+    if (!ymd || ymd.length < 10) return false;
+    const mmdd = ymd.slice(5);
+    return mmdd >= '12-29' || mmdd <= '01-03';
+  }
+
+  function excludeSpecificDate(sfState, ymd) {
+    if (!ymd) return;
+    sfState.excludedDates.add(ymd);
+    App.state.cart = (App.state.cart || []).filter(it => it && it.ymd !== ymd);
+    CartView.saveDraftNow();
+    CartView.renderFloatingCart();
+  }
+
+  function restoreExcludedDate(sfState, ymd) {
+    if (!ymd) return;
+    sfState.excludedDates.delete(ymd);
+  }
+
+  function clearExcludedDates(sfState) {
+    sfState.excludedDates.clear();
+  }
+
+  function selectActiveWeeklyDow(sfState, dowIdx) {
+    sfState.activeWeeklyDow = (dowIdx === null || dowIdx === undefined) ? null : Number(dowIdx);
+    sfState.renderedLimit = SearchFilter.PAGE_SIZE;
+  }
+
+  function selectAllWeeklyPeriodSlots(sfState) {
+    if (!sfState || sfState.finderMode !== 'weekly') return 0;
+    sfState.searchExecuted = true;
+    const rows = SearchFilter.getMatchingRows({ ignoreWeeklyDowTab: true });
+    let addedCount = 0;
+
+    rows.forEach(({ card, visibleOpts }) => {
+      const pool = (visibleOpts && visibleOpts.length > 0)
+        ? visibleOpts
+        : (card.options || []).filter(o => o.available !== false);
+      const alreadyOnCard = App.state.cart.some(it => it.cardId === card.cardId);
+      if (alreadyOnCard) return;
+
+      for (let i = 0; i < pool.length; i++) {
+        const opt = pool[i];
+        if (CartView.isSelected(card.cardId, opt.id)) break;
+        const blk = CartView.isOptionBlocked(card.ymd, opt.startHour, opt.endHour, card.cardId, opt.id, card.baseKey);
+        if (!blk.blocked) {
+          CartView.addOptionSilent(card.cardId, opt.id);
+          addedCount++;
+          break;
+        }
+      }
+    });
+
+    CartView.saveDraftNow();
+    CartView.renderFloatingCart();
+    return addedCount;
+  }
+
+  function calcSelectedSummary() {
+    const cart = App.state.cart || [];
+    const uniqueDays = Array.from(new Set(cart.map(it => it.ymd).filter(Boolean))).sort();
+    const totalHours = cart.reduce((s, it) => s + Number(it.hours || 0), 0);
+    const hasWage = cart.some(it => it.dailyWage !== null && it.dailyWage !== undefined && !isNaN(Number(it.dailyWage)));
+    const totalWage = cart.reduce((s, it) => {
+      const w = Number(it.dailyWage);
+      return s + (!isNaN(w) ? w : 0);
+    }, 0);
+
+    return {
+      workDays: uniqueDays.length,
+      slotCount: cart.length,
+      totalHours,
+      hasWage,
+      totalWage,
+      dates: uniqueDays
+    };
+  }
+
+  function renderBatchHeader(sfState) {
+    if (!sfState || sfState.finderMode !== 'weekly') return '';
+
+    const sum = calcSelectedSummary();
+    const wageText = sum.hasWage ? `${App.fmtYen(sum.totalWage)}円` : '別途ご案内';
+    const datesText = sum.dates.length > 0
+      ? sum.dates.map(d => d.slice(5)).join('、')
+      : 'まだ選択されていません';
+
+    const restoreChipsHtml = sfState.excludedDates.size > 0
+      ? `<div class="excluded-dates-bar" style="margin-top:8px;">` +
+          Array.from(sfState.excludedDates).sort().map(d =>
+            `<button type="button" class="btn-ghost-sm" onclick="SearchFilter.restoreExcludedDate('${App.esc(d)}')">除外を戻す：${App.esc(d)}</button>`
+          ).join('') +
+        `</div>`
+      : '';
+
+    return `<div class="weekly-batch-box card-panel">
+      <div class="weekly-batch-top">
+        <strong>毎週モード一括選択</strong>
+        <button type="button" class="btn-primary sm-btn" onclick="SearchFilter.selectAllWeeklyPeriodSlots()">対象期間をまとめて選択</button>
+      </div>
+      <div class="weekly-summary-strip">
+        <span>選択中：<strong>${sum.workDays}日</strong>（${sum.slotCount}枠・${sum.totalHours}時間）</span>
+        <span>目安総額：<strong>${App.esc(wageText)}</strong></span>
+        <span class="weekly-dates-line">選択日程：${App.esc(datesText)}</span>
+      </div>
+      ${restoreChipsHtml}
+    </div>`;
+  }
+
+  return {
+    isYearEndYmd,
+    excludeSpecificDate,
+    restoreExcludedDate,
+    clearExcludedDates,
+    selectActiveWeeklyDow,
+    selectAllWeeklyPeriodSlots,
+    calcSelectedSummary,
+    renderBatchHeader
+  };
+})();
+</script>

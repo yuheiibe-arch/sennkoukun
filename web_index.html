@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <title><?= appTitle ?></title>
+  <link id="appFaviconLink" rel="icon" href="">
+  <link id="appShortcutIconLink" rel="shortcut icon" href="">
   <script>
     window.__SERVER_INIT__ = {
       appTitle: <?= JSON.stringify(appTitle) ?>,
@@ -11,7 +13,8 @@
       logoDataUrl: <?= JSON.stringify(typeof logoDataUrl !== 'undefined' ? logoDataUrl : '') ?>
     };
   </script>
-  <?!= includeHtml('web_css_common') ?>
+  <?!= includeHtml('web_css_base') ?>
+  <?!= includeHtml('web_css_search_and_sidebar') ?>
   <?!= includeHtml('web_css_cards_and_cart') ?>
   <?!= includeHtml('web_css_responsive') ?>
 </head>
@@ -23,18 +26,25 @@
       <div class="brand-area" onclick="App.goHome()">
         <img id="corporateLogoImg" class="corporate-logo" alt="キャップスクリニック ロゴ" style="display:none;">
         <div>
-          <div class="brand-kicker">キャップスクリニック 先行応募メニュー</div>
+          <div class="brand-kicker">キャップスクリニック先行応募メニュー</div>
           <div class="brand-title"><?= appTitle ?></div>
           <div id="headerPeriodText" class="brand-sub">対象期間を確認中...</div>
         </div>
       </div>
       <div id="headerUserArea" class="header-user" style="display:none;">
         <span id="headerDoctorBadge" class="doctor-pill"></span>
-        <button type="button" class="btn-ghost-sm" onclick="App.switchStep('mypage')">マイページ</button>
-        <button type="button" class="btn-ghost-sm" onclick="App.switchStep('search')">空き枠検索</button>
-        <button type="button" class="btn-ghost-sm" onclick="CartView.saveDraftNow()">一時保存</button>
-        <button type="button" class="btn-ghost-sm" onclick="App.toggleLayoutMode()" id="layoutToggleBtn">表示切替</button>
-        <button type="button" class="btn-ghost-sm danger" onclick="App.logout()">退出</button>
+        <button type="button" class="btn-ghost-sm" onclick="App.switchStep('mypage')">
+          <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="6.5" r="3.2"/><path d="M4 16.5c0-2.8 2.7-4.5 6-4.5s6 1.7 6 4.5" stroke-linecap="round"/></svg>マイページ
+        </button>
+        <button type="button" class="btn-ghost-sm" onclick="App.switchStep('search')">
+          <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M13.5 13.5L17 17" stroke-linecap="round"/></svg>空き枠検索
+        </button>
+        <button type="button" class="btn-ghost-sm" onclick="App.toggleLayoutMode()" id="layoutToggleBtn">
+          <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M10 4v12"/></svg>表示切替
+        </button>
+        <button type="button" class="btn-ghost-sm danger" onclick="CartView.saveDraftNow(); App.logout();">
+          <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 3.5h8l2.5 2.5v10.5H5V3.5z" stroke-linejoin="round"/><path d="M12 11h5m0 0l-2-2m2 2l-2 2" stroke-linecap="round" stroke-linejoin="round"/></svg>一時保存して退出
+        </button>
       </div>
     </div>
   </header>
@@ -53,16 +63,41 @@
   <?!= includeHtml('web_view_cart_bar') ?>
 
   <script>
-    (function applyBrandLogo() {
+    (function initBrandAndFavicon() {
       const init = window.__SERVER_INIT__ || {};
       const b = init.branding || {};
-      const src = (init.logoDataUrl && init.logoDataUrl.indexOf('data:image/') === 0) ? init.logoDataUrl : '';
       const alt = b.LOGO_ALT || 'キャップスクリニック ロゴ';
+      const driveLogo = (init.logoDataUrl && init.logoDataUrl.indexOf('data:image/') === 0) ? init.logoDataUrl : '';
+
+      const fallbackFaviconSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
+        '<rect width="64" height="64" rx="12" fill="#FFFFFF"/>' +
+        '<path d="M24 6h16v14h14v16H40v14H24V36H10V20h14V6z" fill="#E11D48"/>' +
+        '</svg>';
+      const fallbackHref = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(fallbackFaviconSvg);
+
+      let iconHref = driveLogo || fallbackHref;
+      let mimeType = 'image/svg+xml';
+      if (driveLogo) {
+        const semi = driveLogo.indexOf(';');
+        mimeType = semi > 5 ? driveLogo.slice(5, semi) : 'image/png';
+      }
+
+      ['appFaviconLink', 'appShortcutIconLink'].forEach(id => {
+        let el = document.getElementById(id);
+        if (!el) {
+          el = document.createElement('link');
+          el.id = id;
+          el.rel = id === 'appShortcutIconLink' ? 'shortcut icon' : 'icon';
+          document.head.appendChild(el);
+        }
+        el.type = mimeType;
+        el.href = iconHref;
+      });
 
       ['corporateLogoImg', 'authCardLogoImg'].forEach(id => {
         const img = document.getElementById(id);
         if (!img) return;
-        if (!src) {
+        if (!driveLogo) {
           img.removeAttribute('src');
           img.style.display = 'none';
           return;
@@ -80,7 +115,7 @@
           }
         };
         img.alt = alt;
-        img.src = src;
+        img.src = driveLogo;
       });
     })();
   </script>
@@ -88,9 +123,16 @@
   <?!= includeHtml('web_js_auth') ?>
   <?!= includeHtml('web_js_search_calendar') ?>
   <?!= includeHtml('web_js_search_location') ?>
+  <?!= includeHtml('web_js_search_weekly') ?>
+  <?!= includeHtml('web_js_search_months') ?>
+  <?!= includeHtml('web_js_search_sort') ?>
+  <?!= includeHtml('web_js_search_summary') ?>
+  <?!= includeHtml('web_js_search_query') ?>
   <?!= includeHtml('web_js_search_filter') ?>
+  <?!= includeHtml('web_js_search_tabs') ?>
   <?!= includeHtml('web_js_search_cards') ?>
   <?!= includeHtml('web_js_cart') ?>
+  <?!= includeHtml('web_js_confirm') ?>
   <?!= includeHtml('web_js_mypage') ?>
 </body>
 </html>

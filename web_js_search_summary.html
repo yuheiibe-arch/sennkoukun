@@ -1,0 +1,56 @@
+<script>
+const SearchSummary = (() => {
+  function formatYmLabel(ym) {
+    if (!ym || ym.indexOf('-') === -1) return ym || '';
+    const [y, m] = ym.split('-');
+    return `${y}年${Number(m)}月`;
+  }
+
+  function render(sfState) {
+    const el = document.getElementById('searchCriteriaSummary');
+    if (!el || !sfState) return;
+
+    const allMonths = SearchCalendar.getAllPeriodMonths();
+    const scoped = SearchCalendar.getScopedMonths(sfState);
+    const parts = [];
+
+    if (scoped.length < allMonths.length) {
+      parts.push(`月範囲：${formatYmLabel(scoped[0])}〜${formatYmLabel(scoped[scoped.length - 1])}`);
+    }
+    if (sfState.finderMode === 'cal') {
+      if (sfState.selectedDates.size > 0) parts.push(`カレンダー ${sfState.selectedDates.size}日指定`);
+    } else {
+      if (sfState.selectedDows.size > 0) {
+        const dNames = Array.from(sfState.selectedDows).sort().map(d => SearchCalendar.DOW_LABELS[d] + '曜');
+        parts.push(`毎週：${dNames.join('・')}`);
+      }
+      if (document.getElementById('excludeHolidayChk') && document.getElementById('excludeHolidayChk').checked) {
+        parts.push('祝日除外');
+      }
+      if (document.getElementById('excludeYearEndChk') && document.getElementById('excludeYearEndChk').checked) {
+        parts.push('年末年始除外');
+      }
+      if (sfState.excludedDates.size > 0) {
+        parts.push(`休み希望等で除外 ${sfState.excludedDates.size}日（${Array.from(sfState.excludedDates).sort().join(', ')}）`);
+      }
+    }
+
+    if (sfState.selectedPrefs.size > 0) parts.push(`勤務地：${Array.from(sfState.selectedPrefs).join('・')}`);
+    if (sfState.selectedBaseKeys.size > 0) parts.push(`拠点 ${sfState.selectedBaseKeys.size}件`);
+
+    const bands = Array.from(document.querySelectorAll('#step-search input[type="checkbox"][value]'))
+      .filter(cb => cb.checked)
+      .map(cb => cb.parentElement ? cb.parentElement.textContent.trim() : cb.value);
+    if (bands.length > 0) parts.push(`時間帯：${bands.join('・')}`);
+
+    if (document.getElementById('toggleNewOpen') && document.getElementById('toggleNewOpen').checked) parts.push('新規開院');
+    if (document.getElementById('toggleFullDay') && document.getElementById('toggleFullDay').checked) parts.push('終日枠あり');
+
+    el.textContent = parts.length > 0
+      ? `選択中条件：${parts.join(' ／ ')}`
+      : '条件未選択（選択後に「この条件で検索する」を押してください）';
+  }
+
+  return { formatYmLabel, render };
+})();
+</script>

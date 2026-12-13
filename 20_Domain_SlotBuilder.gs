@@ -67,7 +67,6 @@ const SlotBuilder = (() => {
     contiguousRanges.forEach(rg => {
       const rKey = `${rg.start}-${rg.end}`;
       if (coveredRangeKeys.has(rKey)) return;
-      // 該当連続ブロックの中に既に押せる単一時間帯の定型ボタン（例: 15-20に対する15-18や17-20）が無い、または端数そのものも選べるように追加
       const wage = DomainWage.calculateSlotWage(baseObj, dayMeta, rg.start, rg.end, wageTable, holidayMap, provRefMap);
       options.push({
         id: `rem_${rg.start}_${rg.end}`,
@@ -129,7 +128,6 @@ const SlotBuilder = (() => {
       errors.forEach(e => parseErrors.push(e));
 
       blocks.forEach(blk => {
-        // ブロック期間と対象期間の重なり範囲だけ走査して高速化
         const effStart = [period.startYmd, blk.startYmd, blk.joinDate || '0000-01-01'].sort().pop();
         const effEnd = [period.endYmd, blk.endYmd, blk.leaveDate || '9999-12-31'].sort()[0];
         if (effStart > effEnd) return;
@@ -170,7 +168,7 @@ const SlotBuilder = (() => {
       const isNewInPeriod = Boolean(b.openDate && b.openDate >= period.startYmd && b.openDate <= period.endYmd);
 
       allDates.forEach(ymd => {
-        if (b.openDate && ymd < b.openDate) return; // 開院日より前は除外
+        if (b.openDate && ymd < b.openDate) return;
 
         const cellKey = `${b.baseKey}__${ymd}`;
         const closedSet = closedMap[cellKey];
@@ -193,7 +191,6 @@ const SlotBuilder = (() => {
         const pendingSet = pendingHoursMap[cellKey];
         const hasApplicant = Boolean(showOverlap && pendingSet && Array.from(freeSet).some(h => pendingSet.has(h)));
 
-        // カード一覧表示用の代表日給（最大枠）と時給レンジ
         const maxDaily = options.reduce((mx, o) => (o.dailyWage !== null && o.dailyWage > mx ? o.dailyWage : mx), -1);
         const minHourly = options.reduce((mn, o) => (o.minHourly !== null && o.minHourly < mn ? o.minHourly : mn), Infinity);
         const maxHourly = options.reduce((mx, o) => (o.maxHourly !== null && o.maxHourly > mx ? o.maxHourly : mx), -1);

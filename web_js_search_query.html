@@ -1,0 +1,91 @@
+<script>
+const SearchQuery = (() => {
+  function matchesTimeBand(opt, selectedBands) {
+    if (selectedBands.length === 0) return true;
+    const s = Number(opt.startHour);
+    const e = Number(opt.endHour);
+    return selectedBands.some(band => {
+      if (band === 'am') return s < 13 && e > 9;
+      if (band === 'pm') return s < 18 && e > 15;
+      if (band === 'night') return e >= 18 || s >= 17;
+      return true;
+    });
+  }
+
+  function compareRows(a, b, sfState) {
+    const ca = a.card;
+    const cb = b.card;
+    const dir = sfState.sortAsc ? 1 : -1;
+
+    if (sfState.sortField === 'distance') {
+      const da = sfState.distanceKmMap[ca.baseKey];
+      const db = sfState.distanceKmMap[cb.baseKey];
+      if (da !== undefined && db !== undefined) return (da - db) * dir;
+      if (da !== undefined) return -1;
+      if (db !== undefined) return 1;
+    } else if (sfState.sortField === 'pref') {
+      const pCmp = String(ca.pref || '').localeCompare(String(cb.pref || ''), 'ja');
+      if (pCmp !== 0) return pCmp * dir;
+    } else if (sfState.sortField === 'base') {
+      const nCmp = String(ca.displayName || '').localeCompare(String(cb.displayName || ''), 'ja');
+      if (nCmp !== 0) return nCmp * dir;
+    } else if (sfState.sortField === 'wage') {
+      const wCmp = Number(ca.maxDailyWage || 0) - Number(cb.maxDailyWage || 0);
+      if (wCmp !== 0) return wCmp * dir;
+    }
+
+    const dCmp = String(ca.ymd || '').localeCompare(String(cb.ymd || ''));
+    if (dCmp !== 0) return dCmp * dir;
+    return String(ca.displayName || '').localeCompare(String(cb.displayName || ''), 'ja');
+  }
+
+  function getMatchingRows(sfState, optionsOpt) {
+    const optsCfg = optionsOpt || {};
+    const ignoreWeeklyDowTab = Boolean(optsCfg.ignoreWeeklyDowTab);
+
+    const selectedBands = Array.from(document.querySelectorAll('#step-search input[type="checkbox"][value]:checked'))
+      .map(cb => cb.value);
+    const onlyNew = Boolean(document.getElementById('toggleNewOpen') && document.getElementById('toggleNewOpen').checked);
+    const onlyFullDay = Boolean(document.getElementById('toggleFullDay') && document.getElementById('toggleFullDay').checked);
+    const excludeHoliday = sfState.finderMode === 'weekly' && Boolean(document.getElementById('excludeHolidayChk') && document.getElementById('excludeHolidayChk').checked);
+    const excludeYearEnd = sfState.finderMode === 'weekly' && Boolean(document.getElementById('excludeYearEndChk') && document.getElementById('excludeYearEndChk').checked);
+    const holMap = App.state.holidayMap || {};
+    const allowedMonths = new Set(SearchCalendar.getScopedMonths(sfState));
+
+    const rows = [];
+    (App.state.cards || []).forEach(card => {
+      if (allowedMonths.size > 0 && !allowedMonths.has(card.ym)) return;
+      if (sfState.finderMode === 'cal' && sfState.selectedDates.size > 0 && !sfState.selectedDates.has(card.ymd)) return;
+      if (sfState.finderMode === 'weekly') {
+        if (sfState.excludedDates.has(card.ymd)) return;
+        if (sfState.selectedDows.size > 0 && !sfState.selectedDows.has(Number(card.dow))) return;
+        if (!ignoreWeeklyDowTab && sfState.activeWeeklyDow !== null && Number(card.dow) !== Number(sfState.activeWeeklyDow)) return;
+        if (excludeHoliday && (Boolean(card.isHoliday) || Boolean(holMap[card.ymd]))) return;
+        if (excludeYearEnd && (Boolean(card.isYearEnd) || SearchWeekly.isYearEndYmd(card.ymd))) return;
+      }
+      if (sfState.selectedPrefs.size > 0 && !sfState.selectedPrefs.has(card.pref)) return;
+      if (sfState.selectedBaseKeys.size > 0 && !sfState.selectedBaseKeys.has(card.baseKey)) return;
+      if (onlyNew && !card.isNewOpen) return;
+
+      const baseOpts = (card.options || []).filter(o => o.available !== false);
+      if (onlyFullDay && !baseOpts.some(o => Number(o.hours) >= 9)) return;
+
+      const timeMatched = baseOpts.filter(o => matchesTimeBand(o, selectedBands));
+      if (timeMatched.length === 0) return;
+
+      const visibleOpts = timeMatched.filter(opt => {
+        if (CartView.isSelected(card.cardId, opt.id)) return true;
+        return !CartView.isOptionBlocked(card.ymd, opt.startHour, opt.endHour, card.cardId, opt.id, card.baseKey).blocked;
+      });
+
+      if (visibleOpts.length === 0) return;
+      rows.push({ card, visibleOpts });
+    });
+
+    rows.sort((a, b) => compareRows(a, b, sfState));
+    return rows;
+  }
+
+  return { getMatchingRows };
+})();
+</script>

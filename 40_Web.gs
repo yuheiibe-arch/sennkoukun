@@ -9,6 +9,7 @@ function includeHtml(filename) {
 
 function getLogoDataUrlFromDrive() {
   const candidateIds = [
+    '1nbCfWbK5GAZuBSUtYBLnAxhdzJrqYAqG',
     '17vn-u7Rrg8GZ3CZ3bNsxCsifXjy72xlm',
     '1N-4aZWM-SJteiHmWAK1xCXp_zjabe_Vg'
   ];

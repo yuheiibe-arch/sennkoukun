@@ -1,0 +1,109 @@
+<script>
+const SearchMonths = (() => {
+  function isLowerHalfPeriod() {
+    const term = String((App.state.period && App.state.period.term) || '');
+    if (term.indexOf('下期') !== -1) return true;
+    if (term.indexOf('上期') !== -1) return false;
+    return SearchCalendar.getAllPeriodMonths().some(ym => ym.endsWith('-12') || ym.endsWith('-01'));
+  }
+
+  function syncYearEndVisibility() {
+    const labelEl = document.getElementById('excludeYearEndLabel');
+    const chkEl = document.getElementById('excludeYearEndChk');
+    const show = isLowerHalfPeriod();
+    if (labelEl) labelEl.style.display = show ? 'inline-flex' : 'none';
+    if (!show && chkEl) chkEl.checked = false;
+  }
+
+  function applyAllChecked(sfState) {
+    sfState.checkedMonths = new Set(SearchCalendar.getAllPeriodMonths());
+  }
+
+  function renderChecklist(sfState) {
+    const area = document.getElementById('monthChecklistArea');
+    if (!area) return;
+    const allMonths = SearchCalendar.getAllPeriodMonths();
+    if (sfState.checkedMonths.size === 0 && sfState.finderMode === 'weekly') {
+      applyAllChecked(sfState);
+    }
+
+    area.innerHTML = allMonths.map(ym => {
+      const mNum = Number(ym.split('-')[1] || 0);
+      const checked = sfState.checkedMonths.size === 0 || sfState.checkedMonths.has(ym);
+      return `<label class="chip-check ${checked ? 'active' : ''}">
+        <input type="checkbox" ${checked ? 'checked' : ''} onchange="SearchFilter.toggleMonthCheck('${App.esc(ym)}')">
+        <span>${mNum}月</span>
+      </label>`;
+    }).join('');
+  }
+
+  function toggleMonthCheck(sfState, ym) {
+    if (!ym) return;
+    if (sfState.checkedMonths.size === 0) {
+      sfState.checkedMonths = new Set(SearchCalendar.getAllPeriodMonths());
+    }
+    if (sfState.checkedMonths.has(ym)) {
+      if (sfState.checkedMonths.size > 1) sfState.checkedMonths.delete(ym);
+    } else {
+      sfState.checkedMonths.add(ym);
+    }
+    sfState.monthOffset = 0;
+    renderChecklist(sfState);
+    SearchCalendar.render(sfState);
+  }
+
+  function resetMonthRange(sfState) {
+    applyAllChecked(sfState);
+    sfState.monthOffset = 0;
+    renderChecklist(sfState);
+    SearchCalendar.render(sfState);
+  }
+
+  function openHolidayPopup(sfState) {
+    const modal = document.getElementById('holidayPopupModal');
+    const body = document.getElementById('holidayPopupBody');
+    if (!modal || !body) return;
+
+    const scopedMonths = new Set(SearchCalendar.getScopedMonths(sfState));
+    const holMap = App.state.holidayMap || {};
+    const list = [];
+
+    Object.keys(holMap).sort().forEach(ymd => {
+      if (scopedMonths.size > 0 && !scopedMonths.has(ymd.slice(0, 7))) return;
+      const dt = new Date(ymd + 'T00:00:00');
+      const dow = isNaN(dt.getDay()) ? '' : `（${SearchCalendar.DOW_LABELS[dt.getDay()]}）`;
+      list.push(`<div class="holiday-list-item"><strong>${App.esc(ymd)}${App.esc(dow)}</strong>：${App.esc(holMap[ymd])}</div>`);
+    });
+
+    (App.state.cards || []).forEach(c => {
+      if (!c || !c.isHoliday) return;
+      if (scopedMonths.size > 0 && !scopedMonths.has(c.ym)) return;
+      const line = `<strong>${App.esc(c.ymd)}（${App.esc(c.dowJa)}）</strong>：${App.esc(c.holidayName || '祝日')}`;
+      if (!list.some(item => item.indexOf(c.ymd) !== -1)) {
+        list.push(`<div class="holiday-list-item">${line}</div>`);
+      }
+    });
+
+    list.sort();
+    body.innerHTML = list.length > 0
+      ? list.join('')
+      : '<div class="helper-inline">選択中の対象期間に該当する祝日データはありません。</div>';
+    modal.style.display = 'flex';
+  }
+
+  function closeHolidayPopup() {
+    const modal = document.getElementById('holidayPopupModal');
+    if (modal) modal.style.display = 'none';
+  }
+
+  return {
+    syncYearEndVisibility,
+    applyAllChecked,
+    renderChecklist,
+    toggleMonthCheck,
+    resetMonthRange,
+    openHolidayPopup,
+    closeHolidayPopup
+  };
+})();
+</script>

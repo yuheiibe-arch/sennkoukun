@@ -1,61 +1,137 @@
 <script>
 const MyPageView = (() => {
-  function render() {
-    const mp = App.state.myPage || { months: [], entries: [] };
-    const periodLabel = (App.state.period && App.state.period.periodLabel) || '';
-    document.getElementById('mypagePeriodTitle').textContent = `${periodLabel} の応募状況（月間上限: ${App.state.monthlyLimit || 80}時間）`;
+  function renderEmailBox() {
+    const host = document.getElementById('mypageMonthMeterGrid');
+    if (!host) return;
+    const doc = App.state.doctor || {};
+    const curEmail = doc.email || '';
 
-    const meterGrid = document.getElementById('mypageMonthMeterGrid');
-    meterGrid.innerHTML = (mp.months || []).map(m =>
-      `<div class="month-box">
-        <div class="month-box-title">${m.monthNum}月</div>
-        <div class="month-box-stat">確定 ${m.confirmedHours}h ／ 審査中 ${m.pendingHours}h</div>
-        <div class="month-box-rem">残り ${m.remainHours}h</div>
-      </div>`
-    ).join('');
+    const boxHtml = `<div class="card-panel" style="margin-top:14px;margin-bottom:0;background:#F9FAFB;">
+      <div class="field-label">ご登録メールアドレス（結果通知先）</div>
+      <div class="btn-row-inline" style="max-width:520px;">
+        <input id="mypageEmailInput" type="email" class="text-input" style="flex:1;min-width:220px;" value="${App.esc(curEmail)}" placeholder="example@domain.jp">
+        <button type="button" class="btn-outline-sm" onclick="MyPageView.saveEmail()">メールアドレスを更新</button>
+      </div>
+      <div class="helper-note">ログイン後にいつでも変更できます。ドクターサイト側の登録メールも変更が必要な場合はあわせてご連絡ください。</div>
+    </div>`;
 
-    const listEl = document.getElementById('mypageEntryList');
-    if (!mp.entries || mp.entries.length === 0) {
-      listEl.innerHTML = '<p class="helper-inline">まだ応募履歴はありません。「＋ 追加で応募する」から空き枠をお選びください。</p>';
-      return;
-    }
-
-    listEl.innerHTML = mp.entries.map(e => {
-      const actionBtn = e.canWithdraw
-        ? `<button type="button" class="btn-ghost-sm danger" onclick="MyPageView.withdraw('${App.esc(e.entryId)}')">取り下げる</button>`
-        : '';
-      return `<div class="entry-row">
-        <div>
-          <strong>${App.esc(e.ymd)}（${App.esc(e.dowJa)}）</strong> 【${App.esc(e.displayName)}】 ${App.esc(e.startHour)}:00-${App.esc(e.endHour)}:00（${e.hours}h）
-          <div class="wage-sub">受付ID: ${App.esc(e.receiptId)} ／ ${App.esc(e.wageDetail || '')}</div>
-        </div>
-        <div class="btn-row-inline">
-          <span class="st-badge st-${App.esc(e.visibleStatus)}">${App.esc(e.visibleStatus)}</span>
-          ${actionBtn}
-        </div>
-      </div>`;
-    }).join('');
+    host.insertAdjacentHTML('afterend', boxHtml);
   }
 
-  async function withdraw(entryId) {
-    if (!confirm('この審査中の応募枠を取り下げますか？\n（取り下げると結果メールには記載されません）')) return;
+  async function saveEmail() {
+    const inp = document.getElementById('mypageEmailInput');
+    if (!inp) return;
+    const nextEmail = inp.value.trim();
     try {
-      const res = await App.callServer('api_withdrawEntry', [
-        App.state.sessionToken, App.state.clientToken, entryId
-      ]);
+      const res = await App.callServer(
+        'api_confirmDoctorEmail',
+        [App.state.sessionToken, App.state.clientToken, nextEmail],
+        'メールアドレスを更新しています...'
+      );
       if (!res || !res.ok) {
-        alert((res && res.message) || '取り下げに失敗しました。');
+        alert((res && res.message) || 'メールアドレスの更新に失敗しました。');
         return;
       }
-      if (res.myPage) App.state.myPage = res.myPage;
-      alert(res.message || '取り下げました。');
+      if (App.state.doctor) App.state.doctor.email = res.email;
+      alert(res.changed ? res.message : 'ご登録メールアドレスを確認しました。');
       render();
-      if (App.state.step === 'search') SearchView.renderCards(false);
     } catch (err) {
       alert(err.message || '通信エラーが発生しました。');
     }
   }
 
-  return { render, withdraw };
+  function render() {
+    const mp = App.state.myPage;
+    if (!mp) return;
+    const pTitle = document.getElementById('mypagePeriodTitle');
+    if (pTitle && App.state.period) {
+      pTitle.textContent = `${App.state.period.periodLabel}（月間上限 ${App.state.monthlyLimit || 80} 時間）`;
+    }
+
+    const grid = document.getElementById('mypageMonthMeterGrid');
+    grid.innerHTML = (mp.months || []).map(m => {
+      const overTxt = m.overLimit ? `<div class="over-warn-text">月${m.limit}時間を超過しています</div>` : '';
+      return `<div class="month-box">
+        <div class="month-box-title">${App.esc(m.monthLabel)}</div>
+        <div class="month-box-stat">確定：${m.confirmedHours}時間 ／ 審査中：${m.pendingHours}時間</div>
+        <div class="month-box-rem">残り目安：${m.remainingHours}時間（上限${m.limit}時間）</div>
+        ${overTxt}
+      </div>`;
+    }).join('');
+
+    const oldBox = document.querySelector('#step-mypage .mypage-email-card');
+    if (oldBox) oldBox.remove();
+    const doc = App.state.doctor || {};
+    const curEmail = doc.email || '';
+    grid.insertAdjacentHTML('afterend',
+      `<div class="card-panel mypage-email-card" style="margin-top:14px;margin-bottom:0;background:#F9FAFB;">
+        <div class="field-label">ご登録メールアドレス（結果通知先）</div>
+        <div class="btn-row-inline" style="max-width:520px;">
+          <input id="mypageEmailInput" type="email" class="text-input" style="flex:1;min-width:220px;" value="${App.esc(curEmail)}" placeholder="example@domain.jp">
+          <button type="button" class="btn-outline-sm" onclick="MyPageView.saveEmail()">メールアドレスを更新</button>
+        </div>
+        <div class="helper-note">ログイン後にいつでも変更できます。ドクターサイト側の登録メールも変更が必要な場合はあわせてご連絡ください。</div>
+      </div>`
+    );
+
+    const listEl = document.getElementById('mypageEntryList');
+    const entries = mp.entries || [];
+    if (entries.length === 0) {
+      listEl.innerHTML = '<p class="helper-inline">現在、ご応募データはありません。</p>';
+      return;
+    }
+
+    listEl.innerHTML = entries.map(en => {
+      let actionHtml = '';
+      if (en.status === '審査中' && en.canWithdraw) {
+        actionHtml = `<button type="button" class="btn-ghost-sm danger" onclick="MyPageView.withdraw('${App.esc(en.entryId)}')">取り下げ</button>`;
+      } else if (en.status === '確定') {
+        actionHtml = `<button type="button" class="btn-outline-sm" onclick="MyPageView.requestCancelConfirmed('${App.esc(en.entryId)}', '${App.esc(en.ymd)}', '${App.esc(en.displayName)}', '${App.esc(en.startHour)}:00〜${App.esc(en.endHour)}:00')">キャンセル申請</button>`;
+      }
+
+      return `<div class="entry-row">
+        <div>
+          <span class="st-badge st-${App.esc(en.status)}">${App.esc(en.status)}</span>
+          <strong>${App.esc(en.ymd)}（${App.esc(en.dowJa)}）</strong> 【${App.esc(en.displayName)}】 ${App.esc(en.startHour)}:00〜${App.esc(en.endHour)}:00（${en.hours}時間）
+          <div class="wage-sub">${App.esc(en.dailyLabel)} ／ 受付ID：${App.esc(en.receiptId)}</div>
+        </div>
+        <div>${actionHtml}</div>
+      </div>`;
+    }).join('');
+  }
+
+  function requestCancelConfirmed(entryId, ymd, displayName, timeRange) {
+    const docName = (App.state.doctor && App.state.doctor.name) || '';
+    const msg = [
+      '確定済み枠のキャンセル申請連絡文面です。ドクターサイトより事務局へご連絡ください。',
+      '',
+      '【確定枠キャンセル申請】',
+      `医師名：${docName} 先生`,
+      `対象日：${ymd}`,
+      `拠点・時間：【${displayName}】 ${timeRange}`,
+      `明細ID：${entryId}`
+    ].join('\n');
+    alert(msg);
+  }
+
+  async function withdraw(entryId) {
+    if (!confirm('この審査中のご希望枠を取り下げますか？')) return;
+    try {
+      const res = await App.callServer(
+        'api_withdrawEntry',
+        [App.state.sessionToken, App.state.clientToken, entryId],
+        '応募を取り下げています...'
+      );
+      if (!res || !res.ok) {
+        alert((res && res.message) || '取り下げに失敗しました。');
+        return;
+      }
+      await App.refreshPortalData();
+    } catch (err) {
+      alert(err.message || '通信エラーが発生しました。');
+    }
+  }
+
+  return { render, renderEmailBox, saveEmail, requestCancelConfirmed, withdraw };
 })();
 </script>

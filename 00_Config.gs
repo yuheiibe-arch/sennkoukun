@@ -5,15 +5,15 @@
 const Config = Object.freeze({
   APP_TITLE: '先行応募エントリーシステム',
 
-BRANDING: Object.freeze({
+  BRANDING: Object.freeze({
     PRIMARY: '#D9044B',
     PRIMARY_DARK: '#A80038',
     PRIMARY_SOFT: '#FDE8F0',
     ACCENT_BAR: '#D9044B',
-    FAVICON_FILE_ID: '1N-4aZWM-SJteiHmWAK1xCXp_zjabe_Vg',
-    FAVICON_URL: 'https://drive.google.com/thumbnail?id=1N-4aZWM-SJteiHmWAK1xCXp_zjabe_Vg&sz=w128',
-    LOGO_SRC: 'https://drive.google.com/thumbnail?id=1N-4aZWM-SJteiHmWAK1xCXp_zjabe_Vg&sz=w256',
-    LOGO_ALT: 'キャップスクリニック ロゴ'
+    FAVICON_FILE_ID: '1nbCfWbK5GAZuBSUtYBLnAxhdzJrqYAqG',
+    FAVICON_URL: 'https://drive.google.com/uc?export=view&id=1nbCfWbK5GAZuBSUtYBLnAxhdzJrqYAqG',
+    LOGO_SRC: 'https://drive.google.com/uc?export=view&id=1nbCfWbK5GAZuBSUtYBLnAxhdzJrqYAqG',
+    LOGO_ALT: 'CAPS キャップスクリニック ロゴ'
   }),
 
   RULES: Object.freeze({

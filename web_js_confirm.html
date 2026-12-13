@@ -1,0 +1,140 @@
+<script>
+const CartConfirm = (() => {
+  let activeConfirmMonth = '';
+
+  function selectConfirmMonth(ym) {
+    activeConfirmMonth = ym || '';
+    render();
+  }
+
+  function onConfirmCheckToggle(cardId, optionId, checked) {
+    if (checked) {
+      CartView.addOptionSilent(cardId, optionId);
+    } else {
+      App.state.cart = App.state.cart.filter(it => !(it.cardId === cardId && it.optionId === optionId));
+    }
+    CartView.saveDraftNow();
+    CartView.renderFloatingCart();
+    render();
+  }
+
+  function render() {
+    const errBox = document.getElementById('confirmError');
+    errBox.style.display = 'none';
+    const allProj = CartView.calcMonthlyProjection();
+    const monthsWithCart = allProj.filter(m => m.cart > 0);
+
+    if (monthsWithCart.length > 0 && !monthsWithCart.some(m => m.ym === activeConfirmMonth)) {
+      activeConfirmMonth = monthsWithCart[0].ym;
+    }
+
+    const monthTabsHtml = monthsWithCart.length > 0
+      ? `<div class="date-tabs-row" style="margin-bottom:12px;">` +
+          monthsWithCart.map(m =>
+            `<button type="button" class="date-result-tab ${m.ym === activeConfirmMonth ? 'active' : ''}"
+              onclick="CartConfirm.selectConfirmMonth('${App.esc(m.ym)}')">
+              <span>${App.esc(m.label)}</span>
+              <span class="date-tab-count">${m.cart}h</span>
+            </button>`
+          ).join('') +
+        `</div>`
+      : '';
+
+    const curMonthObj = monthsWithCart.find(m => m.ym === activeConfirmMonth) || monthsWithCart[0];
+
+    document.getElementById('confirmMonthSummary').innerHTML = !curMonthObj
+      ? '<p class="helper-inline">選択中の枠がありません。「枠を追加・修正する」から空き枠をお選びください。</p>'
+      : monthTabsHtml + (() => {
+          const m = curMonthObj;
+          const total = m.confirmed + m.pending + m.cart;
+          const overNote = total > m.limit
+            ? `<div class="over-warn-text">月${m.limit}時間を超過しています（チェックを外して調整するか事務局で調整対象となります）</div>`
+            : '';
+          const wageText = m.hasWage
+            ? `${App.esc(m.label)}の目安月給：${App.fmtYen(m.cartWage)}円`
+            : `${App.esc(m.label)}の目安月給：別途ご案内`;
+          return `<div class="month-box">
+            <div class="month-box-title">${App.esc(m.label)} の稼働・目安月給</div>
+            <div class="month-box-stat">今回選択：${m.cart}時間（既存：確定${m.confirmed}時間／審査中${m.pending}時間）</div>
+            <div class="month-box-rem">当月合計見込：${total}時間 ／ 上限${m.limit}時間</div>
+            <div class="month-box-wage">${wageText}</div>
+            <div class="month-box-note">※下の内訳から不要な日のチェックを外すと、当月の時間と目安月給がすぐ再計算されます。</div>
+            ${overNote}
+          </div>`;
+        })();
+
+    const listEl = document.getElementById('confirmCartList');
+    if (App.state.cart.length === 0) {
+      listEl.innerHTML = '<p>選択中の枠がありません。</p>';
+      document.getElementById('submitEntriesBtn').disabled = true;
+      return;
+    }
+
+    const monthItems = curMonthObj
+      ? App.state.cart.filter(it => it.ym === curMonthObj.ym)
+      : App.state.cart;
+
+    document.getElementById('submitEntriesBtn').disabled = false;
+    listEl.innerHTML = monthItems.map(it =>
+      `<label class="entry-row" style="cursor:pointer;">
+        <div class="btn-row-inline" style="gap:12px;">
+          <input type="checkbox" checked
+            onchange="CartConfirm.onConfirmCheckToggle('${App.esc(it.cardId)}', '${App.esc(it.optionId)}', this.checked)">
+          <div>
+            <strong>${App.esc(it.ymd)}（${App.esc(it.dowJa)}）</strong> 【${App.esc(it.displayName)}】 ${App.esc(it.startHour)}:00〜${App.esc(it.endHour)}:00（${it.hours}時間）
+            <div class="wage-sub">${App.esc(it.dailyLabel)}</div>
+          </div>
+        </div>
+        <span class="helper-inline">チェックを外すと除外</span>
+      </label>`
+    ).join('');
+  }
+
+  async function submitAll() {
+    if (App.state.cart.length === 0) return;
+    const btn = document.getElementById('submitEntriesBtn');
+    const errBox = document.getElementById('confirmError');
+    btn.disabled = true;
+    errBox.style.display = 'none';
+
+    try {
+      const res = await App.callServer(
+        'api_submitEntries',
+        [App.state.sessionToken, App.state.clientToken, App.state.cart],
+        '先行応募を送信しています...'
+      );
+      if (!res || !res.ok) {
+        errBox.textContent = (res && res.message) || '送信に失敗しました。';
+        errBox.style.display = 'block';
+        btn.disabled = false;
+        return;
+      }
+      App.state.cart = [];
+      App.state.cartDrawerOpen = false;
+      activeConfirmMonth = '';
+      CartView.clearSavedDraft();
+      if (res.myPage) App.state.myPage = res.myPage;
+
+      document.getElementById('completeReceiptId').textContent = res.receiptId;
+      document.getElementById('completeDetailText').textContent = `${res.acceptedCount} 件の希望を送信しました。`;
+      const skipBox = document.getElementById('completeSkippedBox');
+      if (res.skippedItems && res.skippedItems.length > 0) {
+        skipBox.style.display = 'block';
+        skipBox.textContent = '以下の枠は確定済みまたは重複のため登録されませんでした：\n・' + res.skippedItems.join('\n・');
+      } else {
+        skipBox.style.display = 'none';
+      }
+
+      CartView.renderFloatingCart();
+      await App.refreshPortalData();
+      App.switchStep('complete');
+    } catch (err) {
+      errBox.textContent = err.message || '通信エラーが発生しました。';
+      errBox.style.display = 'block';
+      btn.disabled = false;
+    }
+  }
+
+  return { selectConfirmMonth, onConfirmCheckToggle, render, submitAll };
+})();
+</script>

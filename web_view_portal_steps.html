@@ -7,8 +7,12 @@
         <p id="mypagePeriodTitle" class="page-lead"></p>
       </div>
       <div class="btn-row-inline">
-        <button type="button" class="btn-secondary" onclick="App.refreshPortalData()">最新情報に更新</button>
-        <button type="button" class="btn-primary" onclick="App.switchStep('search')">追加で応募する</button>
+        <button type="button" class="btn-secondary" onclick="App.refreshPortalData()">
+          <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16.5 8.5A6.5 6.5 0 1 0 17 12" stroke-linecap="round"/><path d="M16.5 4.5v4h-4" stroke-linecap="round" stroke-linejoin="round"/></svg>最新情報に更新
+        </button>
+        <button type="button" class="btn-primary" onclick="App.switchStep('search')">
+          <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M13.5 13.5L17 17" stroke-linecap="round"/></svg>追加で応募する
+        </button>
       </div>
     </div>
     <div id="mypageMonthMeterGrid" class="month-meter-grid"></div>
@@ -16,43 +20,89 @@
 
   <div class="card-panel">
     <h2 class="section-title">ご応募一覧</h2>
-    <p class="helper-note" style="margin-top:0;margin-bottom:12px;">確定済み枠のキャンセルやお問い合わせ・確認をご希望の場合は、ドクターサイトよりご連絡をお願いいたします。</p>
+    <p class="helper-note" style="margin-top:0;margin-bottom:12px;">確定済み枠のキャンセル申請をご希望の場合は、各行の「キャンセル申請」ボタンから手続き・連絡文面をご確認のうえドクターサイトよりご連絡をお願いいたします。</p>
     <div id="mypageEntryList"></div>
   </div>
 </section>
 
-<!-- 5・6: 空き枠検索・絞り込み・ソート・カード一覧＆時間選択（PCサイドバー対応） -->
+<!-- 5・6: 空き枠検索・絞り込み・ソート・カード一覧＆時間選択 -->
 <section id="step-search" class="step-panel" style="display:none;">
   <div class="search-layout-grid">
     <div class="search-main-col">
       <div class="search-panel">
         <div class="search-top-bar">
-          <span class="search-badge">キャップスクリニック 先行応募メニュー</span>
-          <span id="resultCountLabel" class="result-count">条件を選択して「検索する」を押してください</span>
+          <span class="search-badge">キャップスクリニック先行応募メニュー</span>
+          <span id="resultCountLabel" class="result-count">条件を選んで「この条件で検索する」を押してください</span>
           <span id="cacheTimeLabel" class="cache-time"></span>
         </div>
 
+        <!-- 探し方タブバー -->
+        <div class="entry-finder-bar">
+          <div class="entry-finder-tabs" role="tablist" aria-label="空き枠の探し方">
+            <button type="button" id="finderTabCal" class="finder-tab-btn active" onclick="SearchFilter.setFinderMode('cal')">
+              <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12.5" rx="2"/><path d="M3 8.5h14M7 3v3M13 3v3" stroke-linecap="round"/></svg>
+              <strong>カレンダーから探す</strong>
+              <span>日付を指定</span>
+            </button>
+            <button type="button" id="finderTabWeekly" class="finder-tab-btn" onclick="SearchFilter.setFinderMode('weekly')">
+              <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6.5h12M4 10.5h12M4 14.5h8" stroke-linecap="round"/></svg>
+              <strong>毎週から探す</strong>
+              <span>曜日・祝日/年末年始除外</span>
+            </button>
+          </div>
+          <button type="button" class="btn-outline-sm" onclick="SearchFilter.openHolidayPopup()">
+            <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 9v4.5M10 6.8h.01" stroke-linecap="round"/></svg>該当期間の祝日を確認
+          </button>
+        </div>
+
+        <!-- 月のチェック指定（増減可） -->
         <div class="filter-block">
-          <div class="filter-label-col">日程</div>
+          <div class="filter-label-col">対象月の増減</div>
           <div class="filter-body-col">
             <div class="cal-toolbar">
-              <div class="mode-tabs">
-                <button type="button" id="tabCalMode" class="tab-btn active" onclick="SearchFilter.setDateTab('cal')">カレンダーで指定</button>
-                <button type="button" id="tabDowMode" class="tab-btn" onclick="SearchFilter.setDateTab('dow')">曜日で指定</button>
-              </div>
+              <div id="monthChecklistArea" class="chip-group"></div>
+              <button type="button" class="link-reset" onclick="SearchFilter.resetMonthRange()">全月表示に戻す</button>
+            </div>
+            <div class="cal-legend-bar">
+              <span class="legend-item"><i class="legend-swatch has-slot"></i>空き枠あり</span>
+              <span class="legend-item"><i class="legend-swatch selected"></i>検索対象</span>
+              <span class="legend-item"><i class="legend-swatch has-cart"></i>選択済み</span>
+              <span class="legend-item"><i class="legend-swatch has-commit"></i>確定済み</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- カレンダー指定ブロック -->
+        <div id="calFilterBlock" class="filter-block">
+          <div class="filter-label-col">カレンダー日程</div>
+          <div class="filter-body-col">
+            <div class="cal-toolbar">
               <div class="view-span-switch">
-                <button type="button" id="span6mBtn" class="span-btn active" onclick="SearchFilter.setCalendarSpan('6m')">6ヶ月一覧</button>
+                <button type="button" id="span6mBtn" class="span-btn active" onclick="SearchFilter.setCalendarSpan('6m')">複数月一覧</button>
                 <button type="button" id="span1mBtn" class="span-btn" onclick="SearchFilter.setCalendarSpan('1m')">1ヶ月単一</button>
                 <button type="button" class="link-reset" onclick="SearchFilter.clearDates()">クリア</button>
               </div>
             </div>
-            <div class="cal-legend-bar">
-              <span class="legend-item"><i class="legend-swatch has-slot"></i>空き枠あり</span>
-              <span class="legend-item"><i class="legend-swatch selected"></i>検索対象に選択中</span>
-              <span class="legend-item"><i class="legend-swatch has-cart"></i>応募枠を選択済みの日</span>
-            </div>
             <div id="calendarArea"></div>
-            <div id="dowSelectorArea" style="display:none;" class="dow-area"></div>
+          </div>
+        </div>
+
+        <!-- 毎週（曜日＋祝日・年末年始除外）指定ブロック -->
+        <div id="weeklyFilterBlock" class="filter-block" style="display:none;">
+          <div class="filter-label-col">毎週の曜日・除外</div>
+          <div class="filter-body-col">
+            <div id="dowSelectorArea" class="dow-area"></div>
+            <div class="weekly-exclude-row">
+              <label class="chip-check">
+                <input id="excludeHolidayChk" type="checkbox" onchange="SearchFilter.onFilterChange()">
+                <span>祝日を除外する</span>
+              </label>
+              <label id="excludeYearEndLabel" class="chip-check" style="display:none;">
+                <input id="excludeYearEndChk" type="checkbox" onchange="SearchFilter.onFilterChange()">
+                <span>年末年始（12/29〜1/3）を除外する</span>
+              </label>
+              <button type="button" class="link-reset" onclick="SearchFilter.clearDates()">クリア</button>
+            </div>
           </div>
         </div>
 
@@ -61,7 +111,9 @@
           <div class="filter-body-col">
             <div id="prefFilterChips" class="chip-group"></div>
             <div class="base-select-row">
-              <button type="button" class="btn-outline-sm" onclick="SearchFilter.toggleBasePicker()">拠点を選択・絞り込み</button>
+              <button type="button" class="btn-outline-sm" onclick="SearchFilter.toggleBasePicker()">
+                <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 17s5.5-4.7 5.5-9.5a5.5 5.5 0 1 0-11 0C4.5 12.3 10 17 10 17z"/><circle cx="10" cy="7.5" r="2"/></svg>拠点を選択・絞り込み
+              </button>
               <span id="selectedBasesSummary" class="filter-summary-text">すべて（選択なし＝全拠点）</span>
             </div>
             <div id="basePickerDrawer" class="base-drawer" style="display:none;"></div>
@@ -79,7 +131,6 @@
             <div class="toggle-group">
               <label class="switch-label"><input id="toggleNewOpen" type="checkbox" onchange="SearchFilter.onFilterChange()"><span>新規開院のみ</span></label>
               <label class="switch-label"><input id="toggleFullDay" type="checkbox" onchange="SearchFilter.onFilterChange()"><span>終日枠ありのみ</span></label>
-              <label class="switch-label"><input id="toggleNoOverlap" type="checkbox" checked onchange="SearchFilter.onFilterChange()"><span>自分の応募枠と重複する枠を隠す</span></label>
             </div>
           </div>
         </div>
@@ -88,12 +139,30 @@
           <span id="searchCriteriaSummary" class="criteria-summary">条件未選択</span>
           <div class="btn-row-inline">
             <button type="button" class="btn-secondary sm-btn" onclick="SearchFilter.resetFilters()">条件リセット</button>
-            <button type="button" id="executeSearchBtn" class="btn-primary search-exec-btn" onclick="SearchFilter.executeSearch()">この条件で検索する</button>
+            <button type="button" id="executeSearchBtn" class="btn-primary search-exec-btn" onclick="SearchFilter.executeSearch()">
+              <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M13.5 13.5L17 17" stroke-linecap="round"/></svg>この条件で検索する
+            </button>
           </div>
         </div>
       </div>
 
+      <!-- 検索結果クイックバー＆並び替え -->
       <div class="sort-bar card-panel">
+        <div class="quick-filter-strip">
+          <button type="button" class="quick-tab-chip" onclick="SearchFilter.setFinderMode('cal')">
+            <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12.5" rx="2"/><path d="M3 8.5h14"/></svg>日程・カレンダー
+          </button>
+          <button type="button" class="quick-tab-chip" onclick="SearchFilter.setFinderMode('weekly')">
+            <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6.5h12M4 10.5h12M4 14.5h8" stroke-linecap="round"/></svg>毎週・曜日指定
+          </button>
+          <button type="button" class="quick-tab-chip" onclick="SearchFilter.toggleBasePicker()">
+            <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 17s5.5-4.7 5.5-9.5a5.5 5.5 0 1 0-11 0C4.5 12.3 10 17 10 17z"/><circle cx="10" cy="7.5" r="2"/></svg>勤務地・拠点 ∨
+          </button>
+          <button type="button" class="quick-tab-chip" onclick="SearchFilter.openHolidayPopup()">
+            <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 9v4.5M10 6.8h.01" stroke-linecap="round"/></svg>祝日一覧
+          </button>
+        </div>
+
         <div class="sort-controls">
           <label for="sortFieldSelect" class="sort-label">並び替え：</label>
           <select id="sortFieldSelect" class="select-input" onchange="SearchFilter.onSortChange()">
@@ -121,16 +190,36 @@
 
     <aside id="searchSidebar" class="search-sidebar card-panel">
       <div class="sidebar-head">
-        <div class="sidebar-title">選択中のご希望枠</div>
-        <span id="sidebarCountBadge" class="sidebar-badge">0 件</span>
+        <div class="sidebar-title">
+          <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3.5 4.5h2l1.8 8.5h8.2l1.5-6H6.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8.5" cy="16" r="1.2"/><circle cx="14.5" cy="16" r="1.2"/></svg>選択中のご希望枠
+        </div>
+        <div class="btn-row-inline" style="gap:6px;">
+          <button type="button" class="link-reset" onclick="CartView.clearAllCart()">リセット</button>
+          <span id="sidebarCountBadge" class="sidebar-badge">0 件</span>
+        </div>
       </div>
       <div id="sidebarMeters" class="sidebar-meters"></div>
       <div id="sidebarCartList" class="sidebar-list"></div>
       <div class="sidebar-actions">
-        <button type="button" class="btn-secondary full-w sm-btn" onclick="CartView.saveDraftNow()">一時保存</button>
-        <button id="sidebarGoConfirmBtn" type="button" class="btn-primary full-w" disabled onclick="App.switchStep('confirm')">確認画面へ進む</button>
+        <button type="button" class="btn-secondary full-w sm-btn" onclick="CartView.saveDraftNow()">
+          <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 3.5h8l2.5 2.5v10.5H5V3.5z" stroke-linejoin="round"/><path d="M7.5 3.5v4h5v-4" stroke-linejoin="round"/></svg>一時保存
+        </button>
+        <button id="sidebarGoConfirmBtn" type="button" class="btn-primary full-w" disabled onclick="App.switchStep('confirm')">
+          <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8" stroke-linecap="round" stroke-linejoin="round"/></svg>確認画面へ進む
+        </button>
       </div>
     </aside>
+  </div>
+
+  <!-- 該当期間の祝日ポップアップ -->
+  <div id="holidayPopupModal" class="holiday-modal-backdrop" style="display:none;" onclick="SearchFilter.closeHolidayPopup()">
+    <div class="holiday-modal-card" onclick="event.stopPropagation()">
+      <div class="holiday-modal-head">
+        <strong>該当期間の祝日一覧</strong>
+        <button type="button" class="btn-ghost-sm" onclick="SearchFilter.closeHolidayPopup()">閉じる</button>
+      </div>
+      <div id="holidayPopupBody" class="holiday-modal-body"></div>
+    </div>
   </div>
 </section>
 
@@ -142,9 +231,14 @@
   <div id="confirmCartList"></div>
   <div id="confirmError" class="alert-box error" style="display:none;"></div>
   <div class="btn-row">
-    <button type="button" class="btn-secondary" onclick="CartView.saveDraftNow()">一時保存</button>
+    <button type="button" class="btn-secondary" onclick="CartView.returnToSearch()">戻る</button>
+    <button type="button" class="btn-secondary" onclick="CartView.saveDraftNow()">
+      <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 3.5h8l2.5 2.5v10.5H5V3.5z" stroke-linejoin="round"/><path d="M7.5 3.5v4h5v-4" stroke-linejoin="round"/></svg>一時保存
+    </button>
     <button type="button" class="btn-secondary" onclick="CartView.returnToSearch()">枠を追加・修正する</button>
-    <button id="submitEntriesBtn" type="button" class="btn-primary" onclick="CartView.submitAll()">この内容で先行応募を送信する</button>
+    <button id="submitEntriesBtn" type="button" class="btn-primary" onclick="CartView.submitAll()">
+      <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3.5 10l13-6.5-3.5 13-3.5-4.5-6-2z" stroke-linejoin="round"/></svg>この内容で先行応募を送信する
+    </button>
   </div>
 </section>
 
@@ -158,8 +252,12 @@
     <div id="completeSkippedBox" class="alert-box error" style="display:none;"></div>
     <p class="helper-note">審査完了後、ご登録メールアドレス宛に結果をご連絡いたします。<br>お問い合わせや確認をご希望の場合は、ドクターサイトよりご連絡をお願いいたします。</p>
     <div class="btn-row center">
-      <button type="button" class="btn-secondary" onclick="App.switchStep('mypage')">マイページで確認する</button>
-      <button type="button" class="btn-primary" onclick="CartView.returnToSearch()">続けて別の枠を探す</button>
+      <button type="button" class="btn-secondary" onclick="App.switchStep('mypage')">
+        <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="6.5" r="3.2"/><path d="M4 16.5c0-2.8 2.7-4.5 6-4.5s6 1.7 6 4.5" stroke-linecap="round"/></svg>マイページで確認する
+      </button>
+      <button type="button" class="btn-primary" onclick="CartView.returnToSearch()">
+        <svg class="btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M13.5 13.5L17 17" stroke-linecap="round"/></svg>続けて別の枠を探す
+      </button>
     </div>
   </div>
 </section>

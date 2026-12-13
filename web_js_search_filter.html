@@ -3,11 +3,15 @@ const SearchFilter = (() => {
   const PAGE_SIZE = 24;
 
   const state = {
+    finderMode: 'cal',
     dateTab: 'cal',
+    checkedMonths: new Set(),
     calendarSpan: '6m',
     monthOffset: 0,
     selectedDates: new Set(),
+    excludedDates: new Set(),
     selectedDows: new Set(),
+    activeWeeklyDow: null,
     selectedPrefs: new Set(),
     selectedBaseKeys: new Set(),
     baseDrawerOpen: false,
@@ -18,47 +22,35 @@ const SearchFilter = (() => {
     searchExecuted: false
   };
 
-  function updateCriteriaSummary() {
-    const el = document.getElementById('searchCriteriaSummary');
-    if (!el) return;
-
-    const parts = [];
-    if (state.dateTab === 'cal' && state.selectedDates.size > 0) {
-      parts.push(`日付 ${state.selectedDates.size}日指定`);
-    } else if (state.dateTab === 'dow' && state.selectedDows.size > 0) {
-      const dNames = Array.from(state.selectedDows).sort().map(d => SearchCalendar.DOW_LABELS[d] + '曜');
-      parts.push(`曜日：${dNames.join('・')}`);
-    }
-    if (state.selectedPrefs.size > 0) {
-      parts.push(`勤務地：${Array.from(state.selectedPrefs).join('・')}`);
-    }
-    if (state.selectedBaseKeys.size > 0) {
-      parts.push(`拠点 ${state.selectedBaseKeys.size}件`);
-    }
-    const bands = Array.from(document.querySelectorAll('#step-search input[type="checkbox"][value]'))
-      .filter(cb => cb.checked)
-      .map(cb => cb.parentElement ? cb.parentElement.textContent.trim() : cb.value);
-    if (bands.length > 0) {
-      parts.push(`時間帯：${bands.join('・')}`);
-    }
-    if (document.getElementById('toggleNewOpen') && document.getElementById('toggleNewOpen').checked) {
-      parts.push('新規開院');
-    }
-    if (document.getElementById('toggleFullDay') && document.getElementById('toggleFullDay').checked) {
-      parts.push('終日枠あり');
-    }
-
-    el.textContent = parts.length > 0 ? `選択中条件：${parts.join(' ／ ')}` : '条件未選択（選択後に「この条件で検索する」を押してください）';
+  function refreshAfterChange(resetCards) {
+    SearchSummary.render(state);
+    if (state.searchExecuted) SearchCards.render(Boolean(resetCards));
   }
 
-  function setDateTab(tab) {
-    state.dateTab = tab === 'dow' ? 'dow' : 'cal';
-    document.getElementById('tabCalMode').classList.toggle('active', state.dateTab === 'cal');
-    document.getElementById('tabDowMode').classList.toggle('active', state.dateTab === 'dow');
-    document.getElementById('calendarArea').style.display = state.dateTab === 'cal' ? 'block' : 'none';
-    document.getElementById('dowSelectorArea').style.display = state.dateTab === 'dow' ? 'block' : 'none';
-    updateCriteriaSummary();
-    if (state.searchExecuted) SearchCards.render(true);
+  function toggleMonthCheck(ym) { SearchMonths.toggleMonthCheck(state, ym); refreshAfterChange(true); }
+  function resetMonthRange() { SearchMonths.resetMonthRange(state); refreshAfterChange(true); }
+  function openHolidayPopup() { SearchMonths.openHolidayPopup(state); }
+  function closeHolidayPopup() { SearchMonths.closeHolidayPopup(); }
+  function syncYearEndVisibility() { SearchMonths.syncYearEndVisibility(); }
+
+  function setFinderMode(mode) {
+    state.finderMode = mode === 'weekly' ? 'weekly' : 'cal';
+    state.dateTab = state.finderMode === 'weekly' ? 'dow' : 'cal';
+    if (state.finderMode === 'weekly') {
+      SearchMonths.applyAllChecked(state);
+    } else {
+      state.activeWeeklyDow = null;
+    }
+
+    const isWeekly = state.finderMode === 'weekly';
+    document.getElementById('finderTabCal').classList.toggle('active', !isWeekly);
+    document.getElementById('finderTabWeekly').classList.toggle('active', isWeekly);
+    document.getElementById('calFilterBlock').style.display = isWeekly ? 'none' : 'flex';
+    document.getElementById('weeklyFilterBlock').style.display = isWeekly ? 'flex' : 'none';
+    SearchMonths.renderChecklist(state);
+    SearchCalendar.render(state);
+    SearchMonths.syncYearEndVisibility();
+    refreshAfterChange(true);
   }
 
   function setCalendarSpan(span) {
@@ -69,7 +61,7 @@ const SearchFilter = (() => {
   }
 
   function shiftMonth(delta) {
-    const months = (App.state.period && App.state.period.months) || [];
+    const months = SearchCalendar.getScopedMonths(state);
     state.monthOffset = Math.max(0, Math.min(Math.max(0, months.length - 1), state.monthOffset + delta));
     SearchCalendar.render(state);
   }
@@ -79,212 +71,128 @@ const SearchFilter = (() => {
     else state.selectedDates.add(ymd);
     state.searchExecuted = true;
     SearchCalendar.render(state);
-    updateCriteriaSummary();
-    SearchCards.render(true);
+    refreshAfterChange(true);
   }
 
   function clearDates() {
     state.selectedDates.clear();
     state.selectedDows.clear();
+    state.excludedDates.clear();
+    state.activeWeeklyDow = null;
+    ['excludeHolidayChk', 'excludeYearEndChk'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.checked = false;
+    });
     SearchCalendar.render(state);
     SearchCalendar.renderDow(state);
-    updateCriteriaSummary();
-    if (state.searchExecuted) SearchCards.render(true);
+    refreshAfterChange(true);
   }
 
   function toggleDow(dowIdx) {
-    if (state.selectedDows.has(dowIdx)) state.selectedDows.delete(dowIdx);
-    else state.selectedDows.add(dowIdx);
+    const d = Number(dowIdx);
+    if (state.selectedDows.has(d)) state.selectedDows.delete(d);
+    else state.selectedDows.add(d);
     state.searchExecuted = true;
     SearchCalendar.renderDow(state);
-    updateCriteriaSummary();
-    SearchCards.render(true);
+
+    if (state.finderMode === 'weekly' && state.selectedDows.size > 0) {
+      SearchMonths.applyAllChecked(state);
+      SearchMonths.renderChecklist(state);
+    }
+    refreshAfterChange(true);
+  }
+
+  function excludeSpecificDate(ymd) { SearchWeekly.excludeSpecificDate(state, ymd); state.searchExecuted = true; refreshAfterChange(false); }
+  function restoreExcludedDate(ymd) { SearchWeekly.restoreExcludedDate(state, ymd); refreshAfterChange(false); }
+  function clearExcludedDates() { SearchWeekly.clearExcludedDates(state); refreshAfterChange(false); }
+  function selectActiveWeeklyDow(dowIdx) { SearchWeekly.selectActiveWeeklyDow(state, dowIdx); SearchCards.render(false); }
+  function selectAllWeeklyPeriodSlots() { const n = SearchWeekly.selectAllWeeklyPeriodSlots(state); SearchCards.render(false); return n; }
+  function selectWeeklyAndGoConfirm() {
+    SearchWeekly.selectAllWeeklyPeriodSlots(state);
+    if (App.state.cart.length > 0 && !App.state.stopAccept && App.state.period && App.state.period.isOpen) App.switchStep('confirm');
   }
 
   function togglePref(pref) {
     if (state.selectedPrefs.has(pref)) state.selectedPrefs.delete(pref);
     else state.selectedPrefs.add(pref);
+    if (state.selectedPrefs.size > 0) state.baseDrawerOpen = true;
     SearchLocation.renderPrefChips(state);
     SearchLocation.renderBaseDrawer(state);
-    updateCriteriaSummary();
-    if (state.searchExecuted) SearchCards.render(true);
+    refreshAfterChange(true);
   }
 
-  function toggleBasePicker() {
-    state.baseDrawerOpen = !state.baseDrawerOpen;
-    SearchLocation.renderBaseDrawer(state);
-  }
+  function toggleBasePicker() { state.baseDrawerOpen = !state.baseDrawerOpen; SearchLocation.renderBaseDrawer(state); }
 
   function toggleBase(baseKey) {
     if (state.selectedBaseKeys.has(baseKey)) state.selectedBaseKeys.delete(baseKey);
     else state.selectedBaseKeys.add(baseKey);
     SearchLocation.renderBaseDrawer(state);
-    updateCriteriaSummary();
-    if (state.searchExecuted) SearchCards.render(true);
+    refreshAfterChange(true);
   }
 
   function onFilterChange() {
-    updateCriteriaSummary();
-    if (state.searchExecuted) SearchCards.render(true);
+    refreshAfterChange(true);
   }
 
   function executeSearch() {
     state.searchExecuted = true;
-    updateCriteriaSummary();
+    SearchSummary.render(state);
     SearchCards.render(true);
     const listEl = document.getElementById('slotCardsContainer');
     if (listEl) listEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
+  function onSortChange() { SearchSort.onSortChange(state); }
+  function toggleSortDir() { SearchSort.toggleSortDir(state); }
+  async function applyDistanceSort() { await SearchSort.applyDistanceSort(state); }
+
+  function getMatchingRows(opts) { return SearchQuery.getMatchingRows(state, opts); }
+  function queryFilteredSorted() { return SearchQuery.getMatchingRows(state, { ignoreWeeklyDowTab: true }); }
+  function renderCalendar() { SearchCalendar.render(state); }
+
+  function resetAll() {
+    state.finderMode = 'cal'; state.dateTab = 'cal';
+    state.checkedMonths.clear(); state.selectedDates.clear(); state.excludedDates.clear();
+    state.selectedDows.clear(); state.activeWeeklyDow = null; state.selectedPrefs.clear();
+    state.selectedBaseKeys.clear(); state.baseDrawerOpen = false;
+    state.monthOffset = 0; state.renderedLimit = PAGE_SIZE; state.searchExecuted = false;
+    SearchMonths.closeHolidayPopup();
+    document.getElementById('finderTabCal').classList.add('active');
+    document.getElementById('finderTabWeekly').classList.remove('active');
+    document.getElementById('calFilterBlock').style.display = 'flex';
+    document.getElementById('weeklyFilterBlock').style.display = 'none';
+    renderAll();
+  }
+
   function resetFilters() {
-    state.selectedDates.clear();
-    state.selectedDows.clear();
-    state.selectedPrefs.clear();
-    state.selectedBaseKeys.clear();
-    state.searchExecuted = false;
     document.querySelectorAll('#step-search input[type="checkbox"][value]').forEach(cb => { cb.checked = false; });
-    ['toggleNewOpen', 'toggleFullDay'].forEach(id => {
+    ['toggleNewOpen', 'toggleFullDay', 'excludeHolidayChk', 'excludeYearEndChk'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.checked = false;
     });
-    renderAll();
-  }
-
-  function onSortChange() {
-    state.sortField = document.getElementById('sortFieldSelect').value;
-    const distBox = document.getElementById('distanceInputBox');
-    if (distBox) distBox.style.display = state.sortField === 'distance' ? 'flex' : 'none';
-    if (state.searchExecuted) SearchCards.render(true);
-  }
-
-  function toggleSortDir() {
-    state.sortAsc = !state.sortAsc;
-    const btn = document.getElementById('sortDirBtn');
-    if (btn) btn.textContent = state.sortAsc ? '昇順' : '降順';
-    if (state.searchExecuted) SearchCards.render(true);
-  }
-
-  async function applyDistanceSort() {
-    const q = (document.getElementById('originQueryInput').value || '').trim();
-    const stEl = document.getElementById('distanceStatusText');
-    if (!q) {
-      if (stEl) stEl.textContent = '最寄駅または郵便番号を入力してください';
-      return;
-    }
-    try {
-      const calc = await SearchLocation.computeDistanceMap(q);
-      state.distanceKmMap = calc.map;
-      state.sortField = 'distance';
-      document.getElementById('sortFieldSelect').value = 'distance';
-      if (stEl) stEl.textContent = `基準：${calc.label}`;
-      state.searchExecuted = true;
-      SearchCards.render(true);
-    } catch (err) {
-      if (stEl) stEl.textContent = err.message || '距離計算に失敗しました';
-    }
-  }
-
-  function matchesTimeBand(opt, selectedBands) {
-    if (selectedBands.length === 0) return true;
-    const s = Number(opt.startHour);
-    const e = Number(opt.endHour);
-    return selectedBands.some(band => {
-      if (band === 'am') return s < 13 && e > 9;
-      if (band === 'pm') return s < 18 && e > 15;
-      if (band === 'night') return e >= 18 || s >= 17;
-      return true;
-    });
-  }
-
-  function queryFilteredSorted() {
-    const selectedBands = Array.from(document.querySelectorAll('#step-search input[type="checkbox"][value]:checked'))
-      .map(cb => cb.value);
-    const onlyNew = Boolean(document.getElementById('toggleNewOpen') && document.getElementById('toggleNewOpen').checked);
-    const onlyFullDay = Boolean(document.getElementById('toggleFullDay') && document.getElementById('toggleFullDay').checked);
-    const hideOverlap = Boolean(document.getElementById('toggleNoOverlap') && document.getElementById('toggleNoOverlap').checked);
-
-    const rows = [];
-    (App.state.cards || []).forEach(card => {
-      if (state.dateTab === 'cal' && state.selectedDates.size > 0 && !state.selectedDates.has(card.ymd)) return;
-      if (state.dateTab === 'dow' && state.selectedDows.size > 0 && !state.selectedDows.has(Number(card.dow))) return;
-      if (state.selectedPrefs.size > 0 && !state.selectedPrefs.has(card.pref)) return;
-      if (state.selectedBaseKeys.size > 0 && !state.selectedBaseKeys.has(card.baseKey)) return;
-      if (onlyNew && !card.isNewOpen) return;
-
-      const baseOpts = (card.options || []).filter(o => o.available !== false);
-      if (onlyFullDay && !baseOpts.some(o => Number(o.hours) >= 9)) return;
-
-      const timeMatched = baseOpts.filter(o => matchesTimeBand(o, selectedBands));
-      if (timeMatched.length === 0) return;
-
-      const visibleOpts = hideOverlap
-        ? timeMatched.filter(opt => {
-            if (CartView.isSelected(card.cardId, opt.id)) return false;
-            return !CartView.isOptionBlocked(card.ymd, opt.startHour, opt.endHour, card.cardId, opt.id).blocked;
-          })
-        : timeMatched;
-
-      if (visibleOpts.length === 0) return;
-      rows.push({ card, visibleOpts });
-    });
-
-    const dir = state.sortAsc ? 1 : -1;
-    rows.sort((a, b) => {
-      const ca = a.card;
-      const cb = b.card;
-      if (state.sortField === 'distance') {
-        const da = state.distanceKmMap[ca.baseKey];
-        const db = state.distanceKmMap[cb.baseKey];
-        if (da !== undefined && db !== undefined) return (da - db) * dir;
-        if (da !== undefined) return -1;
-        if (db !== undefined) return 1;
-      } else if (state.sortField === 'pref') {
-        const pCmp = String(ca.pref || '').localeCompare(String(cb.pref || ''), 'ja');
-        if (pCmp !== 0) return pCmp * dir;
-      } else if (state.sortField === 'base') {
-        const nCmp = String(ca.displayName || '').localeCompare(String(cb.displayName || ''), 'ja');
-        if (nCmp !== 0) return nCmp * dir;
-      } else if (state.sortField === 'wage') {
-        const wCmp = Number(ca.maxDailyWage || 0) - Number(cb.maxDailyWage || 0);
-        if (wCmp !== 0) return wCmp * dir;
-      }
-      const dCmp = String(ca.ymd || '').localeCompare(String(cb.ymd || ''));
-      if (dCmp !== 0) return dCmp * dir;
-      return String(ca.displayName || '').localeCompare(String(cb.displayName || ''), 'ja');
-    });
-
-    return rows;
-  }
-
-  function renderCalendar() {
-    SearchCalendar.render(state);
-  }
-
-  function resetAll() {
-    state.selectedDates.clear();
-    state.selectedDows.clear();
-    state.selectedPrefs.clear();
-    state.selectedBaseKeys.clear();
-    state.monthOffset = 0;
-    state.renderedLimit = PAGE_SIZE;
-    state.searchExecuted = false;
-    renderAll();
+    resetAll();
   }
 
   function renderAll() {
+    SearchMonths.syncYearEndVisibility();
+    SearchMonths.renderChecklist(state);
     SearchCalendar.render(state);
     SearchCalendar.renderDow(state);
     SearchLocation.renderPrefChips(state);
     SearchLocation.renderBaseDrawer(state);
-    updateCriteriaSummary();
+    SearchSummary.render(state);
     SearchCards.render(true);
   }
 
   return {
     state, PAGE_SIZE,
-    setDateTab, setCalendarSpan, shiftMonth, toggleDate, clearDates, toggleDow,
+    setFinderMode, setDateTab: setFinderMode, toggleMonthCheck, resetMonthRange,
+    syncYearEndVisibility, openHolidayPopup, closeHolidayPopup,
+    setCalendarSpan, shiftMonth, toggleDate, clearDates, toggleDow,
+    excludeSpecificDate, restoreExcludedDate, clearExcludedDates, selectActiveWeeklyDow,
+    selectAllWeeklyPeriodSlots, selectWeeklyAndGoConfirm,
     togglePref, toggleBasePicker, toggleBase, onFilterChange, executeSearch, resetFilters,
-    onSortChange, toggleSortDir, applyDistanceSort, queryFilteredSorted,
+    onSortChange, toggleSortDir, applyDistanceSort, getMatchingRows, queryFilteredSorted,
     renderCalendar, resetAll, renderAll
   };
 })();

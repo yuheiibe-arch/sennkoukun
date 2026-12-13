@@ -1,0 +1,39 @@
+<script>
+const SearchSort = (() => {
+  function onSortChange(sfState) {
+    sfState.sortField = document.getElementById('sortFieldSelect').value;
+    const distBox = document.getElementById('distanceInputBox');
+    if (distBox) distBox.style.display = sfState.sortField === 'distance' ? 'flex' : 'none';
+    if (sfState.searchExecuted) SearchCards.render(true);
+  }
+
+  function toggleSortDir(sfState) {
+    sfState.sortAsc = !sfState.sortAsc;
+    const btn = document.getElementById('sortDirBtn');
+    if (btn) btn.textContent = sfState.sortAsc ? '昇順' : '降順';
+    if (sfState.searchExecuted) SearchCards.render(true);
+  }
+
+  async function applyDistanceSort(sfState) {
+    const q = (document.getElementById('originQueryInput').value || '').trim();
+    const stEl = document.getElementById('distanceStatusText');
+    if (!q) {
+      if (stEl) stEl.textContent = '最寄駅または郵便番号を入力してください';
+      return;
+    }
+    try {
+      const calc = await SearchLocation.computeDistanceMap(q);
+      sfState.distanceKmMap = calc.map;
+      sfState.sortField = 'distance';
+      document.getElementById('sortFieldSelect').value = 'distance';
+      if (stEl) stEl.textContent = `基準：${calc.label}`;
+      sfState.searchExecuted = true;
+      SearchCards.render(true);
+    } catch (err) {
+      if (stEl) stEl.textContent = err.message || '距離計算に失敗しました';
+    }
+  }
+
+  return { onSortChange, toggleSortDir, applyDistanceSort };
+})();
+</script>

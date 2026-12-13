@@ -1,0 +1,121 @@
+<script>
+const SearchTabs = (() => {
+  let activeDateTab = '';
+
+  function getActiveDateTab() {
+    return activeDateTab;
+  }
+
+  function setActiveDateTab(ymd) {
+    activeDateTab = ymd || '';
+  }
+
+  function selectDateTab(ymd) {
+    if (!ymd) return;
+    activeDateTab = ymd;
+    SearchFilter.state.renderedLimit = SearchFilter.PAGE_SIZE;
+    SearchCards.render(false);
+    const anchor = document.querySelector('.date-tabs-panel');
+    if (anchor) anchor.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function goToNextDateTab(nextYmdOpt) {
+    const sf = SearchFilter.state;
+    const allFiltered = sf.queryFilteredSorted();
+    const dates = Array.from(new Set(allFiltered.map(r => r.card.ymd)));
+    if (dates.length === 0) return;
+
+    let targetYmd = nextYmdOpt || '';
+    if (!targetYmd || !dates.includes(targetYmd)) {
+      const curIdx = dates.indexOf(activeDateTab);
+      const nextIdx = curIdx >= 0 ? Math.min(dates.length - 1, curIdx + 1) : 0;
+      targetYmd = dates[nextIdx];
+    }
+
+    activeDateTab = targetYmd;
+    sf.state.renderedLimit = sf.PAGE_SIZE;
+    SearchCards.render(false);
+    const anchor = document.querySelector('.date-tabs-panel');
+    if (anchor) anchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function isDayFullySelected(dayRows) {
+    if (!dayRows || dayRows.length === 0) return false;
+    return dayRows.every(({ card, visibleOpts }) => {
+      const list = (visibleOpts && visibleOpts.length > 0)
+        ? visibleOpts
+        : SearchCards.getVisibleOptions(card);
+      const selectable = list.filter(opt => {
+        if (CartView.isSelected(card.cardId, opt.id)) return true;
+        const blk = CartView.isOptionBlocked(card.ymd, opt.startHour, opt.endHour, card.cardId, opt.id, card.baseKey);
+        return !blk.blocked;
+      });
+      if (selectable.length === 0) return true;
+      return selectable.every(opt => CartView.isSelected(card.cardId, opt.id));
+    });
+  }
+
+  function renderDateTabsBar(allFiltered, currentYmd, positionTag) {
+    const dates = Array.from(new Set(allFiltered.map(r => r.card.ymd)));
+    if (dates.length === 0) return '';
+
+    const sf = SearchFilter.state;
+    const isWeekly = sf.finderMode === 'weekly';
+    const curIdx = dates.indexOf(currentYmd);
+    const hasNextDate = curIdx >= 0 && curIdx < dates.length - 1;
+    const nextYmd = hasNextDate ? dates[curIdx + 1] : '';
+    const dayRows = allFiltered.filter(r => r.card.ymd === currentYmd);
+    const finishedToday = isDayFullySelected(dayRows);
+
+    const tabsHtml = dates.map(ymd => {
+      const dm = (App.state.cards.find(c => c.ymd === ymd) || {}).dowJa || '';
+      const countInDay = allFiltered.filter(r => r.card.ymd === ymd).length;
+      const isAct = ymd === currentYmd;
+      return `<button type="button" class="date-result-tab ${isAct ? 'active' : ''}"
+        onclick="SearchTabs.selectDateTab('${App.esc(ymd)}')">
+        <span>${App.esc(ymd)}${dm ? `（${App.esc(dm)}）` : ''}</span>
+        <span class="date-tab-count">${countInDay}</span>
+      </button>`;
+    }).join('');
+
+    const excludeDayBtnHtml = (isWeekly && currentYmd)
+      ? `<button type="button" class="btn-ghost-sm danger"
+          onclick="SearchFilter.excludeSpecificDate('${App.esc(currentYmd)}')">${App.esc(currentYmd)} を休み希望ありで外す</button>`
+      : '';
+
+    const restoreChipsHtml = (isWeekly && sf.excludedDates.size > 0)
+      ? `<div class="excluded-dates-bar">` +
+          Array.from(sf.excludedDates).sort().map(d =>
+            `<button type="button" class="btn-ghost-sm" onclick="SearchFilter.restoreExcludedDate('${App.esc(d)}')">除外解除：${App.esc(d)}</button>`
+          ).join('') +
+        `</div>`
+      : '';
+
+    const nextBtnHtml = hasNextDate
+      ? `<button type="button" class="btn-primary sm-btn next-date-btn ${finishedToday ? 'is-recommended' : ''}"
+          onclick="SearchTabs.goToNextDateTab('${App.esc(nextYmd)}')">次の日を確認（${App.esc(nextYmd)}） →</button>`
+      : '';
+
+    const statusNote = finishedToday
+      ? `<span class="day-done-note">${App.esc(currentYmd)} の枠は選択済み・完了状態です。</span>`
+      : `<span class="helper-inline">表示中の日：${App.esc(currentYmd)}</span>`;
+
+    return `<div class="date-tabs-panel card-panel date-tabs-${App.esc(positionTag || 'top')}">
+      <div class="date-tabs-row">${tabsHtml}</div>
+      ${restoreChipsHtml}
+      <div class="date-tabs-subbar">
+        <div class="btn-row-inline">${statusNote}${excludeDayBtnHtml}</div>
+        <div>${nextBtnHtml}</div>
+      </div>
+    </div>`;
+  }
+
+  return {
+    getActiveDateTab,
+    setActiveDateTab,
+    selectDateTab,
+    goToNextDateTab,
+    renderDateTabsBar
+  };
+})();
+</script>

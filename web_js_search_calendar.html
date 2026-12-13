@@ -10,6 +10,19 @@ const SearchCalendar = (() => {
     return s;
   }
 
+  function getCommittedYmdSet() {
+    const s = new Set();
+    const commits = (App.state.myPage && App.state.myPage.activeCommitments) || [];
+    commits.forEach(c => {
+      if (c && c.ymd) s.add(c.ymd);
+    });
+    const entries = (App.state.myPage && App.state.myPage.entries) || [];
+    entries.forEach(e => {
+      if (e && e.status === '確定' && e.ymd) s.add(e.ymd);
+    });
+    return s;
+  }
+
   function getSlotYmdSet() {
     const s = new Set();
     (App.state.cards || []).forEach(c => {
@@ -24,11 +37,23 @@ const SearchCalendar = (() => {
     return `${y}-${mm}-${dd}`;
   }
 
-  function buildTargetMonths(sfState) {
-    const months = (App.state.period && Array.isArray(App.state.period.months) && App.state.period.months.length > 0)
+  function getAllPeriodMonths() {
+    return (App.state.period && Array.isArray(App.state.period.months) && App.state.period.months.length > 0)
       ? App.state.period.months
       : ['2026-10', '2026-11', '2026-12', '2027-01', '2027-02', '2027-03'];
+  }
 
+  function getScopedMonths(sfState) {
+    const allMonths = getAllPeriodMonths();
+    if (!sfState || !sfState.checkedMonths || sfState.checkedMonths.size === 0) {
+      return allMonths;
+    }
+    const filtered = allMonths.filter(ym => sfState.checkedMonths.has(ym));
+    return filtered.length > 0 ? filtered : allMonths;
+  }
+
+  function buildTargetMonths(sfState) {
+    const months = getScopedMonths(sfState);
     if (sfState.calendarSpan === '1m') {
       const idx = Math.max(0, Math.min(months.length - 1, sfState.monthOffset));
       return [months[idx]];
@@ -42,14 +67,15 @@ const SearchCalendar = (() => {
 
     const slotYmds = getSlotYmdSet();
     const cartYmds = getCartYmdSet();
+    const commitYmds = getCommittedYmdSet();
     const months = buildTargetMonths(sfState);
     const isSingle = sfState.calendarSpan === '1m';
-    const allMonths = (App.state.period && App.state.period.months) || months;
+    const scopedMonths = getScopedMonths(sfState);
 
     let html = '';
     if (isSingle) {
       const prevDisabled = sfState.monthOffset <= 0 ? 'disabled' : '';
-      const nextDisabled = sfState.monthOffset >= allMonths.length - 1 ? 'disabled' : '';
+      const nextDisabled = sfState.monthOffset >= scopedMonths.length - 1 ? 'disabled' : '';
       html += `<div class="single-month-nav">
         <button type="button" class="btn-outline-sm" ${prevDisabled} onclick="SearchFilter.shiftMonth(-1)">前の月</button>
         <span class="single-month-caption">${App.esc(months[0] || '')}</span>
@@ -88,21 +114,31 @@ const SearchCalendar = (() => {
             const hasSlot = slotYmds.has(ymd);
             const isSel = sfState.selectedDates.has(ymd);
             const hasCart = cartYmds.has(ymd);
+            const hasCommit = commitYmds.has(ymd);
             const holInfo = App.state.holidayMap && App.state.holidayMap[ymd];
-            const isHol = Boolean(holInfo) || col === 0;
+            const isSunOrHol = Boolean(holInfo) || col === 0;
+            const isSat = !isSunOrHol && col === 6;
 
             const clsList = ['cal-day-btn'];
-            if (hasSlot) clsList.push('has-slot');
-            if (isSel) clsList.push('selected');
-            if (hasCart) clsList.push('has-cart');
-            if (isHol) clsList.push('hol-text');
+            if (isSunOrHol) clsList.push('is-sun-hol');
+            else if (isSat) clsList.push('is-sat');
+            else clsList.push('is-weekday');
 
-            const titleAttr = hasCart
-              ? `title="${ymd}（応募枠を選択済み）"`
-              : (holInfo ? `title="${ymd}（${holInfo}）"` : `title="${ymd}"`);
+            if (hasSlot) clsList.push('has-slot');
+            if (hasCommit) clsList.push('has-commit');
+            if (hasCart) clsList.push('has-cart');
+            if (isSel) clsList.push('selected');
+
+            let titleAttr = `title="${ymd}"`;
+            if (hasCommit) titleAttr = `title="${ymd}（確定済み）"`;
+            else if (hasCart) titleAttr = `title="${ymd}（選択済み）"`;
+            else if (holInfo) titleAttr = `title="${ymd}（${holInfo}）"`;
+            else if (hasSlot) titleAttr = `title="${ymd}（空き枠あり）"`;
+
+            const dotHtml = hasSlot ? '<i class="cal-slot-dot" aria-hidden="true"></i>' : '';
 
             html += `<td><button type="button" class="${clsList.join(' ')}" ${titleAttr}
-              onclick="SearchFilter.toggleDate('${ymd}')">${day}</button></td>`;
+              onclick="SearchFilter.toggleDate('${ymd}')"><span>${day}</span>${dotHtml}</button></td>`;
             day++;
           }
         }
@@ -129,6 +165,6 @@ const SearchCalendar = (() => {
     }).join('');
   }
 
-  return { DOW_LABELS, render, renderDow };
+  return { DOW_LABELS, getAllPeriodMonths, getScopedMonths, render, renderDow };
 })();
 </script>
