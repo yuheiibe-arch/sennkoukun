@@ -1,6 +1,6 @@
 /**
  * 役割: 応募者専用サイト・管理者専用サイトの全画面ルーティング（doGet）と api_* 入口関数
- * 依存するファイル: 00_Config.gs, 30_Svc_Auth.gs, 30_Svc_Slots.gs, 30_Svc_Entry.gs, SvcDoctorWorkdayGuard.gs
+ * 依存するファイル: 00_Config.gs, 30_Svc_Auth.gs, 30_Svc_Slots.gs, 30_Svc_Entry.gs, SvcDoctorWorkdayGuard.gs, 41_AdminWeb.gs
  */
 
 function includeHtml(filename) {
@@ -32,14 +32,20 @@ function doGet(e) {
     ? String(e.parameter.view || e.parameter.role || e.parameter.mode).toLowerCase()
     : 'applicant';
 
+  // 管理者専用URL（?view=admin / ?role=admin / ?mode=admin）
   if (paramView === 'admin') {
+    if (typeof AdminWeb !== 'undefined' && typeof AdminWeb.doGetAdmin === 'function') {
+      return AdminWeb.doGetAdmin(e);
+    }
     const adminTpl = HtmlService.createTemplateFromFile('dlg_admin');
+    adminTpl.adminMode = 'webapp';
     return adminTpl.evaluate()
-      .setTitle('先行応募 管理者サイト')
+      .setTitle('先行応募 管理者ワークベンチ')
       .addMetaTag('viewport', 'width=device-width, initial-scale=1')
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
   }
 
+  // 応募者専用サイト
   const tpl = HtmlService.createTemplateFromFile('web_index');
   tpl.appTitle = Config.APP_TITLE;
   tpl.branding = Config.BRANDING;

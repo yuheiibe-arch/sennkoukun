@@ -1,6 +1,12 @@
 <script>
 const AdminMailStats = (() => {
-  const { data, esc, showNotice, runServer, load } = AdminCore;
+  const { data, CC_ADDRESS, esc, getFixedSubject, resolveAreaLabel, getAreaOrderIndex, getDoctorReviewStatusMap, setLoading, showNotice, runServer, load } = AdminCore;
+
+  function buildBodyWithCc(baseBody) {
+    const body = String(baseBody || '');
+    if (body.indexOf(CC_ADDRESS) !== -1) return body;
+    return `CC: ${CC_ADDRESS}\n----------------------------------------\n${body}`;
+  }
 
   function renderMail() {
     const mt = data.mailTargets;
@@ -9,26 +15,50 @@ const AdminMailStats = (() => {
       (mt.staffList || ['事務局担当']).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
 
     const pkgs = mt.packages || [];
-    document.getElementById('mailDoctorTableBody').innerHTML = pkgs.map((p, idx) => {
-      const rowCls = p.existingDraftId ? 'row-confirmed' : '';
-      const chk = data.selectedLicenses.has(p.licenseNo) ? 'checked' : '';
-      const docEntries = data.entries.filter(e => e.licenseNo === p.licenseNo && (e.status === '確定' || e.status === '見送り'));
-      const applyDate = docEntries[0] ? docEntries[0].submittedAt : '—';
-      const confEntry = docEntries.find(e => e.status === '確定');
-      const confirmDate = confEntry ? (confEntry.mailAt || '確定済み') : '—';
-      const stLabel = p.existingDraftId ? '下書き作成済み' : '未作成';
+    const docStatusMap = getDoctorReviewStatusMap();
+    const fixedSubject = getFixedSubject();
 
-      return `<tr class="${rowCls}" onclick="AdminMailStats.selectIdx(${idx})" style="cursor:pointer;">
-        <td onclick="event.stopPropagation();"><input type="checkbox" ${chk} onchange="AdminMailStats.toggleSelect('${esc(p.licenseNo)}', this.checked)"></td>
-        <td><strong>${esc(p.name)}</strong></td>
-        <td>${esc(applyDate)}</td>
-        <td>${esc(confirmDate)}</td>
-        <td>採用 ${p.adoptedCount}件 ／ 見送り ${p.rejectedCount}件</td>
-        <td>${stLabel}</td>
+    // 未完了（未処理あり）の医師が誤って選択されていたら外す
+    Array.from(data.selectedLicenses).forEach(lic => {
+      const st = docStatusMap[lic];
+      if (!st || !st.allReviewed) data.selectedLicenses.delete(lic);
+    });
+
+    if (pkgs.length === 0) {
+      document.getElementById('mailDoctorTableBody').innerHTML =
+        '<tr><td colspan="5" style="padding:20px;text-align:center;color:#64748B;font-weight:700;">現在、送信対象となる医師データはありません。</td></tr>';
+      document.getElementById('mailToInput').value = '';
+      document.getElementById('mailSubjectInput').value = fixedSubject;
+      document.getElementById('mailBodyInput').value = '';
+      return;
+    }
+
+    document.getElementById('mailDoctorTableBody').innerHTML = pkgs.map((p, idx) => {
+      const stInfo = docStatusMap[p.licenseNo] || { allReviewed: false, pendingCount: 0 };
+      const canSend = Boolean(stInfo.allReviewed);
+      const checked = (canSend && data.selectedLicenses.has(p.licenseNo)) ? 'checked' : '';
+      const activeStyle = idx === data.activeMailIdx ? 'background:#E0F2FE;' : '';
+
+      const reviewBadge = canSend
+        ? '<span class="doctor-meta-chip pill-review-done">✓ 全件確認済</span>'
+        : `<span class="doctor-meta-chip pill-review-rem">未処理 ${stInfo.pendingCount}件（送信不可）</span>`;
+
+      const draftBadge = p.existingDraftId
+        ? '<span class="doctor-meta-chip pill-review-done">下書き済</span>'
+        : '<span class="doctor-meta-chip">未作成</span>';
+
+      return `<tr onclick="AdminMailStats.selectIdx(${idx})" style="cursor:pointer;${activeStyle}">
+        <td onclick="event.stopPropagation();">
+          <input type="checkbox" ${checked} ${canSend ? '' : 'disabled'} title="${canSend ? '送信対象に選択' : 'すべての応募の採否が完了するまで選択できません'}" onchange="AdminMailStats.toggleSelect('${esc(p.licenseNo)}', this.checked)">
+        </td>
+        <td><strong>${esc(p.name)} 先生</strong><br><span style="font-size:11px;color:#64748B;">${esc(p.to || '宛先未登録')}</span></td>
+        <td>${reviewBadge}</td>
+        <td><strong style="color:#BE123C;">採用 ${p.adoptedCount}件</strong> ／ 見送り ${p.rejectedCount}件</td>
+        <td>${draftBadge}</td>
       </tr>`;
     }).join('');
 
-    if (pkgs.length > 0) selectIdx(0);
+    selectIdx(Math.min(data.activeMailIdx, pkgs.length - 1));
   }
 
   function selectIdx(idx) {
@@ -37,8 +67,9 @@ const AdminMailStats = (() => {
     data.activeMailIdx = idx;
     const p = pkgs[idx];
     const edited = data.mailEdits[p.licenseNo];
-    document.getElementById('mailSubjectInput').value = edited ? edited.subject : p.subject;
-    document.getElementById('mailBodyInput').value = edited ? edited.body : p.body;
+    document.getElementById('mailToInput').value = p.to || '';
+    document.getElementById('mailSubjectInput').value = getFixedSubject();
+    document.getElementById('mailBodyInput').value = buildBodyWithCc(edited ? edited.body : p.body);
   }
 
   function cacheEdit() {
@@ -46,54 +77,197 @@ const AdminMailStats = (() => {
     const p = pkgs[data.activeMailIdx];
     if (!p) return;
     data.mailEdits[p.licenseNo] = {
-      subject: document.getElementById('mailSubjectInput').value,
+      subject: getFixedSubject(),
+      cc: CC_ADDRESS,
       body: document.getElementById('mailBodyInput').value
     };
   }
 
   function toggleSelect(lic, checked) {
+    const stInfo = getDoctorReviewStatusMap()[lic];
+    if (checked && (!stInfo || !stInfo.allReviewed)) {
+      alert('すべての応募の採否（確定／見送り）が完了していない医師は送信選択できません。');
+      renderMail();
+      return;
+    }
     if (checked) data.selectedLicenses.add(lic);
     else data.selectedLicenses.delete(lic);
   }
 
+  function toggleSelectAllMail(checked) {
+    const pkgs = (data.mailTargets && data.mailTargets.packages) || [];
+    const docStatusMap = getDoctorReviewStatusMap();
+    pkgs.forEach(p => {
+      const stInfo = docStatusMap[p.licenseNo];
+      if (checked && stInfo && stInfo.allReviewed) {
+        data.selectedLicenses.add(p.licenseNo);
+      } else {
+        data.selectedLicenses.delete(p.licenseNo);
+      }
+    });
+    renderMail();
+  }
+
   async function createDrafts() {
     const staff = document.getElementById('adminStaffSelect').value;
+    setLoading(true, `下書きを作成しています（件名：${getFixedSubject()} / CC：${CC_ADDRESS}）...`);
     const res = await runServer('admin_createMailDrafts', [staff]);
-    showNotice(`${res.count} 名分の送信下書きを作成しました。`);
+    setLoading(false);
+    showNotice(`✅ ${res.count} 名分の下書きを作成しました（CC: ${CC_ADDRESS}）。`);
     await load(data.selectedYmd);
   }
 
   async function sendSelected() {
+    const docStatusMap = getDoctorReviewStatusMap();
+    const selectedArr = Array.from(data.selectedLicenses);
+    if (selectedArr.length === 0) {
+      alert('すべての確認が終わった医師にチェックを入れてください。');
+      return;
+    }
+    const hasUnfinished = selectedArr.some(lic => !docStatusMap[lic] || !docStatusMap[lic].allReviewed);
+    if (hasUnfinished) {
+      alert('未処理の応募が残っている医師が含まれています。全件の採否完了後に送信してください。');
+      return;
+    }
+
     const staff = document.getElementById('adminStaffSelect').value;
-    if (!confirm('選択した医師へ結果メールを一括送信します。よろしいですか？')) return;
+    if (!confirm(`確認完了済みの ${selectedArr.length} 名へ結果メールを送信します。\n件名：${getFixedSubject()}\nCC：${CC_ADDRESS}\n\nよろしいですか？`)) return;
+
+    setLoading(true, '結果メールを送信しています...');
     const res = await runServer('admin_sendApprovedDrafts', [staff]);
-    showNotice(`${res.sentMailCount} 通の結果メールを送信しました。`);
+    setLoading(false);
+    showNotice(`✅ ${res.sentMailCount} 通の結果メールを送信しました（CC: ${CC_ADDRESS}）。`);
     await load(data.selectedYmd);
   }
 
+  function extractFiscalYearFromYmd(ymd) {
+    const m = String(ymd || '').match(/^(\d{4})-(\d{2})-/);
+    if (!m) return String((data.period && data.period.fiscalYear) || new Date().getFullYear());
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    return String(mo >= 4 ? y : y - 1);
+  }
+
+  function rebuildYearDropdown() {
+    const sel = document.getElementById('dashFiscalYearSelect');
+    if (!sel) return;
+    const prevVal = sel.value;
+    const years = new Set();
+    if (data.period && data.period.fiscalYear) years.add(String(data.period.fiscalYear));
+    (data.entries || []).forEach(e => {
+      if (e.ymd) years.add(extractFiscalYearFromYmd(e.ymd));
+    });
+    Object.keys(data.invitedCountsByYearArea || {}).forEach(y => years.add(String(y)));
+
+    const sortedYears = Array.from(years).sort().reverse();
+    if (sortedYears.length === 0) sortedYears.push(String(new Date().getFullYear()));
+
+    sel.innerHTML = sortedYears.map(y => `<option value="${esc(y)}">${esc(y)}年度</option>`).join('');
+    if (prevVal && sortedYears.indexOf(prevVal) !== -1) {
+      sel.value = prevVal;
+    } else if (data.period && data.period.fiscalYear && sortedYears.indexOf(String(data.period.fiscalYear)) !== -1) {
+      sel.value = String(data.period.fiscalYear);
+    }
+  }
+
   function renderStats() {
+    rebuildYearDropdown();
+    const sel = document.getElementById('dashFiscalYearSelect');
+    const fy = sel ? sel.value : String((data.period && data.period.fiscalYear) || new Date().getFullYear());
+
+    const yearEntries = (data.entries || []).filter(e => !e.ymd || extractFiscalYearFromYmd(e.ymd) === fy);
+    const invitedForYear = (data.invitedCountsByYearArea && data.invitedCountsByYearArea[fy]) || {};
+
+    const areaMap = {};
+    const ensureArea = (a) => {
+      if (!areaMap[a]) {
+        areaMap[a] = {
+          area: a,
+          confirmedHours: 0,
+          pendingCount: 0,
+          pendingHours: 0,
+          conflictHours: 0,
+          invitedCount: 0,
+          applicantSet: new Set()
+        };
+      }
+      return areaMap[a];
+    };
+
+    ['東京', '神奈川', '千葉', '埼玉', '大阪'].forEach(ensureArea);
+    Object.keys(invitedForYear).forEach(a => {
+      const al = resolveAreaLabel(a, '');
+      ensureArea(al).invitedCount += Number(invitedForYear[a] || 0);
+    });
+
+    yearEntries.forEach(e => {
+      if (e.status === '取り下げ') return;
+      const al = resolveAreaLabel(e.area, e.base);
+      const bucket = ensureArea(al);
+      const h = Number(e.hours || 0);
+
+      if (e.status !== '見送り') {
+        bucket.applicantSet.add(String(e.licenseNo || e.name || ''));
+      }
+      if (e.status === '確定') {
+        bucket.confirmedHours += h;
+      } else if (e.status === '未処理') {
+        bucket.pendingCount += 1;
+        bucket.pendingHours += h;
+      }
+      if (e.hasOverlap && e.status !== '見送り') {
+        bucket.conflictHours += h;
+      }
+    });
+
+    const areaRows = Object.values(areaMap)
+      .filter(r => r.confirmedHours > 0 || r.pendingCount > 0 || r.conflictHours > 0 || r.invitedCount > 0 || r.applicantSet.size > 0)
+      .sort((a, b) => getAreaOrderIndex(a.area) - getAreaOrderIndex(b.area));
+
+    const totConfirmedH = areaRows.reduce((s, r) => s + r.confirmedHours, 0);
+    const totPendingCnt = areaRows.reduce((s, r) => s + r.pendingCount, 0);
+    const totPendingH = areaRows.reduce((s, r) => s + r.pendingHours, 0);
+    const totConflictH = areaRows.reduce((s, r) => s + r.conflictHours, 0);
+    const totInvited = areaRows.reduce((s, r) => s + r.invitedCount, 0);
+
+    document.getElementById('statsKpiGrid').innerHTML = `
+      <div class="dash-kpi-box" style="border-left-color:#15803D;"><div class="dash-kpi-label">${esc(fy)}年度 獲得時間数</div><div class="dash-kpi-val">${totConfirmedH} <small style="font-size:13px;">時間</small></div></div>
+      <div class="dash-kpi-box" style="border-left-color:#D97706;"><div class="dash-kpi-label">${esc(fy)}年度 未確定数</div><div class="dash-kpi-val">${totPendingCnt} <small style="font-size:13px;">件（${totPendingH}h）</small></div></div>
+      <div class="dash-kpi-box" style="border-left-color:#DC2626;"><div class="dash-kpi-label">${esc(fy)}年度 競合した時間</div><div class="dash-kpi-val">${totConflictH} <small style="font-size:13px;">時間</small></div></div>
+      <div class="dash-kpi-box" style="border-left-color:#0284C7;"><div class="dash-kpi-label">${esc(fy)}年度 案内人数</div><div class="dash-kpi-val">${totInvited} <small style="font-size:13px;">名</small></div></div>
+    `;
+
+    document.getElementById('areaDashboardTableBody').innerHTML = areaRows.length > 0
+      ? areaRows.map(r => `
+          <tr>
+            <td><span class="pref-pill">${esc(r.area)}</span> <strong>${esc(r.area)}</strong></td>
+            <td><strong style="color:#15803D;">${r.confirmedHours} 時間</strong></td>
+            <td><strong style="color:#B45309;">${r.pendingCount} 件</strong> <span style="color:#64748B;font-size:11.5px;">（${r.pendingHours}h）</span></td>
+            <td><strong style="color:${r.conflictHours > 0 ? '#DC2626' : '#475569'};">${r.conflictHours} 時間</strong></td>
+            <td><strong>${r.invitedCount} 名</strong></td>
+            <td>${r.applicantSet.size} 名</td>
+          </tr>
+        `).join('')
+      : '<tr><td colspan="6" style="padding:18px;text-align:center;color:#64748B;">該当年度の集計データがありません。</td></tr>';
+
     const st = data.statistics;
     if (!st) return;
-    const s = st.summary;
-    document.getElementById('statsKpiGrid').innerHTML = `
-      <div class="kpi-box"><div class="kpi-label">先行応募時間合計（希望全体）</div><div class="kpi-val">${s.totalAppliedHours} 時間</div></div>
-      <div class="kpi-box"><div class="kpi-label">確定時間合計</div><div class="kpi-val">${s.totalConfirmedHours} 時間</div></div>
-      <div class="kpi-box"><div class="kpi-label">月間平均確定時間（全体）</div><div class="kpi-val">${s.monthlyAvgConfirmedAll} 時間／月</div></div>
-      <div class="kpi-box"><div class="kpi-label">応募医師あたり平均確定時間</div><div class="kpi-val">${s.avgConfirmedPerDoctor} 時間</div></div>
-    `;
     document.getElementById('statsTableBody').innerHTML = (st.doctors || []).map(d => `
       <tr>
-        <td><strong>${esc(d.name)}</strong></td>
+        <td><strong>${esc(d.name)} 先生</strong></td>
         <td>${esc(d.area)}・${esc(d.dept)}</td>
         <td>${d.appliedHours} 時間</td>
         <td>${d.appliedMonthlyAvg} 時間／月</td>
-        <td>${d.confirmedHours} 時間</td>
+        <td><strong style="color:#BE123C;">${d.confirmedHours} 時間</strong></td>
         <td>${d.confirmedMonthlyAvg} 時間／月</td>
-        <td>${d.adoptionRatePct}%</td>
+        <td><strong>${d.adoptionRatePct}%</strong></td>
       </tr>
     `).join('');
   }
 
-  return { renderMail, selectIdx, cacheEdit, toggleSelect, createDrafts, sendSelected, renderStats };
+  return {
+    renderMail, selectIdx, cacheEdit, toggleSelect, toggleSelectAllMail,
+    createDrafts, sendSelected, renderStats
+  };
 })();
 </script>

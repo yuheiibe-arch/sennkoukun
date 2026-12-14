@@ -1,5 +1,10 @@
 <script>
 const AdminCore = (() => {
+  const initCfg = window.__ADMIN_INIT__ || {};
+  const adminKey = initCfg.adminKey || '';
+  const AREA_PRIORITY = ['東京', '神奈川', '千葉', '埼玉', '大阪'];
+  const CC_ADDRESS = 'doctor-support@caps365.jp';
+
   const data = {
     period: null,
     monthlyLimit: 80,
@@ -10,7 +15,9 @@ const AdminCore = (() => {
     mailTargets: null,
     activeMailIdx: 0,
     mailEdits: {},
-    selectedLicenses: new Set()
+    selectedLicenses: new Set(),
+    accessOrderMap: {},
+    invitedCountsByYearArea: {}
   };
 
   function esc(s) {
@@ -18,21 +25,179 @@ const AdminCore = (() => {
       .replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
+  function getFiscalYearLabel() {
+    if (data.period && data.period.fiscalYear) {
+      return `${data.period.fiscalYear}年度`;
+    }
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth() + 1;
+    return `${m >= 4 ? y : y - 1}年度`;
+  }
+
+  function getFixedSubject() {
+    return `${getFiscalYearLabel()}先行応募のご案内について`;
+  }
+
+  function resolveAreaLabel(rawAreaOrPref, baseDisplayName) {
+    const src = String(rawAreaOrPref || '').trim();
+    const bName = String(baseDisplayName || '');
+    for (let i = 0; i < AREA_PRIORITY.length; i++) {
+      const p = AREA_PRIORITY[i];
+      if (src.indexOf(p) !== -1 || bName.indexOf(p) !== -1) return p;
+    }
+    if (src === '関東' || src === '関西') return src;
+    return src || 'その他';
+  }
+
+  function getAreaOrderIndex(areaLabel) {
+    const idx = AREA_PRIORITY.indexOf(areaLabel);
+    if (idx !== -1) return idx;
+    if (areaLabel === '関東') return 10;
+    if (areaLabel === '関西') return 20;
+    return 99;
+  }
+
+  function compareRowsByAreaAndAccess(a, b) {
+    const areaA = resolveAreaLabel(a.pref || a.area, a.displayName || a.base);
+    const areaB = resolveAreaLabel(b.pref || b.area, b.displayName || b.base);
+    const pa = getAreaOrderIndex(areaA);
+    const pb = getAreaOrderIndex(areaB);
+    if (pa !== pb) return pa - pb;
+
+    const keyA = String(a.displayName || a.base || '').replace(/\s+/g, '');
+    const keyB = String(b.displayName || b.base || '').replace(/\s+/g, '');
+    const baseNameA = keyA.replace(/（[^）]+）$/, '');
+    const baseNameB = keyB.replace(/（[^）]+）$/, '');
+
+    const ordA = data.accessOrderMap[keyA] !== undefined
+      ? data.accessOrderMap[keyA]
+      : (data.accessOrderMap[baseNameA] !== undefined ? data.accessOrderMap[baseNameA] : 99999);
+    const ordB = data.accessOrderMap[keyB] !== undefined
+      ? data.accessOrderMap[keyB]
+      : (data.accessOrderMap[baseNameB] !== undefined ? data.accessOrderMap[baseNameB] : 99999);
+
+    if (ordA !== ordB) return ordA - ordB;
+    return String(a.displayName || a.base || '').localeCompare(String(b.displayName || b.base || ''), 'ja');
+  }
+
+  function getDoctorReviewStatusMap() {
+    const map = {};
+    (data.entries || []).forEach(e => {
+      if (!e || e.status === '取り下げ') return;
+      const lic = String(e.licenseNo || e.name || '').trim();
+      if (!lic) return;
+      if (!map[lic]) {
+        map[lic] = {
+          licenseNo: e.licenseNo || lic,
+          name: e.name || lic,
+          totalActive: 0,
+          pendingCount: 0,
+          confirmedCount: 0,
+          rejectedCount: 0,
+          allReviewed: true
+        };
+      }
+      const st = map[lic];
+      st.totalActive += 1;
+      if (e.status === '未処理') st.pendingCount += 1;
+      else if (e.status === '確定') st.confirmedCount += 1;
+      else if (e.status === '見送り') st.rejectedCount += 1;
+    });
+    Object.keys(map).forEach(lic => {
+      map[lic].allReviewed = map[lic].totalActive > 0 && map[lic].pendingCount === 0;
+    });
+    return map;
+  }
+
+  function setLoading(isLoading, msg) {
+    const bar = document.getElementById('adminLoadingBar');
+    const txt = document.getElementById('adminLoadingText');
+    if (!bar) return;
+    if (msg && txt) txt.textContent = msg;
+    bar.style.display = isLoading ? 'flex' : 'none';
+  }
+
   function showNotice(msg) {
     const el = document.getElementById('statusNotice');
+    if (!el) return;
     el.style.display = 'block';
     el.textContent = msg;
   }
 
   function runServer(fn, args) {
+    const finalArgs = (args || []).concat([adminKey]);
     return new Promise((resolve, reject) => {
-      const r = google.script.run.withSuccessHandler(resolve).withFailureHandler(reject);
-      r[fn].apply(r, args || []);
+      const r = google.script.run.withSuccessHandler(resolve).withFailureHandler(err => {
+        setLoading(false);
+        alert('エラー: ' + (err && err.message ? err.message : err));
+        reject(err);
+      });
+      r[fn].apply(r, finalArgs);
     });
   }
 
+  function updateEntryKpis() {
+    const active = (data.entries || []).filter(e => e.status !== '取り下げ' && e.status !== '見送り');
+    const uniqueApplicants = new Set(active.map(e => String(e.licenseNo || e.name || '').trim()).filter(Boolean));
+
+    const pendingRows = (data.entries || []).filter(e => e.status === '未処理');
+    const pendingHours = pendingRows.reduce((s, e) => s + Number(e.hours || 0), 0);
+
+    const conflictRows = (data.entries || []).filter(e => e.hasOverlap && e.status !== '取り下げ' && e.status !== '見送り');
+    const conflictHours = conflictRows.reduce((s, e) => s + Number(e.hours || 0), 0);
+
+    const confirmedRows = (data.entries || []).filter(e => e.status === '確定');
+    const confirmedHours = confirmedRows.reduce((s, e) => s + Number(e.hours || 0), 0);
+
+    document.getElementById('kpiApplicantCount').textContent = `${uniqueApplicants.size} 名`;
+    document.getElementById('kpiApplicantSub').textContent = `応募明細 計 ${active.length} 件`;
+    document.getElementById('kpiPendingHours').textContent = `${pendingHours} 時間`;
+    document.getElementById('kpiPendingSub').textContent = `未処理 ${pendingRows.length} 件`;
+    document.getElementById('kpiConflictHours').textContent = `${conflictHours} 時間`;
+    document.getElementById('kpiConflictSub').textContent = `競合該当 ${conflictRows.length} 件`;
+    document.getElementById('kpiConfirmedHours').textContent = `${confirmedHours} 時間`;
+    document.getElementById('kpiConfirmedSub').textContent = `確定 ${confirmedRows.length} 件`;
+  }
+
+  function syncTopButtonsAndBadges() {
+    const extBtn = document.getElementById('openFullWebBtn');
+    if (extBtn) {
+      if (initCfg.mode !== 'webapp' && initCfg.adminUrl) {
+        extBtn.href = initCfg.adminUrl;
+        extBtn.style.display = 'inline-flex';
+      } else {
+        extBtn.style.display = 'none';
+      }
+    }
+
+    const subjPreview = document.getElementById('mailFixedSubjectPreview');
+    if (subjPreview) subjPreview.textContent = getFixedSubject();
+
+    const pendingCnt = (data.entries || []).filter(e => e.status === '未処理').length;
+    const pBadge = document.getElementById('badgePendingCount');
+    if (pBadge) {
+      pBadge.textContent = `未処理 ${pendingCnt}件`;
+      pBadge.className = pendingCnt > 0 ? 'tab-cnt warn' : 'tab-cnt';
+    }
+
+    const docMap = getDoctorReviewStatusMap();
+    const readyDocs = Object.values(docMap).filter(d => d.allReviewed);
+    const mBadge = document.getElementById('badgeMailCount');
+    if (mBadge) {
+      mBadge.textContent = `送信可 ${readyDocs.length}名`;
+      mBadge.className = readyDocs.length > 0 ? 'tab-cnt warn' : 'tab-cnt';
+    }
+  }
+
   async function load(ymdOpt) {
-    const res = await runServer('admin_getWorkbenchPayload', [ymdOpt || '']);
+    setLoading(true, '最新の応募・シフトデータを読み込んでいます...');
+    const [res, meta] = await Promise.all([
+      runServer('admin_getWorkbenchPayload', [ymdOpt || '']),
+      runServer('admin_getDashboardMeta', []).catch(() => ({ accessOrderMap: {}, invitedCountsByYearArea: {} }))
+    ]);
+    setLoading(false);
+
     data.period = res.period;
     data.monthlyLimit = res.monthlyLimit || 80;
     data.selectedYmd = res.selectedYmd;
@@ -40,6 +205,8 @@ const AdminCore = (() => {
     data.timetable = res.timetable || [];
     data.statistics = res.statistics;
     data.mailTargets = res.mailTargets;
+    data.accessOrderMap = (meta && meta.accessOrderMap) || {};
+    data.invitedCountsByYearArea = (meta && meta.invitedCountsByYearArea) || {};
 
     if (res.savedDraft) {
       data.mailEdits = res.savedDraft.mailEdits || {};
@@ -47,19 +214,19 @@ const AdminCore = (() => {
     }
 
     document.getElementById('wbPeriodLabel').textContent =
-      `対象期間：${res.period.periodLabel} ／ 月間上限：${data.monthlyLimit}時間`;
-    document.getElementById('ttDateInput').value = data.selectedYmd;
+      `対象期間：${res.period.periodLabel} ／ 月間上限：${data.monthlyLimit}時間 ／ CC: ${CC_ADDRESS}`;
 
     const banner = document.getElementById('overLimitBanner');
     if (res.overLimitAlerts && res.overLimitAlerts.length > 0) {
       banner.style.display = 'block';
-      banner.textContent = '月間80時間超過の注意：' + res.overLimitAlerts.join(' ／ ');
+      banner.textContent = '⚠️ 月間80時間超過の注意：' + res.overLimitAlerts.join(' ／ ');
     } else {
       banner.style.display = 'none';
     }
 
+    updateEntryKpis();
+    syncTopButtonsAndBadges();
     AdminTimetable.render();
-    AdminTimetable.renderEntries();
     AdminMailStats.renderMail();
     AdminMailStats.renderStats();
   }
@@ -69,29 +236,43 @@ const AdminCore = (() => {
       document.getElementById('tab-' + t).classList.toggle('active', t === tab);
       document.getElementById('panel-' + t).style.display = t === tab ? 'block' : 'none';
     });
-  }
-
-  async function reloadForDate() {
-    const ymd = document.getElementById('ttDateInput').value;
-    if (ymd) await load(ymd);
+    if (tab === 'mail') AdminMailStats.renderMail();
+    if (tab === 'stats') AdminMailStats.renderStats();
   }
 
   async function saveDraft(silent) {
     AdminMailStats.cacheEdit();
+    setLoading(true, '作業内容を一時保存しています...');
     const res = await runServer('admin_saveWorkbenchDraft', [{
       mailEdits: data.mailEdits,
       selectedLicenses: Array.from(data.selectedLicenses)
     }]);
+    setLoading(false);
     if (!silent) showNotice(`作業内容を一時保存しました（保存時刻：${res.savedAt}）。`);
+  }
+
+  async function openConfirmTransfer() {
+    if (!confirm('確定済みの応募データを「先行応募確認表」シートへ転記しますか？')) return;
+    setLoading(true, '先行応募確認表へ転記しています...');
+    const res = await runServer('admin_transferToMatrix', []);
+    setLoading(false);
+    showNotice(`シート「${res.sheetName}」へ招待医師 ${res.doctorCount} 名分を転記しました。`);
   }
 
   async function archiveBoard() {
     if (!confirm('現在の募集枠一覧を次年度案内用の保存シートとして作成しますか？')) return;
+    setLoading(true, '保存シートを作成しています...');
     const res = await runServer('admin_archiveBoard', []);
+    setLoading(false);
     showNotice(`保存シート「${res.archiveName}」（${res.rowCount} 件）を作成しました。`);
   }
 
   window.addEventListener('DOMContentLoaded', () => load(''));
-  return { data, esc, showNotice, runServer, load, switchTab, reloadForDate, saveDraft, archiveBoard };
+  return {
+    data, CC_ADDRESS, esc, getFixedSubject,
+    resolveAreaLabel, getAreaOrderIndex, compareRowsByAreaAndAccess,
+    getDoctorReviewStatusMap, setLoading, showNotice, runServer,
+    load, switchTab, saveDraft, openConfirmTransfer, archiveBoard
+  };
 })();
 </script>

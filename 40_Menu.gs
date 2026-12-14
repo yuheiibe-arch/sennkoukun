@@ -1,7 +1,10 @@
 /**
  * 役割: スプレッドシートのカスタムメニュー・onEditイベント・管理者ワークベンチおよびメール確認ダイアログの接続
- * 依存するファイル: 00_Config.gs, 10_Repo_*.gs, 30_Svc_Slots.gs, 30_Svc_Transfer.gs, 30_Svc_Mail.gs, 30_Svc_Admin.gs
+ * 依存するファイル: 00_Config.gs, 10_Repo_*.gs, 30_Svc_Slots.gs, 30_Svc_Transfer.gs, 30_Svc_Mail.gs, 30_Svc_Admin.gs, 41_AdminWeb.gs
  */
+
+const ADMIN_TEST_MAIL = 'yuhei.ibe@mnys.jp';
+const DOCTOR_MASTER_SPREADSHEET_ID = '1-Ss0Zo1TZkl01d208_zVpG9DSLWOwLh7DntsvvK81Fc';
 
 function includeHtml(filename) {
   return HtmlService.createHtmlOutputFromFile(filename).getContent();
@@ -10,25 +13,162 @@ function includeHtml(filename) {
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('先行応募管理')
-    .addItem('0. 管理者ワークベンチを開く（時間割・採用・メール・統計）', 'menu_openAdminWorkbench')
-    .addSeparator()
     .addItem('1. 初期セットアップ（全シート自動生成＆拠点同期）', 'menu_setupSheets')
-    .addItem('2. 外部マスタ動的接続テスト', 'menu_diagnoseMasters')
-    .addItem('3. 拠点アクセスシートを外部マスタから同期', 'menu_syncAccessSheet')
-    .addItem('4. 送信連携の共通秘密鍵を設定', 'menu_setMailRelaySecret')
-    .addSeparator()
-    .addItem('5. 招待医師の氏名・送信先を医師マスタから補完', 'menu_enrichInvitedDoctors')
-    .addItem('6. 祝日・座標・空き枠一覧を更新', 'menu_refreshAllCaches')
-    .addItem('7. 解析エラーシートを開く', 'menu_openErrorsSheet')
-    .addSeparator()
-    .addItem('8. 希望集約の並び替え・重複／月間上限チェック', 'menu_sortAndCheckEntries')
-    .addItem('9. 先行応募確認表へ転記', 'menu_transferToMatrix')
-    .addItem('10. 結果メールを送る（下書き作成・確認・送信）', 'menu_openMailDialog')
+    .addItem('2. 拠点アクセス同期・外部マスタ接続テスト', 'menu_syncAccessWithDiag')
     .addToUi();
+}
+
+function _normHeaderForEnrich(h) {
+  return String(h || '').normalize('NFKC').replace(/[\r\n\s]+/g, '').trim();
+}
+
+function _normalizeLicenseId(val) {
+  const half = String(val === null || val === undefined ? '' : val)
+    .normalize('NFKC')
+    .replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    .replace(/[^0-9]/g, '')
+    .trim();
+  return half.replace(/^0+/, '') || half;
+}
+
+function _buildDoctorMasterLookupMap(testEmail) {
+  const fallbackMail = String(testEmail || ADMIN_TEST_MAIL).trim();
+  const map = new Map();
+  if (!DOCTOR_MASTER_SPREADSHEET_ID) return map;
+
+  const masterSs = SpreadsheetApp.openById(DOCTOR_MASTER_SPREADSHEET_ID);
+  masterSs.getSheets().forEach(mSh => {
+    const lastRow = mSh.getLastRow();
+    const lastCol = mSh.getLastColumn();
+    if (lastRow < 2 || lastCol < 1) return;
+
+    const vals = mSh.getDataRange().getDisplayValues();
+    let hRow = -1;
+    let licCols = [];
+    let fullNameCol = -1;
+    let lastNameCol = -1;
+    let firstNameCol = -1;
+    let mailCol = -1;
+    let prefCol = -1;
+    let deptCol = -1;
+
+    for (let r = 0; r < Math.min(10, vals.length); r++) {
+      const rn = vals[r].map(_normHeaderForEnrich);
+      const foundLic = [];
+      rn.forEach((h, idx) => {
+        if (h === '医籍登録番号' || h === '医籍番号' || h.indexOf('医籍') !== -1) {
+          foundLic.push(idx);
+        }
+      });
+      if (foundLic.length > 0) {
+        hRow = r;
+        licCols = foundLic;
+        fullNameCol = rn.findIndex(h => h === '姓名' || h === '氏名' || h === '医師名');
+        lastNameCol = rn.findIndex(h => h === '姓');
+        firstNameCol = rn.findIndex(h => h === '名');
+        mailCol = rn.findIndex(h => h === 'メールアドレス' || h.indexOf('メール') !== -1);
+        prefCol = rn.findIndex(h => h === '都道府県');
+        deptCol = rn.findIndex(h => h === '診療科目' || h === '診療科');
+        break;
+      }
+    }
+    if (hRow < 0) return;
+
+    for (let r = hRow + 1; r < vals.length; r++) {
+      const row = vals[r];
+      const joinedName = fullNameCol >= 0
+        ? String(row[fullNameCol] || '').trim()
+        : [
+            lastNameCol >= 0 ? row[lastNameCol] : '',
+            firstNameCol >= 0 ? row[firstNameCol] : ''
+          ].map(s => String(s || '').trim()).filter(Boolean).join(' ');
+      const mail = mailCol >= 0 ? String(row[mailCol] || '').trim() : '';
+      const pref = prefCol >= 0 ? String(row[prefCol] || '').trim() : '';
+      const dept = deptCol >= 0 ? String(row[deptCol] || '').trim() : '';
+
+      licCols.forEach(cIdx => {
+        const norm = _normalizeLicenseId(row[cIdx]);
+        if (norm && !map.has(norm)) {
+          map.set(norm, {
+            name: joinedName,
+            email: mail || fallbackMail,
+            area: pref,
+            dept
+          });
+        }
+      });
+    }
+  });
+
+  return map;
+}
+
+function _enrichInvitedSheetOnEdit(e) {
+  if (!e || !e.range) return;
+  const sh = e.range.getSheet();
+  const invitedName = (typeof Config !== 'undefined' && Config.SHEETS && Config.SHEETS.INVITED)
+    ? Config.SHEETS.INVITED
+    : '招待医師';
+  if (sh.getName() !== invitedName) return;
+
+  const startRow = e.range.getRow();
+  const numRows = e.range.getNumRows();
+  const startCol = e.range.getColumn();
+  const numCols = e.range.getNumColumns();
+  if (startRow < 2) return;
+
+  const lastCol = sh.getLastColumn();
+  const headers = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(_normHeaderForEnrich);
+  const licColIdx = headers.findIndex(h => h === '医籍番号' || h === '医籍登録番号' || h.indexOf('医籍') !== -1);
+  if (licColIdx < 0) return;
+
+  const licCol1Based = licColIdx + 1;
+  if (startCol > licCol1Based || (startCol + numCols - 1) < licCol1Based) return;
+
+  const nameColIdx = headers.findIndex(h => h === '氏名' || h === '姓名' || h === '医師名' || h.indexOf('氏名') !== -1);
+  const emailColIdx = headers.findIndex(h => h === 'メールアドレス' || h.indexOf('メール') !== -1 || h.toLowerCase().indexOf('mail') !== -1);
+  const areaColIdx = headers.findIndex(h => h === 'エリア' || h === '都道府県' || h.indexOf('エリア') !== -1);
+  const deptColIdx = headers.findIndex(h => h === '診療科' || h.indexOf('診療科') !== -1);
+
+  const masterMap = _buildDoctorMasterLookupMap(ADMIN_TEST_MAIL);
+  if (masterMap.size === 0) return;
+
+  for (let r = startRow; r < startRow + numRows; r++) {
+    const rawLic = String(sh.getRange(r, licCol1Based).getDisplayValue() || '').trim();
+    const normLic = _normalizeLicenseId(rawLic);
+    if (!normLic) continue;
+
+    const hit = masterMap.get(normLic);
+    if (!hit) continue;
+
+    if (nameColIdx >= 0 && hit.name) {
+      const c = sh.getRange(r, nameColIdx + 1);
+      if (!String(c.getDisplayValue() || '').trim()) c.setValue(hit.name);
+    }
+    if (emailColIdx >= 0 && hit.email) {
+      const c = sh.getRange(r, emailColIdx + 1);
+      if (!String(c.getDisplayValue() || '').trim()) c.setValue(hit.email);
+    }
+    if (areaColIdx >= 0 && hit.area) {
+      const c = sh.getRange(r, areaColIdx + 1);
+      if (!String(c.getDisplayValue() || '').trim()) c.setValue(hit.area);
+    }
+    if (deptColIdx >= 0 && hit.dept) {
+      const c = sh.getRange(r, deptColIdx + 1);
+      if (!String(c.getDisplayValue() || '').trim()) c.setValue(hit.dept);
+    }
+  }
 }
 
 function onEdit(e) {
   if (!e || !e.range) return;
+
+  try {
+    _enrichInvitedSheetOnEdit(e);
+  } catch (err) {
+    console.error('_enrichInvitedSheetOnEdit error:', err);
+  }
+
   const sh = e.range.getSheet();
   if (sh.getName() !== Config.SHEETS.ENTRIES || e.range.getRow() < 2) return;
 
@@ -44,14 +184,6 @@ function onEdit(e) {
   }
 }
 
-function menu_openAdminWorkbench() {
-  const html = HtmlService.createTemplateFromFile('dlg_admin')
-    .evaluate()
-    .setWidth(1140)
-    .setHeight(740);
-  SpreadsheetApp.getUi().showModalDialog(html, '先行応募 管理者ワークベンチ');
-}
-
 function menu_setupSheets() {
   const ui = SpreadsheetApp.getUi();
   const { period, syncRes } = RepoSheetInit.setupAllSheets();
@@ -61,88 +193,57 @@ function menu_setupSheets() {
   ui.alert('初期セットアップ完了', `全シートおよび確認表(${period.matrixSheetName})を準備しました。\n対象期間: ${period.periodLabel}\n${syncMsg}`, ui.ButtonSet.OK);
 }
 
-function menu_diagnoseMasters() {
+function menu_syncAccessWithDiag() {
   const ui = SpreadsheetApp.getUi();
   const diag = RepoSheetInit.diagnoseExternalMasters();
-  ui.alert(`外部マスタ動的接続テスト（${diag.period.periodLabel}）`, diag.lines.join('\n'), ui.ButtonSet.OK);
-}
-
-function menu_syncAccessSheet() {
-  const ui = SpreadsheetApp.getUi();
   const res = RepoSheetInit.syncAccessSheetFromMasters();
-  if (!res.ok) { ui.alert('同期エラー', res.message, ui.ButtonSet.OK); return; }
-  ui.alert('拠点アクセス同期完了', `全 ${res.total} 拠点を同期しました（新規 ${res.addedCount}件 / 登録反映 ${res.urlUpdatedCount}件）`, ui.ButtonSet.OK);
-}
-
-function menu_setMailRelaySecret() {
-  const ui = SpreadsheetApp.getUi();
-  const prompt = ui.prompt(
-    '送信連携 共通秘密鍵の設定',
-    '送信側と同じ秘密鍵（16文字以上のランダム文字列）を入力してください：',
-    ui.ButtonSet.OK_CANCEL
-  );
-  if (prompt.getSelectedButton() !== ui.Button.OK) return;
-  SvcMail.setRelaySecret(prompt.getResponseText());
-  ui.alert('設定完了', '共通秘密鍵を安全に保存しました。', ui.ButtonSet.OK);
-}
-
-function menu_enrichInvitedDoctors() {
-  const ui = SpreadsheetApp.getUi();
-  const res = RepoDoctor.enrichInvitedDoctorsFromMaster();
-  const miss = res.notFound.length > 0 ? `\n医師マスタ未一致: ${res.notFound.join(', ')}` : '';
-  ui.alert('招待医師マスタ補完完了', `登録 ${res.total} 名中、${res.updated} 名の情報を補完しました。${miss}`, ui.ButtonSet.OK);
-}
-
-function menu_refreshAllCaches() {
-  const ui = SpreadsheetApp.getUi();
-  SpreadsheetApp.getActiveSpreadsheet().toast('祝日一覧・拠点座標・募集枠一覧を更新中です...', '更新中', 15);
-  const res = SvcSlots.rebuildSlotsCache({ refreshHolidays: true, refreshCoords: true });
-  const boardRes = (typeof RepoRecruitmentBoard !== 'undefined') ? RepoRecruitmentBoard.generateRecruitmentBoard() : null;
-  const boardMsg = boardRes ? `\n募集枠一覧: ${boardRes.slotCount.toLocaleString()} 枠を更新` : '';
-  ui.alert('更新完了', `対象: ${res.period.periodLabel}\n空き枠カード数: ${res.totalCards.toLocaleString()} 件${boardMsg}\n解析警告: ${res.errorCount} 件`, ui.ButtonSet.OK);
-}
-
-function menu_openErrorsSheet() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sh = ss.getSheetByName(Config.SHEETS.ERRORS);
-  if (sh) ss.setActiveSheet(sh);
-}
-
-function menu_sortAndCheckEntries() {
-  const ui = SpreadsheetApp.getUi();
-  const res = SvcTransfer.recalculateAndOptionallySort(true);
-  if (typeof RepoRecruitmentBoard !== 'undefined') {
-    RepoRecruitmentBoard.syncBoardFromEntries(SpreadsheetApp.getActiveSpreadsheet());
+  if (!res.ok) {
+    ui.alert('同期エラー', `${res.message}\n\n${diag.lines.join('\n')}`, ui.ButtonSet.OK);
+    return;
   }
-  const warn = res.overLimitAlerts.length > 0 ? `\n\n【月間80時間超過】\n${res.overLimitAlerts.join('\n')}` : '\n\n月間80時間超過の医師はいません。';
-  ui.alert('並び替え・チェック完了', `全 ${res.entryCount} 件を整列し、重複・月間累計を更新しました。${warn}`, ui.ButtonSet.OK);
-}
-
-function menu_transferToMatrix() {
-  const ui = SpreadsheetApp.getUi();
-  const res = SvcTransfer.transferToConfirmationMatrix();
-  const warn = res.overLimitAlerts.length > 0 ? `\n\n【月間80時間超過】\n${res.overLimitAlerts.join('\n')}` : '';
-  ui.alert('先行応募確認表へ転記完了', `シート「${res.sheetName}」へ招待医師 ${res.doctorCount} 名分を転記しました。${warn}`, ui.ButtonSet.OK);
-}
-
-function menu_openMailDialog() {
-  const html = HtmlService.createTemplateFromFile('dlg_mail')
-    .evaluate()
-    .setWidth(780)
-    .setHeight(560);
-  SpreadsheetApp.getUi().showModalDialog(html, '結果メールの下書き作成・確認・一括送信');
+  ui.alert(
+    '拠点アクセス同期完了',
+    `全 ${res.total} 拠点を同期しました（新規 ${res.addedCount}件 / 登録反映 ${res.urlUpdatedCount}件）\n\n【接続診断】\n${diag.lines.join('\n')}`,
+    ui.ButtonSet.OK
+  );
 }
 
 function dlg_getMailTargets(staffName) { return SvcMail.getPendingMailTargets(staffName); }
 function dlg_createDrafts(staffName)   { return SvcMail.createDraftsViaCaps(staffName); }
 function dlg_sendDrafts(staffName)     { return SvcMail.sendApprovedDraftsViaCaps(staffName); }
 
-function admin_getWorkbenchPayload(ymd) { return SvcAdmin.getWorkbenchPayload(ymd); }
-function admin_saveWorkbenchDraft(draft) { return SvcAdmin.saveWorkbenchDraft(draft); }
-function admin_batchUpdateStatuses(updates, transfer) { return SvcAdmin.batchUpdateEntryStatuses(updates, transfer); }
-function admin_createMailDrafts(staff) { return SvcMail.createDraftsViaCaps(staff); }
-function admin_sendApprovedDrafts(staff) { return SvcMail.sendApprovedDraftsViaCaps(staff); }
-function admin_archiveBoard() { return SvcAdmin.archivePeriodBoard(); }
+function admin_getDashboardMeta(adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return AdminWeb.getDashboardMeta();
+}
+function admin_getWorkbenchPayload(ymd, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcAdmin.getWorkbenchPayload(ymd);
+}
+function admin_saveWorkbenchDraft(draft, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcAdmin.saveWorkbenchDraft(draft);
+}
+function admin_batchUpdateStatuses(updates, transfer, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcAdmin.batchUpdateEntryStatuses(updates, transfer);
+}
+function admin_transferToMatrix(adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcTransfer.transferToConfirmationMatrix();
+}
+function admin_createMailDrafts(staff, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcMail.createDraftsViaCaps(staff);
+}
+function admin_sendApprovedDrafts(staff, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcMail.sendApprovedDraftsViaCaps(staff);
+}
+function admin_archiveBoard(adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcAdmin.archivePeriodBoard();
+}
 
 function trigger_dailyRefresh() {
   SvcSlots.rebuildSlotsCache({ refreshHolidays: true, refreshCoords: true });
