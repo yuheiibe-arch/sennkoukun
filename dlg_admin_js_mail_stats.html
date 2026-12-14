@@ -1,6 +1,8 @@
 <script>
 const AdminMailStats = (() => {
   const { data, esc } = AdminCore;
+  let selectedHistoryPeriod = '';
+  let confirmHistoryCache = null;
 
   function formatSentDateLabel(docItem, docEntries) {
     const rawDate = (docItem && (docItem.lastSentAt || docItem.sentAt || docItem.mailAt))
@@ -60,25 +62,59 @@ const AdminMailStats = (() => {
     return Number(docItem.pendingCount || 0) === 0 && (Number(docItem.confirmedCount || 0) + Number(docItem.rejectedCount || 0)) > 0;
   }
 
+  async function selectHistoryPeriod(periodKey) {
+    selectedHistoryPeriod = periodKey || '';
+    const tabMap = { '': 'histTab-current', '2026年度上期': 'histTab-2026H1', '2026年度下期': 'histTab-2026H2' };
+    Object.keys(tabMap).forEach(k => {
+      const btn = document.getElementById(tabMap[k]);
+      if (btn) btn.className = (selectedHistoryPeriod === k) ? 'btn btn-confirm btn-xs' : 'btn btn-xs';
+    });
+    if (selectedHistoryPeriod && !confirmHistoryCache) {
+      try {
+        confirmHistoryCache = await AdminCore.runServer('admin_getConfirmHistoryByPeriod', [], true);
+      } catch (e) {
+        confirmHistoryCache = { periods: {} };
+      }
+    }
+    renderStats();
+  }
+
   function renderStats() {
     const stats = data.statistics;
     const grid = document.getElementById('statsKpiGrid');
     const areaBody = document.getElementById('areaDashboardTableBody');
     const docBody = document.getElementById('statsTableBody');
+    const banner = document.getElementById('historyPeriodBanner');
     if (!grid || !areaBody || !docBody || !stats || !stats.summary) return;
 
     const s = stats.summary;
+    const histBkt = (selectedHistoryPeriod && confirmHistoryCache && confirmHistoryCache.periods)
+      ? confirmHistoryCache.periods[selectedHistoryPeriod]
+      : null;
+
+    if (banner) {
+      if (selectedHistoryPeriod) {
+        banner.style.display = 'block';
+        const hTotal = histBkt ? histBkt.totalConfirmedHours : 0;
+        const cTotal = histBkt ? histBkt.totalSlotCount : 0;
+        banner.innerHTML = `<strong>${esc(selectedHistoryPeriod)}（「先行応募確認」シート集計）：</strong> 確定枠 ${cTotal} 件 ／ 先行応募獲得時間 合計 <strong>${hTotal} 時間</strong>`;
+      } else {
+        banner.style.display = 'none';
+      }
+    }
+
     grid.innerHTML = `
       <div class="dash-kpi-box"><div class="dash-kpi-label">先行応募 合計時間</div><div class="dash-kpi-val">${s.totalAppliedHours} 時間</div></div>
-      <div class="dash-kpi-box"><div class="dash-kpi-label">確定 合計時間</div><div class="dash-kpi-val">${s.totalConfirmedHours} 時間</div></div>
+      <div class="dash-kpi-box"><div class="dash-kpi-label">先行応募獲得時間（合計）</div><div class="dash-kpi-val">${histBkt ? histBkt.totalConfirmedHours : s.totalConfirmedHours} 時間</div></div>
       <div class="dash-kpi-box"><div class="dash-kpi-label">月間平均 確定時間</div><div class="dash-kpi-val">${s.monthlyAvgConfirmedAll} 時間/月</div></div>
-      <div class="dash-kpi-box"><div class="dash-kpi-label">応募医師数</div><div class="dash-kpi-val">${s.activeDoctorCount} 名</div></div>
+      <div class="dash-kpi-box"><div class="dash-kpi-label">応募医師数</div><div class="dash-kpi-val">${histBkt ? Object.keys(histBkt.doctorHoursMap || {}).length : s.activeDoctorCount} 名</div></div>
     `;
 
     const areas = ['東京', '神奈川', '千葉', '埼玉', '大阪'];
     areaBody.innerHTML = areas.map(ar => {
       const aEntries = (data.entries || []).filter(e => e && e.status !== '取り下げ' && AdminCore.resolveAreaLabel(e.area, e.base) === ar);
-      const gainedHours = aEntries.filter(e => e.status === '確定').reduce((sum, e) => sum + Number(e.hours || 0), 0);
+      const curGainedHours = aEntries.filter(e => e.status === '確定').reduce((sum, e) => sum + Number(e.hours || 0), 0);
+      const gainedHours = histBkt && histBkt.areaHoursMap ? (histBkt.areaHoursMap[ar] || 0) : curGainedHours;
       const pendingCnt = aEntries.filter(e => e.status === '未処理').length;
       const conflictHours = aEntries.filter(e => e.status !== '見送り' && e.hasOverlap).reduce((sum, e) => sum + Number(e.hours || 0), 0);
       const docSet = new Set(aEntries.filter(e => e.status !== '見送り').map(e => String(e.licenseNo || e.name || '').trim()).filter(Boolean));
@@ -92,16 +128,20 @@ const AdminMailStats = (() => {
     const rows = stats.doctors || [];
     docBody.innerHTML = rows.length === 0
       ? '<tr><td colspan="7" style="padding:16px;text-align:center;color:#64748B;">集計データがありません。</td></tr>'
-      : rows.map(r => `<tr>
-          <td><strong>${esc(r.name)} 先生</strong></td><td>${esc(r.area || '')} ${esc(r.dept || '')}</td>
-          <td>${r.appliedHours} 時間（${r.appliedCount}件）</td><td>${r.appliedMonthlyAvg} 時間/月</td>
-          <td><strong>${r.confirmedHours} 時間</strong>（${r.confirmedCount}件）</td>
-          <td>${r.confirmedMonthlyAvg} 時間/月</td><td>${r.adoptionRatePct}%</td>
-        </tr>`).join('');
+      : rows.map(r => {
+          const histHrs = histBkt && histBkt.doctorHoursMap ? (histBkt.doctorHoursMap[r.name] || 0) : r.confirmedHours;
+          return `<tr>
+            <td><strong>${esc(r.name)} 先生</strong></td><td>${esc(r.area || '')} ${esc(r.dept || '')}</td>
+            <td>${r.appliedHours} 時間（${r.appliedCount}件）</td><td>${r.appliedMonthlyAvg} 時間/月</td>
+            <td><strong>${histHrs} 時間</strong>（${r.confirmedCount}件）</td>
+            <td>${r.confirmedMonthlyAvg} 時間/月</td><td>${r.adoptionRatePct}%</td>
+          </tr>`;
+        }).join('');
   }
 
   return {
     formatSentDateLabel, getDoctorsList, isDoctorLockedAfterSend, isDoctorSendable,
+    selectHistoryPeriod,
     onMailStaffChanged: s => AdminMailComposer.onMailStaffChanged(s),
     renderMail: () => AdminMailComposer.renderMail(),
     selectMailDoctor: idx => AdminMailComposer.selectMailDoctor(idx),

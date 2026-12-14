@@ -1,6 +1,6 @@
 /**
  * 役割: スプレッドシートのカスタムメニュー・トリガー・管理者ワークベンチおよびメール確認ダイアログの接続
- * 依存するファイル: 00_Config.gs, 10_Repo_*.gs, 30_Svc_Slots.gs, 30_Svc_Transfer.gs, 30_Svc_Mail.gs, 30_Svc_Admin.gs, 30_Svc_Admin_Board.gs, 41_AdminWeb.gs
+ * 依存するファイル: 00_Config.gs, 10_Repo_*.gs, 30_Svc_Slots.gs, 30_Svc_Transfer.gs, 30_Svc_Mail.gs, 30_Svc_Admin.gs, 30_Svc_Admin_Board.gs, 30_Svc_NewYearPrep.gs, 41_AdminWeb.gs
  */
 
 const ADMIN_TEST_MAIL = 'yuhei.ibe@mnys.jp';
@@ -15,7 +15,36 @@ function onOpen() {
     .createMenu('先行応募管理')
     .addItem('1. 初期セットアップ（全シート自動生成＆拠点同期）', 'menu_setupSheets')
     .addItem('2. 拠点アクセス同期・外部マスタ接続テスト', 'menu_syncAccessWithDiag')
+    .addItem('3. 新年度準備（医師情報取得・祝日更新・アーカイブ・枠再生成）', 'menu_prepareNewYear2027H1')
     .addToUi();
+}
+
+function menu_prepareNewYear2027H1() {
+  const ui = SpreadsheetApp.getUi();
+  const ref = SvcNewYearPrep.inspectReferenceDoctors(2027);
+  const msg = [
+    '【参考とする医師情報データ】',
+    `対象シート: ${ref.sheetNames.join(', ') || 'なし'}`,
+    `対象医師数: ${ref.doctorCount} 名`,
+    ref.patternSamples.length > 0 ? `勤務備考サンプル:\n- ${ref.patternSamples.join('\n- ')}` : '',
+    '',
+    '公開範囲の祝日取得、過去応募のアーカイブ、募集枠の上書き再生成を実行しますか？'
+  ].filter(Boolean).join('\n');
+
+  const ans = ui.alert('新年度準備（2027年度上期）の確認', msg, ui.ButtonSet.OK_CANCEL);
+  if (ans !== ui.Button.OK) return;
+
+  const res = SvcNewYearPrep.runNewYearPreparation(2027, '上期');
+  ui.alert(
+    '新年度準備完了',
+    [
+      `対象期間: ${res.periodLabel}`,
+      `取得祝日件数: ${res.holidayCount} 件${res.holidayWarning ? '（' + res.holidayWarning + '）' : ''}`,
+      `アーカイブ退避: ${res.archiveRes.sheetName}（${res.archiveRes.movedCount} 件）`,
+      `募集枠一覧再生成: ${res.boardCount} 件`
+    ].join('\n'),
+    ui.ButtonSet.OK
+  );
 }
 
 /**
@@ -83,6 +112,10 @@ function admin_getDashboardMeta(adminKey) {
   AdminWeb.assertAdminAccess(adminKey);
   return AdminWeb.getDashboardMeta();
 }
+function admin_getConfirmHistoryByPeriod(adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcNewYearPrep.loadConfirmSheetHistoryByPeriod();
+}
 function admin_getWorkbenchPayload(ymd, adminKey) {
   AdminWeb.assertAdminAccess(adminKey);
   return SvcAdmin.getWorkbenchPayload(ymd);
@@ -103,17 +136,17 @@ function admin_transferToMatrix(adminKey) {
   AdminWeb.assertAdminAccess(adminKey);
   return SvcTransfer.transferToConfirmationMatrix();
 }
-function admin_createMailDrafts(staff, adminKey) {
+function admin_createMailDrafts(staffOrItems, adminKey) {
   AdminWeb.assertAdminAccess(adminKey);
-  return SvcMail.createDraftsViaCaps(staff);
+  return SvcMail.createDraftsViaCaps(staffOrItems);
 }
-function admin_sendApprovedDrafts(staff, adminKey) {
+function admin_sendApprovedDrafts(staffOrItems, adminKey) {
   AdminWeb.assertAdminAccess(adminKey);
-  return SvcMail.sendApprovedDraftsViaCaps(staff);
+  return SvcMail.sendApprovedDraftsViaCaps(staffOrItems);
 }
-function admin_sendResultMails(staff, adminKey) {
+function admin_sendResultMails(staffOrItems, adminKey) {
   AdminWeb.assertAdminAccess(adminKey);
-  return SvcMail.sendApprovedDraftsViaCaps(staff);
+  return SvcMail.sendApprovedDraftsViaCaps(staffOrItems);
 }
 function admin_archiveBoard(adminKey) {
   AdminWeb.assertAdminAccess(adminKey);

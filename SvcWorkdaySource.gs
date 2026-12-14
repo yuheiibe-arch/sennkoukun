@@ -1,8 +1,9 @@
 /**
- * 役割: 医師情報スプレッドシートの動的シート特定、契約/勤怠の照会、案内時点常勤判定
+ * 役割: 医師情報スプレッドシートの動的シート特定、契約/勤怠の照会、案内時点常勤判定、定期非常勤の月間契約時間算出
  */
 const SvcWorkdaySource = (() => {
   const DOCTOR_INFO_SPREADSHEET_ID = '1aEjphEv_63SeWQmwiOy9sx7IrMfawU01sHbKd_Ki4iA';
+  const MONTHLY_TOTAL_CAP = 80;
 
   function normalizeMedId(val) {
     const s = SvcWorkdayParser.toHalfWidth(val).replace(/[^0-9]/g, '').trim();
@@ -64,7 +65,17 @@ const SvcWorkdaySource = (() => {
     return set;
   }
 
-  function collectFromContractSheets(sheets, lic, yr, holidaySet, ownSlotsByDate, onFullTimeMatch) {
+  function calcSlotHoursExcludingBreak(startMin, endMin) {
+    const sH = Math.floor(Number(startMin || 0) / 60);
+    const eH = Math.ceil(Number(endMin || 0) / 60);
+    if (typeof UtilDate !== 'undefined' && typeof UtilDate.expandWorkHours === 'function') {
+      const hrs = UtilDate.expandWorkHours(sH, eH);
+      if (Array.isArray(hrs) && hrs.length > 0) return hrs.length;
+    }
+    return Math.max(0, (Number(endMin || 0) - Number(startMin || 0)) / 60);
+  }
+
+  function collectFromContractSheets(sheets, lic, yr, holidaySet, ownSlotsByDate, onFullTimeMatch, partTimeContractHoursByMonth) {
     sheets.forEach(sh => {
       const values = sh.getDataRange().getValues();
       if (!values || values.length < 2) return;
@@ -84,7 +95,23 @@ const SvcWorkdaySource = (() => {
           }
           const noteText = noteCol >= 0 ? String(row[noteCol] || '') : '';
           const blocks = SvcWorkdayParser.parseRemarksToBlocks(noteText, yr);
+          const beforeKeys = Object.keys(ownSlotsByDate);
+          const prevCounts = {};
+          beforeKeys.forEach(k => { prevCounts[k] = (ownSlotsByDate[k] || []).length; });
+
           SvcWorkdayParser.expandSlotsByDate(blocks, holidaySet, ownSlotsByDate);
+
+          if (partTimeContractHoursByMonth) {
+            Object.keys(ownSlotsByDate).forEach(ymd => {
+              const arr = ownSlotsByDate[ymd] || [];
+              const startIdx = prevCounts[ymd] || 0;
+              for (let i = startIdx; i < arr.length; i++) {
+                const ym = String(ymd).slice(0, 7);
+                const hrs = calcSlotHoursExcludingBreak(arr[i].startMin, arr[i].endMin);
+                partTimeContractHoursByMonth[ym] = (partTimeContractHoursByMonth[ym] || 0) + hrs;
+              }
+            });
+          }
         }
       }
     });
@@ -125,6 +152,8 @@ const SvcWorkdaySource = (() => {
     const yr = SvcWorkdayParser.toHalfWidth(yearStr || '2026').replace(/[^0-9]/g, '') || '2026';
     const holidaySet = buildHolidaySet(yr, holidayMapOpt);
     const ownSlotsByDate = {};
+    const contractHoursByMonth = {};
+    const spotLimitByMonth = {};
     let isActiveFullTime = false;
 
     const ss = SpreadsheetApp.openById(DOCTOR_INFO_SPREADSHEET_ID);
@@ -134,16 +163,25 @@ const SvcWorkdaySource = (() => {
       if (evaluateFullTimeAtOffer(entryDt, retireDt, offerRefDate)) {
         isActiveFullTime = true;
       }
-    });
+    }, null);
 
-    collectFromContractSheets(dyn.partTimeContract, lic, yr, holidaySet, ownSlotsByDate, null);
+    collectFromContractSheets(dyn.partTimeContract, lic, yr, holidaySet, ownSlotsByDate, null, contractHoursByMonth);
     collectFromAttendanceSheets(dyn.fullTimeAttendance.concat(dyn.partTimeAttendance), lic, yr, ownSlotsByDate);
+
+    const isPartTime = Object.keys(contractHoursByMonth).length > 0 && !isActiveFullTime;
+    Object.keys(contractHoursByMonth).forEach(ym => {
+      const cHrs = Number(contractHoursByMonth[ym] || 0);
+      spotLimitByMonth[ym] = Math.max(0, MONTHLY_TOTAL_CAP - cHrs);
+    });
 
     return {
       licenseNo: lic,
       isActiveFullTime,
+      isPartTime,
       showWage: !isActiveFullTime,
-      ownSlotsByDate
+      ownSlotsByDate,
+      contractHoursByMonth,
+      spotLimitByMonth
     };
   }
 

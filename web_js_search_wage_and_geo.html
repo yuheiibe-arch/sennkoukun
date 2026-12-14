@@ -1,113 +1,56 @@
 <script>
-const SearchGeoPostal = (() => {
-  function normalizePostalCode(raw) {
-    const half = String(raw || '').replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
-    const digits = half.replace(/[^0-9]/g, '');
-    if (digits.length === 7) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
-    if (digits.length === 3) return digits;
-    return '';
+const SearchWageAndGeo = (() => {
+  function getMinHourlyThreshold() {
+    if (typeof SearchWageFilter !== 'undefined' && typeof SearchWageFilter.getMinHourly === 'function') {
+      return Number(SearchWageFilter.getMinHourly() || 0);
+    }
+    return 0;
   }
 
-  function buildLocationQueries(rawQuery) {
-    const cleaned = String(rawQuery || '').replace(/[ \s]+/g, ' ').trim();
-    const postal = normalizePostalCode(cleaned);
-    if (postal) {
-      return [`〒${postal} 日本`, `${postal} 日本`];
+  function isHighWageOnly() {
+    if (typeof SearchHighWage !== 'undefined' && typeof SearchHighWage.isChecked === 'function') {
+      return Boolean(SearchHighWage.isChecked());
+    }
+    return false;
+  }
+
+  function matchesWageCondition(card, highWageSet) {
+    if (!card) return false;
+    if (typeof CartState !== 'undefined' && typeof CartState.shouldShowWage === 'function') {
+      if (!CartState.shouldShowWage()) return true;
     }
 
-    const queries = [];
-    const hasPref = /(都|道|府|県)/.test(cleaned);
-    const hasStationWord = /(駅|線|口)$/.test(cleaned);
-
-    if (cleaned === '大宮') {
-      queries.push('埼玉県さいたま市 大宮駅 日本', '京都府京都市 大宮駅 日本', '大宮駅 日本');
-      return queries;
+    if (isHighWageOnly() && highWageSet && highWageSet.size > 0) {
+      if (!card.baseKey || !highWageSet.has(card.baseKey)) return false;
     }
 
-    if (!hasPref) {
-      const selectedPrefs = Array.from((SearchFilter && SearchFilter.state && SearchFilter.state.selectedPrefs) || []);
-      if (selectedPrefs.length > 0) {
-        selectedPrefs.forEach(p => {
-          const suffix = p === '東京' ? '都' : (p === '大阪' || p === '京都' ? '府' : '県');
-          queries.push(`${p}${suffix} ${cleaned}${hasStationWord ? '' : '駅'} 日本`);
+    const minH = getMinHourlyThreshold();
+    if (minH > 0) {
+      const opts = Array.isArray(card.options) ? card.options : [];
+      const availHourly = [];
+      opts.forEach(o => {
+        if (!o || o.available === false) return;
+        [o.hourlyWage, o.maxHourly, o.minHourly].forEach(v => {
+          const n = Number(v);
+          if (!isNaN(n) && n > 0) availHourly.push(n);
         });
-      } else {
-        queries.push('埼玉県 ' + cleaned + (hasStationWord ? '' : '駅') + ' 日本');
-        queries.push('東京都 ' + cleaned + (hasStationWord ? '' : '駅') + ' 日本');
-      }
+      });
+      [card.maxHourlyWage, card.hourlyWage, card.minHourlyWage].forEach(v => {
+        const n = Number(v);
+        if (!isNaN(n) && n > 0) availHourly.push(n);
+      });
+      if (availHourly.length === 0) return false;
+      const topHourly = Math.max.apply(null, availHourly);
+      if (topHourly < minH) return false;
     }
 
-    queries.push(`${cleaned}${!hasStationWord && !hasPref ? '駅' : ''} 日本`);
-    queries.push(`${cleaned} 日本`);
-    return Array.from(new Set(queries));
+    return true;
   }
 
-  function haversineKm(lat1, lng1, lat2, lng2) {
-    const dLat = (lat2 - lat1) * Math.PI / 180;
-    const dLng = (lng2 - lng1) * Math.PI / 180;
-    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-              Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
-              Math.sin(dLng / 2) * Math.sin(dLng / 2);
-    return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  }
-
-  async function geocodeWithFallback(rawQuery) {
-    const candidates = buildLocationQueries(rawQuery);
-    let lastErr = null;
-
-    for (let i = 0; i < candidates.length; i++) {
-      const qStr = candidates[i];
-      try {
-        const res = await App.callServer(
-          'api_geocodeOrigin',
-          [App.state.sessionToken, App.state.clientToken, qStr],
-          '郵便番号・最寄駅から距離を計算しています...'
-        );
-        if (res && res.ok && res.origin && !isNaN(Number(res.origin.lat)) && !isNaN(Number(res.origin.lng))) {
-          return {
-            lat: Number(res.origin.lat),
-            lng: Number(res.origin.lng),
-            label: `${rawQuery}（${res.origin.label || qStr}）`
-          };
-        }
-        if (res && res.message) lastErr = new Error(res.message);
-      } catch (err) {
-        lastErr = err;
-      }
-    }
-    throw lastErr || new Error('位置情報を取得できませんでした。郵便番号または都道府県付きの駅名でお試しください。');
-  }
-
-  async function computeDistanceMap(queryText) {
-    const q = String(queryText || '').trim();
-    if (!q) {
-      throw new Error('郵便番号または最寄駅を入力してください');
-    }
-    const origin = await geocodeWithFallback(q);
-    const map = {};
-    (App.state.cards || []).forEach(c => {
-      if (!c || !c.baseKey) return;
-      const lat = Number(c.lat);
-      const lng = Number(c.lng);
-      if (!isNaN(lat) && !isNaN(lng) && (lat !== 0 || lng !== 0)) {
-        map[c.baseKey] = haversineKm(origin.lat, origin.lng, lat, lng);
-      }
-    });
-    return { map, label: origin.label };
-  }
-
-  function install() {
-    if (typeof SearchLocation !== 'undefined') {
-      SearchLocation.computeDistanceMap = computeDistanceMap;
-    }
-    const distInput = document.getElementById('originQueryInput');
-    if (distInput) {
-      distInput.placeholder = '郵便番号（例: 125-0061）または最寄駅（例: 埼玉 大宮駅）';
-    }
-  }
-
-  window.addEventListener('DOMContentLoaded', install);
-
-  return { computeDistanceMap, install };
+  return {
+    getMinHourlyThreshold,
+    isHighWageOnly,
+    matchesWageCondition
+  };
 })();
 </script>

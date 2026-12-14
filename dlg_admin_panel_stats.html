@@ -1,19 +1,21 @@
 <section id="panel-stats" style="display:none;">
   <div class="card">
     <div class="toolbar">
-      <strong class="card-title">年度別 × エリア別 実績ダッシュボード</strong>
-      <div class="btn-group">
-        <label for="dashFiscalYearSelect" class="lbl-bold">年度：</label>
-        <select id="dashFiscalYearSelect" onchange="AdminMailStats.renderStats()"></select>
+      <strong class="card-title">年度・期別 × エリア別 実績ダッシュボード</strong>
+      <div class="btn-group" id="periodHistoryTabs">
+        <button type="button" id="histTab-current" class="btn btn-confirm btn-xs" onclick="AdminMailStats.selectHistoryPeriod('')">現在期間</button>
+        <button type="button" id="histTab-2026H1" class="btn btn-xs" onclick="AdminMailStats.selectHistoryPeriod('2026年度上期')">2026年度上期</button>
+        <button type="button" id="histTab-2026H2" class="btn btn-xs" onclick="AdminMailStats.selectHistoryPeriod('2026年度下期')">2026年度下期</button>
       </div>
     </div>
     <div id="statsKpiGrid" class="dash-kpi-grid"></div>
+    <div id="historyPeriodBanner" class="mail-lock-note" style="display:none;"></div>
     <div class="grid-scroll" style="margin-bottom:14px;">
       <table class="shift-grid-tbl">
         <thead>
           <tr>
             <th>エリア</th>
-            <th>獲得時間数</th>
+            <th>先行応募獲得時間（合計）</th>
             <th>未確定数</th>
             <th>競合した時間</th>
             <th>案内人数</th>
