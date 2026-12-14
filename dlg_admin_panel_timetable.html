@@ -1,0 +1,112 @@
+<section id="doctorFocusCard" class="card" style="display:none;border-color:#1D4ED8;background:#F8FAFC;">
+  <div class="toolbar">
+    <strong class="card-title">先行応募者 専用ビュー（医師名ごとの応募枠状態・確定シフト）</strong>
+    <button type="button" class="btn btn-xs" onclick="AdminTimetable.closeDoctorFocusPanel()">✕ 応募一覧に戻る</button>
+  </div>
+  <div class="doc-focus-layout">
+    <div id="doctorChipsRow" class="doc-sidebar-list"></div>
+    <div id="doctorFocusDetail"></div>
+  </div>
+</section>
+
+<section id="panel-timetable">
+  <div class="card">
+    <div class="toolbar">
+      <div class="btn-group" id="regionGroupTabs">
+        <button type="button" id="regTab-ALL" class="btn btn-confirm btn-xs" onclick="AdminTimetable.selectRegionTab('')">すべて</button>
+        <button type="button" id="regTab-KANTO" class="btn btn-xs" onclick="AdminTimetable.selectRegionTab('関東')">関東</button>
+        <button type="button" id="regTab-KANSAI" class="btn btn-xs" onclick="AdminTimetable.selectRegionTab('関西')">関西</button>
+      </div>
+      <div class="btn-group">
+        <button type="button" class="btn btn-confirm" onclick="AdminTimetable.applyBulkStatus('確定')">✓ スポット選択を「確定」</button>
+        <button type="button" class="btn" onclick="AdminTimetable.applyBulkStatus('見送り')">スポット選択を「見送り」</button>
+        <button type="button" class="btn" onclick="AdminTimetable.applyBulkStatus('未処理')">「未処理」に戻す</button>
+      </div>
+    </div>
+
+    <div class="filter-bar">
+      <label for="docAreaFilter" class="lbl-bold">エリア：</label>
+      <select id="docAreaFilter" onchange="AdminTimetable.onAreaSelectChanged(this.value)">
+        <option value="">すべて</option>
+        <option value="関東">関東</option>
+        <option value="関西">関西</option>
+        <option value="東京">東京</option>
+        <option value="神奈川">神奈川</option>
+        <option value="千葉">千葉</option>
+        <option value="埼玉">埼玉</option>
+        <option value="大阪">大阪</option>
+      </select>
+      <label for="docMonthFilter" class="lbl-bold">月：</label>
+      <select id="docMonthFilter" onchange="AdminTimetable.render()">
+        <option value="">全月</option>
+      </select>
+      <label for="docMonthSortOrder" class="lbl-bold">月ソート：</label>
+      <select id="docMonthSortOrder" onchange="AdminTimetable.render()">
+        <option value="asc">月順（古い順）</option>
+        <option value="desc">月順（新しい順）</option>
+      </select>
+      <label for="docDoctorFilter" class="lbl-bold">医師名：</label>
+      <select id="docDoctorFilter" onchange="AdminTimetable.render()">
+        <option value="">すべて</option>
+      </select>
+      <label for="docStatusFilter" class="lbl-bold">状態：</label>
+      <select id="docStatusFilter" onchange="AdminTimetable.render()">
+        <option value="">すべて</option>
+        <option value="未処理">未処理</option>
+        <option value="overlap">競合あり</option>
+        <option value="確定">確定</option>
+        <option value="見送り">見送り</option>
+      </select>
+      <input id="docSearchInput" type="text" placeholder="拠点・日付で検索..." oninput="AdminTimetable.render()" style="min-width:150px;">
+    </div>
+
+    <div style="margin-bottom:16px;">
+      <div style="font-weight:800;font-size:12.5px;color:#1E3A8A;margin-bottom:6px;">
+        ① 毎週応募枠（別軸・参照用）
+      </div>
+      <div class="grid-scroll">
+        <table class="shift-grid-tbl">
+          <thead>
+            <tr>
+              <th>医師名</th>
+              <th>エリア</th>
+              <th>拠点（診療科）</th>
+              <th>対象期間・曜日</th>
+              <th>時間帯</th>
+              <th>枠数</th>
+              <th>担当</th>
+              <th>シフト確認</th>
+              <th>区分</th>
+            </tr>
+          </thead>
+          <tbody id="weeklyGridBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div>
+      <div style="font-weight:800;font-size:12.5px;color:#0F172A;margin-bottom:6px;">
+        ② スポット応募枠（承認対象）
+      </div>
+      <div class="grid-scroll">
+        <table class="shift-grid-tbl">
+          <thead>
+            <tr>
+              <th style="width:36px;"><input type="checkbox" id="globalSelectAllChk" onchange="AdminTimetable.toggleAllEntries(this.checked)"></th>
+              <th>医師名</th>
+              <th>エリア</th>
+              <th>拠点（診療科）</th>
+              <th>応募日</th>
+              <th>時間帯</th>
+              <th>状態</th>
+              <th>担当</th>
+              <th>シフト確認</th>
+              <th>採否操作</th>
+            </tr>
+          </thead>
+          <tbody id="entriesGridBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>

@@ -7,22 +7,25 @@ const SearchRoleUI = (() => {
     return Boolean(App.state && App.state.doctor && App.state.doctor.isFullTime);
   }
 
-  function isExistingWorker() {
-    if (typeof CartState !== 'undefined' && typeof CartState.isExistingWorker === 'function') {
-      return CartState.isExistingWorker();
-    }
+  function isPartTimeDoctor() {
     const doc = App.state && App.state.doctor;
-    if (doc && (doc.isFullTime || doc.isPartTime || doc.isExistingWorker)) return true;
-    const hasCommits = Boolean(App.state && App.state.myPage && Array.isArray(App.state.myPage.activeCommitments) && App.state.myPage.activeCommitments.length > 0);
-    const hasCart = Boolean(App.state && Array.isArray(App.state.cart) && App.state.cart.length > 0);
-    return hasCommits || hasCart;
+    const prof = App.state && App.state.doctorWorkdayProfile;
+    return Boolean(
+      (doc && (doc.isPartTime || doc.isRegularPartTime)) ||
+      (prof && prof.isPartTime)
+    );
+  }
+
+  // 常勤・定期非常勤のみ「勤務できる日から探す」を表示（スポット医師には表示しない）
+  function isExistingWorker() {
+    return isFullTimeDoctor() || isPartTimeDoctor();
   }
 
   function syncDoctorRoleUI(sfState) {
     const fullTime = isFullTimeDoctor();
     const existing = isExistingWorker();
 
-    // 1. 常勤・定期非常勤、または既に選択/応募枠がある医師のみ「勤務できる日から探す」を表示
+    // 1. 常勤・定期非常勤のみ「勤務できる日から探す」を表示
     const tabAvail = document.getElementById('finderTabAvailable');
     if (tabAvail) {
       tabAvail.style.display = existing ? 'inline-flex' : 'none';
@@ -140,6 +143,7 @@ const SearchRoleUI = (() => {
 
   return {
     isFullTimeDoctor,
+    isPartTimeDoctor,
     isExistingWorker,
     syncDoctorRoleUI,
     syncAvailableFilterControls,

@@ -14,18 +14,36 @@ const SearchWeekly = (() => {
       if (typeof CartView.saveDraftNow === 'function') CartView.saveDraftNow();
       if (typeof CartView.renderFloatingCart === 'function') CartView.renderFloatingCart();
     }
+    if (typeof SearchWeeklyConflict !== 'undefined') {
+      SearchWeeklyConflict.syncWeeklyDowChipsUI(sfState);
+    }
   }
 
   function restoreExcludedDate(sfState, ymd) {
     if (!ymd) return;
     sfState.excludedDates.delete(ymd);
+    if (typeof SearchWeeklyConflict !== 'undefined') {
+      SearchWeeklyConflict.syncWeeklyDowChipsUI(sfState);
+    }
   }
 
   function clearExcludedDates(sfState) {
     sfState.excludedDates.clear();
+    if (typeof SearchWeeklyConflict !== 'undefined') {
+      SearchWeeklyConflict.syncWeeklyDowChipsUI(sfState);
+    }
   }
 
   function selectActiveWeeklyDow(sfState, dowIdx) {
+    if (dowIdx !== null && dowIdx !== undefined && typeof SearchWeeklyConflict !== 'undefined') {
+      const conflicts = SearchWeeklyConflict.getConflictsForDow(sfState, Number(dowIdx));
+      if (conflicts.length > 0) {
+        if (sfState && sfState.selectedDows) sfState.selectedDows.delete(Number(dowIdx));
+        SearchWeeklyConflict.openModal(conflicts);
+        SearchWeeklyConflict.syncWeeklyDowChipsUI(sfState);
+        return;
+      }
+    }
     sfState.activeWeeklyDow = (dowIdx === null || dowIdx === undefined) ? null : Number(dowIdx);
     if (typeof SearchFilter !== 'undefined' && SearchFilter.PAGE_SIZE) {
       sfState.renderedLimit = SearchFilter.PAGE_SIZE;
@@ -34,6 +52,20 @@ const SearchWeekly = (() => {
 
   function selectAllWeeklyPeriodSlots(sfState) {
     if (!sfState || sfState.finderMode !== 'weekly') return 0;
+
+    // 選択中の曜日に物理的移動不可・重複日が含まれていれば専用モーダルでブロック案内
+    if (typeof SearchWeeklyConflict !== 'undefined' && sfState.selectedDows && sfState.selectedDows.size > 0) {
+      const allConflicts = [];
+      Array.from(sfState.selectedDows).forEach(d => {
+        SearchWeeklyConflict.getConflictsForDow(sfState, d).forEach(c => allConflicts.push(c));
+      });
+      if (allConflicts.length > 0) {
+        SearchWeeklyConflict.openModal(allConflicts);
+        SearchWeeklyConflict.syncWeeklyDowChipsUI(sfState);
+        return 0;
+      }
+    }
+
     sfState.searchExecuted = true;
     const rows = (typeof SearchFilter !== 'undefined' && typeof SearchFilter.getMatchingRows === 'function')
       ? SearchFilter.getMatchingRows({ ignoreWeeklyDowTab: true })
@@ -87,6 +119,10 @@ const SearchWeekly = (() => {
   }
 
   function syncWeeklySideAndStickyUI(sfState) {
+    if (typeof SearchWeeklyConflict !== 'undefined') {
+      SearchWeeklyConflict.syncWeeklyDowChipsUI(sfState);
+    }
+
     const sideHostId = 'weeklySideBulkBox';
     const floatHostId = 'weeklyStickyBulkBtn';
     let sideBox = document.getElementById(sideHostId);

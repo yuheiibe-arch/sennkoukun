@@ -1,0 +1,166 @@
+<script>
+const AdminMailActions = (() => {
+  const { data, esc, runServer } = AdminCore;
+  const setLoading = (f, m) => AdminCore.setLoading(f, m);
+  const showNotice = m => AdminCore.showNotice(m);
+  let pendingUnlockKey = '';
+
+  function openUnlockPopup(licOrName, docName) {
+    pendingUnlockKey = String(licOrName || '').trim();
+    const modal = document.getElementById('mailUnlockModal');
+    const msgEl = document.getElementById('mailUnlockMessage');
+    if (msgEl) {
+      const label = docName ? `${docName} 先生` : pendingUnlockKey;
+      msgEl.textContent = `${label} の送信済みロックを解除しますか？`;
+    }
+    if (modal) modal.classList.add('open');
+  }
+
+  function closeUnlockPopup() {
+    pendingUnlockKey = '';
+    const modal = document.getElementById('mailUnlockModal');
+    if (modal) modal.classList.remove('open');
+  }
+
+  function confirmUnlockDoctor() {
+    const key = pendingUnlockKey;
+    closeUnlockPopup();
+    if (!key) return;
+    AdminMailComposer.unlockDoctor(key);
+    showNotice('送信済みロックを解除しました。');
+  }
+
+  function notifyDoctorReviewedIfComplete(docName) {
+    if (!docName) return;
+    const cleanName = String(docName).trim();
+    const docEntries = (data.entries || []).filter(e => e && e.status !== '取り下げ' && String(e.name || '').trim() === cleanName);
+    const remainingForDoc = docEntries.filter(e => e.status === '未処理').length;
+    const remainingAll = (data.entries || []).filter(e => e && e.status === '未処理').length;
+    const noticeEl = document.getElementById('statusNotice');
+    if (!noticeEl) return;
+
+    if (remainingForDoc === 0 && docEntries.length > 0) {
+      noticeEl.style.display = 'block';
+      noticeEl.innerHTML = `<span>すべての ${esc(cleanName)} 先生の未処理を確定しました。</span> <button type="button" class="btn btn-success btn-xs" style="margin-left:8px;" onclick="AdminMailStats.jumpToDoctorMail('${esc(cleanName)}')">メール作成へ進む ▶</button>`;
+    } else if (remainingAll === 0 && (data.entries || []).length > 0) {
+      noticeEl.style.display = 'block';
+      noticeEl.innerHTML = '<span>すべての未処理を確定しました。</span> <button type="button" class="btn btn-success btn-xs" style="margin-left:8px;" onclick="AdminMailStats.jumpToDoctorMail(\'\')">メール作成へ進む ▶</button>';
+    }
+  }
+
+  function jumpToDoctorMail(docName) {
+    AdminMailStats.cacheEdit();
+    const doctors = AdminMailStats.getDoctorsList();
+    if (docName) {
+      const idx = doctors.findIndex(d => String(d.name || '').trim() === String(docName).trim());
+      if (idx !== -1) {
+        data.activeMailIdx = idx;
+        if (doctors[idx].licenseNo && AdminMailStats.isDoctorSendable(doctors[idx])) {
+          data.selectedLicenses.add(String(doctors[idx].licenseNo));
+        }
+      }
+    }
+    AdminCore.switchTab('mail');
+    AdminMailStats.renderMail();
+  }
+
+  function buildPayloadList(targets) {
+    return targets.map(d => ({
+      licenseNo: d.licenseNo,
+      name: d.name,
+      to: d.email,
+      staffName: data.selectedStaff || d.staffName || '',
+      subject: AdminMailStats.getMailSubject(),
+      body: data.mailEdits[String(d.licenseNo)] !== undefined
+        ? data.mailEdits[String(d.licenseNo)]
+        : AdminMailStats.buildDefaultMailBody(d)
+    }));
+  }
+
+  function validatePayloadList(list) {
+    const errors = [];
+    (list || []).forEach(item => {
+      if (!String(item.to || '').trim()) errors.push(`${item.name || item.licenseNo}: 宛先メールが空です`);
+      if (!String(item.subject || '').trim()) errors.push(`${item.name || item.licenseNo}: 件名が空です`);
+      if (!String(item.body || '').trim()) errors.push(`${item.name || item.licenseNo}: 本文が空です`);
+    });
+    return errors;
+  }
+
+  async function createDrafts() {
+    AdminMailStats.cacheEdit();
+    const targets = AdminMailStats.getDoctorsList().filter(d =>
+      data.selectedLicenses.has(String(d.licenseNo)) && AdminMailStats.isDoctorSendable(d)
+    );
+    if (targets.length === 0) { showNotice('下書きを作成する医師にチェックを入れてください。'); return; }
+    const payload = buildPayloadList(targets);
+    const valErrs = validatePayloadList(payload);
+    if (valErrs.length > 0) { showNotice('入力チェックエラー: ' + valErrs.join(' ／ ')); return; }
+
+    setLoading(true, `${targets.length} 名の下書きを作成しています...`);
+    try {
+      await runServer('admin_createMailDrafts', [payload], false);
+      showNotice(`${targets.length} 名の下書きを作成しました。`);
+      await AdminCore.load(data.selectedYmd, true);
+    } catch (err) {
+      showNotice('下書き作成エラー: ' + (err && err.message ? err.message : String(err)));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function sendSelected() {
+    AdminMailStats.cacheEdit();
+    const targets = AdminMailStats.getDoctorsList().filter(d =>
+      data.selectedLicenses.has(String(d.licenseNo)) && AdminMailStats.isDoctorSendable(d)
+    );
+    if (targets.length === 0) { showNotice('送信する医師にチェックを入れてください。'); return; }
+    const payload = buildPayloadList(targets);
+    const valErrs = validatePayloadList(payload);
+    if (valErrs.length > 0) { showNotice('入力チェックエラー: ' + valErrs.join(' ／ ')); return; }
+
+    const namesText = targets.map(d => `${d.name} 先生`).join('、');
+    if (!window.confirm(`${namesText}に送りますか？`)) {
+      showNotice('メール送信をキャンセルしました。');
+      return;
+    }
+
+    setLoading(true, '結果メールを送信しています...');
+    try {
+      const res = await runServer('admin_sendResultMails', [payload], false);
+      const now = new Date();
+      const ymdSlash = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')}`;
+      const targetLicSet = new Set(targets.map(t => String(t.licenseNo)));
+      (data.entries || []).forEach(e => {
+        if (e && e.status !== '取り下げ' && targetLicSet.has(String(e.licenseNo || e.name || '').trim())) {
+          e.mailStatus = '送信済';
+          if (!e.mailAt) e.mailAt = ymdSlash;
+        }
+      });
+      targets.forEach(t => {
+        t.lastSentAt = ymdSlash;
+        t.unsentCount = 0;
+        t.sentCount = (Number(t.confirmedCount || 0) + Number(t.rejectedCount || 0));
+        data.selectedLicenses.delete(String(t.licenseNo));
+      });
+
+      const failedCnt = (res && Array.isArray(res.failed)) ? res.failed.length : 0;
+      if (failedCnt > 0) {
+        showNotice(`送信完了（成功: ${targets.length - failedCnt}名 / 失敗: ${failedCnt}名）`);
+      } else {
+        showNotice(`${targets.length} 名へ結果メールを送信しました。`);
+      }
+      await AdminCore.load(data.selectedYmd, true);
+    } catch (err) {
+      showNotice('送信エラー: ' + (err && err.message ? err.message : String(err)));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return {
+    openUnlockPopup, closeUnlockPopup, confirmUnlockDoctor,
+    notifyDoctorReviewedIfComplete, jumpToDoctorMail, createDrafts, sendSelected
+  };
+})();
+</script>

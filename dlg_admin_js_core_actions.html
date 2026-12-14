@@ -1,0 +1,134 @@
+<script>
+const AdminCoreActions = (() => {
+  function setLoading(isLoading, msg) {
+    const ov = document.getElementById('adminLoadingOverlay');
+    const txt = document.getElementById('adminLoadingText');
+    if (!ov) return;
+    if (msg && txt) txt.textContent = msg;
+    ov.classList.toggle('open', Boolean(isLoading));
+  }
+
+  function showNotice(msg) {
+    const el = document.getElementById('statusNotice');
+    if (!el) return;
+    el.style.display = 'block';
+    el.textContent = msg;
+  }
+
+  function updateEntryKpis() {
+    const entries = AdminCore.data.entries || [];
+    const visible = entries.filter(e => e.status !== '取り下げ');
+    const active = visible.filter(e => e.status !== '見送り');
+    const uniqueApplicants = new Set(active.map(e => String(e.licenseNo || e.name || '').trim()).filter(Boolean));
+
+    const pendingRows = visible.filter(e => e.status === '未処理');
+    const pendingHours = pendingRows.reduce((s, e) => s + Number(e.hours || 0), 0);
+
+    const conflictRows = active.filter(e => e.hasOverlap);
+    const conflictHours = conflictRows.reduce((s, e) => s + Number(e.hours || 0), 0);
+
+    const confirmedRows = visible.filter(e => e.status === '確定');
+    const confirmedHours = confirmedRows.reduce((s, e) => s + Number(e.hours || 0), 0);
+
+    document.getElementById('kpiApplicantCount').textContent = `${uniqueApplicants.size} 名`;
+    document.getElementById('kpiApplicantSub').textContent = `応募明細 ${active.length} 件`;
+    document.getElementById('kpiPendingHours').textContent = `${pendingHours} 時間`;
+    document.getElementById('kpiPendingSub').textContent = `未処理 ${pendingRows.length} 件`;
+    document.getElementById('kpiConflictHours').textContent = `${conflictHours} 時間`;
+    document.getElementById('kpiConflictSub').textContent = `競合該当 ${conflictRows.length} 件`;
+    document.getElementById('kpiConfirmedHours').textContent = `${confirmedHours} 時間`;
+    document.getElementById('kpiConfirmedSub').textContent = `確定 ${confirmedRows.length} 件`;
+  }
+
+  function syncTopButtonsAndBadges() {
+    const subjPreview = document.getElementById('mailFixedSubjectPreview');
+    if (subjPreview) subjPreview.textContent = AdminCore.getFixedSubject();
+
+    const entries = AdminCore.data.entries || [];
+    const pendingCnt = entries.filter(e => e.status === '未処理').length;
+    const pBadge = document.getElementById('badgePendingCount');
+    if (pBadge) {
+      pBadge.textContent = `未処理 ${pendingCnt}件`;
+      pBadge.className = pendingCnt > 0 ? 'tab-cnt warn' : 'tab-cnt';
+    }
+
+    const readyDocs = Object.values(AdminCore.getDoctorReviewStatusMap()).filter(d => d.allReviewed);
+    const mBadge = document.getElementById('badgeMailCount');
+    if (mBadge) {
+      mBadge.textContent = `送信可 ${readyDocs.length}名`;
+      mBadge.className = readyDocs.length > 0 ? 'tab-cnt warn' : 'tab-cnt';
+    }
+  }
+
+  async function load(ymdOpt, skipOverlay) {
+    const cached = AdminCore.readSessionCache();
+    const hasCached = Boolean(cached && cached.res);
+
+    if (hasCached && !ymdOpt) {
+      AdminCore.applyPayloadToState(cached.res, cached.meta);
+      showNotice('キャッシュから即時表示しました。最新データを同期中...');
+    } else if (!skipOverlay) {
+      setLoading(true, '最新の応募・シフトデータを読み込んでいます...');
+    }
+
+    try {
+      const [res, meta] = await Promise.all([
+        AdminCore.runServer('admin_getWorkbenchPayload', [ymdOpt || ''], true),
+        AdminCore.runServer('admin_getDashboardMeta', [], true).catch(() => ({ accessOrderMap: {}, invitedCountsByYearArea: {} }))
+      ]);
+      AdminCore.writeSessionCache(res, meta);
+      AdminCore.applyPayloadToState(res, meta);
+      if (hasCached && !ymdOpt) showNotice('最新データに更新しました。');
+    } finally {
+      if (!skipOverlay) setLoading(false);
+    }
+  }
+
+  function switchTab(tab, opts) {
+    const keepFocus = Boolean(opts && opts.keepDoctorFocus);
+    const focusCard = document.getElementById('doctorFocusCard');
+    ['timetable', 'mail', 'stats'].forEach(t => {
+      document.getElementById('tab-' + t).classList.toggle('active', t === tab);
+      document.getElementById('panel-' + t).style.display = t === tab ? 'block' : 'none';
+    });
+    if (focusCard && (tab !== 'timetable' || !keepFocus)) focusCard.style.display = 'none';
+    if (tab === 'mail') AdminMailStats.renderMail();
+    if (tab === 'stats') AdminMailStats.renderStats();
+  }
+
+  async function saveDraft(silent) {
+    AdminMailStats.cacheEdit();
+    setLoading(true, '一時保存しています...');
+    try {
+      const res = await AdminCore.runServer('admin_saveWorkbenchDraft', [{
+        mailEdits: AdminCore.data.mailEdits,
+        selectedLicenses: Array.from(AdminCore.data.selectedLicenses),
+        selectedStaff: AdminCore.data.selectedStaff
+      }], true);
+      if (!silent) showNotice(`一時保存しました（${res.savedAt}）。`);
+    } finally { setLoading(false); }
+  }
+
+  async function openConfirmTransfer() {
+    setLoading(true, '先行応募確認表へ転記しています...');
+    try {
+      const res = await AdminCore.runServer('admin_transferToMatrix', [], true);
+      showNotice(`シート「${res.sheetName}」へ転記しました（対象 ${res.doctorCount} 名）。`);
+    } finally { setLoading(false); }
+  }
+
+  async function archiveBoard() {
+    setLoading(true, '保存シートを作成しています...');
+    try {
+      const res = await AdminCore.runServer('admin_archiveBoard', [], true);
+      showNotice(`保存シート「${res.archiveName}」（${res.rowCount} 件）を作成しました。`);
+    } finally { setLoading(false); }
+  }
+
+  window.addEventListener('DOMContentLoaded', () => load('', false));
+  return {
+    setLoading, showNotice, updateEntryKpis, syncTopButtonsAndBadges,
+    load, switchTab, saveDraft, openConfirmTransfer, archiveBoard
+  };
+})();
+</script>

@@ -1,0 +1,36 @@
+<div id="mailUnlockModal" class="pop-backdrop" onclick="if(event.target===this)AdminMailActions.closeUnlockPopup()">
+  <div class="pop-dialog" role="dialog" aria-modal="true" style="max-width:440px;">
+    <div class="pop-header">
+      <strong style="font-size:14px;">送信済みロック解除の確認</strong>
+      <button type="button" class="btn btn-light btn-xs" onclick="AdminMailActions.closeUnlockPopup()">✕</button>
+    </div>
+    <div class="pop-body">
+      <p id="mailUnlockMessage" style="margin:6px 0;font-size:13px;font-weight:700;color:#0F172A;">ロック解除しますか？</p>
+      <p style="margin:4px 0 0;font-size:11.5px;color:#64748B;">解除すると、再度メール送信の対象として選択できるようになります。</p>
+    </div>
+    <div class="pop-footer" style="justify-content:flex-end;">
+      <button type="button" class="btn" onclick="AdminMailActions.closeUnlockPopup()">キャンセル</button>
+      <button type="button" class="btn btn-confirm" onclick="AdminMailActions.confirmUnlockDoctor()">ロック解除する</button>
+    </div>
+  </div>
+</div>
+
+<div id="shiftPopupModal" class="pop-backdrop" onclick="if(event.target===this)AdminTimetablePopup.closeShiftPopup()">
+  <div class="pop-dialog" role="dialog" aria-modal="true">
+    <div class="pop-header">
+      <div>
+        <strong id="popShiftTitle" style="font-size:14px;">日別シフト配置確認</strong>
+        <span id="popShiftSub" style="margin-left:10px;font-size:12px;color:#CBD5E1;"></span>
+      </div>
+      <div class="btn-group">
+        <button type="button" class="btn btn-light btn-xs" onclick="AdminTimetablePopup.openNextPendingInPopup()">次の未処理へ ▶</button>
+        <button type="button" class="btn btn-light btn-xs" onclick="AdminTimetablePopup.closeShiftPopup()">✕ 閉じる</button>
+      </div>
+    </div>
+    <div id="popShiftBody" class="pop-body"></div>
+    <div class="pop-footer">
+      <div id="popTargetEntryInfo" style="font-weight:700;font-size:12.5px;"></div>
+      <div class="btn-group" id="popActionButtons"></div>
+    </div>
+  </div>
+</div>

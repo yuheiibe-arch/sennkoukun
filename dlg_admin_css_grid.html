@@ -1,0 +1,45 @@
+<style>
+  .grid-scroll {
+    overflow-x: auto;
+    border: 1.5px solid var(--grid-line-dark); border-radius: 6px; background: #FFFFFF;
+  }
+  table.shift-grid-tbl {
+    width: 100%; border-collapse: collapse; background: #FFFFFF;
+  }
+  table.shift-grid-tbl th, table.shift-grid-tbl td {
+    border: 1px solid var(--grid-line);
+    padding: 6px 8px; text-align: left; vertical-align: middle; font-size: 12px;
+  }
+  table.shift-grid-tbl thead th {
+    background: #E2E8F0; color: #0F172A; font-weight: 800;
+    border-bottom: 2px solid var(--grid-line-dark); white-space: nowrap;
+  }
+  table.shift-grid-tbl tbody tr:nth-child(even) td { background: #F8FAFC; }
+  table.shift-grid-tbl tbody tr:hover td { background: #EFF6FF; }
+  table.shift-grid-tbl tbody tr.is-conflict-row td { background: #FFFBEB; }
+
+  .st-pill { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 800; }
+  .st-未処理 { background: #FEF3C7; color: #92400E; border: 1px solid #D97706; }
+  .st-確定 { background: #FFE4E6; color: #9F1239; border: 1px solid #BE123C; }
+  .st-見送り { background: #F1F5F9; color: #475569; border: 1px solid #94A3B8; }
+  .conflict-tag {
+    display: inline-block; padding: 1px 6px; border-radius: 4px;
+    background: #FFE4E6; color: #9F1239; border: 1px solid #FB7185; font-size: 10.5px; font-weight: 800; margin-left: 4px;
+  }
+
+  .mail-lock-note {
+    background: #F8FAFC; border: 1px solid var(--grid-line-dark); border-radius: 6px;
+    padding: 8px 12px; font-size: 12px; color: #1E293B; margin-bottom: 10px;
+  }
+  .mail-split { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; }
+  @media (max-width: 960px) { .mail-split { grid-template-columns: 1fr; } }
+  .mail-editor label { display: block; font-weight: 700; margin: 8px 0 3px; color: #1E293B; }
+  .mail-editor input[type="text"], .mail-editor textarea { width: 100%; }
+  .mail-editor input[readonly] { background: #F1F5F9; color: #0F172A; font-weight: 700; }
+  .mail-editor textarea { min-height: 250px; line-height: 1.6; }
+
+  .dash-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .dash-kpi-box { background: #F8FAFC; border: 1px solid var(--grid-line); border-left: 4px solid #1D4ED8; border-radius: 8px; padding: 10px 14px; }
+  .dash-kpi-label { font-size: 11.5px; color: var(--text-sub); font-weight: 700; }
+  .dash-kpi-val { font-size: 20px; font-weight: 800; color: #0F172A; margin-top: 2px; }
+</style>

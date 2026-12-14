@@ -1,0 +1,232 @@
+<script>
+const AdminTimetablePopup = (() => {
+  const {
+    data, esc, resolveAreaLabel, compareRowsByAreaAndAccess,
+    getWeeklyGroupEntries, formatWeeklyMailBlock, runServer
+  } = AdminCore;
+  let activePopupEntryId = '';
+  let showAllBasesInPopup = false;
+
+  function isActiveEntry(entryId) {
+    return activePopupEntryId !== '' && activePopupEntryId === String(entryId);
+  }
+
+  function findNextPendingEntryId(currentId, currentYmd) {
+    const pendingList = (data.entries || [])
+      .filter(e => e && e.status === '未処理' && String(e.entryId) !== String(currentId || ''))
+      .slice()
+      .sort((a, b) => {
+        const diffOtherDayA = a.ymd !== currentYmd ? 0 : 1;
+        const diffOtherDayB = b.ymd !== currentYmd ? 0 : 1;
+        if (diffOtherDayA !== diffOtherDayB) return diffOtherDayA - diffOtherDayB;
+        if (a.ymd !== b.ymd) return a.ymd < b.ymd ? -1 : 1;
+        return compareRowsByAreaAndAccess(a, b);
+      });
+    return pendingList.length > 0 ? String(pendingList[0].entryId) : '';
+  }
+
+  async function openNextPendingInPopup() {
+    const cur = (data.entries || []).find(e => String(e.entryId) === String(activePopupEntryId));
+    const nextId = findNextPendingEntryId(activePopupEntryId, cur ? cur.ymd : '');
+    if (nextId) await openShiftPopup(nextId);
+    else closeShiftPopup();
+  }
+
+  function getFallbackTimetableList(cacheMap) {
+    if (Array.isArray(data.timetable) && data.timetable.length > 0) return data.timetable;
+    const keys = Object.keys(cacheMap || {});
+    for (let i = 0; i < keys.length; i++) {
+      const arr = cacheMap[keys[i]];
+      if (Array.isArray(arr) && arr.length > 0) return arr;
+    }
+    return [];
+  }
+
+  function renderPopupBoardHtml(entry, ttList) {
+    const hours = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
+    const targetBase = String(entry.base || '').trim();
+    const targetDept = String(entry.dept || '').trim();
+
+    const matchedBases = (ttList || []).filter(b => {
+      const disp = String(b.displayName || b.canonical || '');
+      const sameName = targetBase && disp.indexOf(targetBase) !== -1;
+      const sameDept = !targetDept || String(b.dept || '') === targetDept;
+      return sameName && sameDept;
+    });
+    const fallbackMatched = matchedBases.length > 0
+      ? matchedBases
+      : (ttList || []).filter(b => targetBase && String(b.displayName || b.canonical || '').indexOf(targetBase) !== -1);
+
+    const otherBases = (ttList || [])
+      .filter(b => !fallbackMatched.some(m => m.baseKey === b.baseKey))
+      .slice()
+      .sort(compareRowsByAreaAndAccess);
+
+    const rowsToRender = showAllBasesInPopup
+      ? fallbackMatched.concat(otherBases)
+      : (fallbackMatched.length > 0 ? fallbackMatched : otherBases.slice(0, 3));
+
+    const weeklyGroup = getWeeklyGroupEntries(entry);
+    const weeklyBoxHtml = weeklyGroup.length >= 2
+      ? `<div style="margin-bottom:6px;padding:7px 10px;border:1.5px solid #3B82F6;background:#EFF6FF;border-radius:6px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+            <strong style="font-size:12px;color:#1E3A8A;">毎週申請グループ（${weeklyGroup.length}枠）：${esc(formatWeeklyMailBlock(weeklyGroup).replace(/\n/g, ' / '))}</strong>
+            <button type="button" class="btn btn-confirm btn-xs" onclick="AdminTimetable.decideWeeklyGroup('${esc(entry.entryId)}', '確定')">✓ この毎週分（${weeklyGroup.length}件）を一気に確定</button>
+          </div>
+          <div style="font-size:11px;color:#1E40AF;">対象日：${weeklyGroup.map(g => `${esc(g.ymd)}（${esc(g.status)}）`).join('、')}</div>
+        </div>`
+      : '';
+
+    const sameSlotApps = (data.entries || []).filter(x =>
+      x.status !== '取り下げ' && x.ymd === entry.ymd && x.base === entry.base && (!entry.dept || x.dept === entry.dept)
+    );
+
+    const conflictBoxHtml = sameSlotApps.length > 0
+      ? `<div style="margin-bottom:6px;padding:6px 10px;border:1px solid #F59E0B;background:#FFFBEB;border-radius:6px;">
+          <div style="font-weight:800;font-size:12px;margin-bottom:2px;">${esc(entry.base)}（${esc(entry.ymd)}）の応募（${sameSlotApps.length}件）</div>
+          ${sameSlotApps.map(sa => `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:2px 0;border-top:1px dashed #FDE68A;">
+              <div style="font-size:12px;">
+                <span class="st-pill st-${esc(sa.status)}">${esc(sa.status)}</span>
+                <strong>${esc(sa.name)} 先生</strong> ${sa.startHour}:00〜${sa.endHour}:00（${sa.hours}h）
+              </div>
+              <div class="btn-group">
+                <button type="button" class="btn btn-confirm btn-xs" onclick="AdminTimetable.decideSingleEntry('${esc(sa.entryId)}', '確定')">確定</button>
+                <button type="button" class="btn btn-xs" onclick="AdminTimetable.decideSingleEntry('${esc(sa.entryId)}', '見送り')">見送り</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>`
+      : '';
+
+    const boardRowsHtml = rowsToRender.map(b => {
+      const staffAll = [].concat(b.slot1 || [], b.slot2 || []);
+      const appsAll = (b.applications || []).filter(a => a.status !== '取り下げ');
+      const areaLabel = resolveAreaLabel(b.pref || b.area, b.displayName);
+      const isFocusBase = fallbackMatched.some(m => m.baseKey === b.baseKey);
+
+      const hourCells = hours.map(h => {
+        if (h >= (b.closeHour || 21)) return '<td style="background:#F8FAFC;color:#94A3B8;">—</td>';
+        if (h === 13 || h === 14) return '<td style="background:#F1F5F9;color:#64748B;">休</td>';
+        const sHit = staffAll.filter(s => h >= s.startHour && h < s.endHour);
+        const aHit = appsAll.filter(a => h >= a.startHour && h < a.endHour);
+        let cell = '';
+        aHit.forEach(a => {
+          const cls = a.status === '確定' ? 'chip-conf-box' : 'chip-app-box';
+          cell += `<span class="${cls}" title="${esc(a.doctorName)}（${esc(a.status)}）">${esc(a.doctorName)}</span>`;
+        });
+        sHit.forEach(s => {
+          cell += `<span class="chip-staff-box" title="${esc(s.doctorName)}">${esc(s.doctorName)}</span>`;
+        });
+        return `<td>${cell}</td>`;
+      }).join('');
+
+      return `<tr style="${isFocusBase ? 'background:#F0F9FF;' : ''}">
+        <td class="col-left" style="width:52px;">${esc(areaLabel)}</td>
+        <td class="col-left" style="width:140px;">${esc(b.displayName)}</td>
+        <td class="col-left" style="width:76px;text-align:center;">9〜${b.closeHour || 21}時</td>
+        ${hourCells}
+      </tr>`;
+    }).join('');
+
+    const toggleBtnLabel = showAllBasesInPopup ? '対象拠点のみに絞る' : `他拠点も表示（全${(ttList || []).length}拠点）`;
+
+    return `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
+        <span style="font-weight:800;color:#0F172A;">表示中：${showAllBasesInPopup ? '全拠点' : `${esc(entry.base)} 優先表示`}</span>
+        <button type="button" class="btn btn-xs" onclick="AdminTimetablePopup.togglePopupAllBases('${esc(entry.entryId)}')">${toggleBtnLabel}</button>
+      </div>
+      ${weeklyBoxHtml}
+      ${conflictBoxHtml}
+      <table class="day-board-tbl"><thead><tr>
+        <th style="width:52px;">エリア</th><th style="width:140px;">クリニック・科</th><th style="width:76px;">開院</th>
+        ${hours.map(h => `<th>${String(h).padStart(2, '0')}</th>`).join('')}
+      </tr></thead><tbody>${boardRowsHtml}</tbody></table>`;
+  }
+
+  async function togglePopupAllBases(entryId) {
+    showAllBasesInPopup = !showAllBasesInPopup;
+    await openShiftPopup(entryId);
+  }
+
+  async function openShiftPopup(entryId) {
+    const entry = (data.entries || []).find(e => String(e.entryId) === String(entryId));
+    if (!entry) return;
+    if (activePopupEntryId !== String(entryId)) showAllBasesInPopup = false;
+    activePopupEntryId = String(entryId);
+
+    const modal = document.getElementById('shiftPopupModal');
+    const body = document.getElementById('popShiftBody');
+    if (!modal || !body) return;
+    modal.classList.add('open');
+
+    const weeklyGroup = getWeeklyGroupEntries(entry);
+    const titleEl = document.getElementById('popShiftTitle');
+    const subEl = document.getElementById('popShiftSub');
+    const infoEl = document.getElementById('popTargetEntryInfo');
+    const actEl = document.getElementById('popActionButtons');
+
+    if (titleEl) titleEl.textContent = `${entry.ymd}（${entry.dowJa}）${entry.base} シフト配置`;
+    if (subEl) subEl.textContent = `${entry.name} 先生 ／ ${entry.startHour}:00〜${entry.endHour}:00`;
+    if (infoEl) {
+      infoEl.innerHTML =
+        `<span class="st-pill st-${esc(entry.status)}">${esc(entry.status)}</span> ` +
+        `<strong>${esc(entry.name)} 先生</strong> — ${esc(entry.ymd)}（${esc(entry.dowJa)}） ${esc(entry.base)} ${entry.startHour}:00〜${entry.endHour}:00（${entry.hours}h） ／ 担当：<strong>${esc(data.selectedStaff || '—')}</strong>`;
+    }
+    if (actEl) {
+      const weeklyBtnHtml = weeklyGroup.length >= 2
+        ? `<button type="button" class="btn btn-confirm" onclick="AdminTimetable.decideWeeklyGroup('${esc(entry.entryId)}', '確定')">✓ 毎週分（${weeklyGroup.length}件）を一括確定</button>`
+        : '';
+      actEl.innerHTML = `
+        ${weeklyBtnHtml}
+        <button type="button" class="btn btn-confirm" onclick="AdminTimetable.decideSingleEntry('${esc(entry.entryId)}', '確定')">✓ 確定して次へ</button>
+        <button type="button" class="btn" onclick="AdminTimetable.decideSingleEntry('${esc(entry.entryId)}', '見送り')">見送りにして次へ</button>
+        <button type="button" class="btn" onclick="AdminTimetablePopup.closeShiftPopup()">閉じる</button>`;
+    }
+
+    const cacheMap = AdminTimetable.timetableCacheByYmd;
+    const inflightMap = AdminTimetable.inflightByYmd;
+
+    if (Array.isArray(cacheMap[entry.ymd]) && cacheMap[entry.ymd].length > 0) {
+      body.innerHTML = renderPopupBoardHtml(entry, cacheMap[entry.ymd]);
+      return;
+    }
+    if (data.selectedYmd === entry.ymd && Array.isArray(data.timetable) && data.timetable.length > 0) {
+      cacheMap[entry.ymd] = data.timetable;
+      body.innerHTML = renderPopupBoardHtml(entry, data.timetable);
+      return;
+    }
+
+    const immediateFallback = getFallbackTimetableList(cacheMap);
+    body.innerHTML = immediateFallback.length > 0
+      ? renderPopupBoardHtml(entry, immediateFallback)
+      : '<div style="padding:12px;font-weight:700;">シフト配置を取得中...</div>';
+
+    try {
+      const promise = inflightMap[entry.ymd]
+        ? inflightMap[entry.ymd].then(() => ({ timetable: cacheMap[entry.ymd] }))
+        : runServer('admin_getDayTimetable', [entry.ymd], true);
+      const res = await promise;
+      let ttList = (res && Array.isArray(res.timetable) && res.timetable.length > 0)
+        ? res.timetable
+        : (cacheMap[entry.ymd] || []);
+      if (ttList.length > 0) cacheMap[entry.ymd] = ttList;
+      else ttList = getFallbackTimetableList(cacheMap);
+      if (activePopupEntryId === String(entryId)) body.innerHTML = renderPopupBoardHtml(entry, ttList);
+    } catch (e) {
+      if (activePopupEntryId === String(entryId)) {
+        body.innerHTML = renderPopupBoardHtml(entry, getFallbackTimetableList(cacheMap));
+      }
+    }
+  }
+
+  function closeShiftPopup() {
+    activePopupEntryId = '';
+    showAllBasesInPopup = false;
+    const modal = document.getElementById('shiftPopupModal');
+    if (modal) modal.classList.remove('open');
+  }
+
+  return { isActiveEntry, findNextPendingEntryId, openNextPendingInPopup, togglePopupAllBases, openShiftPopup, closeShiftPopup };
+})();
+</script>

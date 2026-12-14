@@ -1,0 +1,47 @@
+<section id="panel-mail" style="display:none;">
+  <div class="card">
+    <div class="mail-lock-note">
+      <strong>送信条件：</strong>応募の全件について採否（確定／見送り）が終わった医師のみ送信対象にできます。<br>
+      <strong>送り主（担当）：</strong><span id="mailSenderDisplay">担当者シート連動</span> ／
+      <strong>件名（固定）：</strong><span id="mailFixedSubjectPreview">〇〇年度先行応募のご案内について</span> ／
+      <strong>CC：</strong><code>doctor-support@caps365.jp</code>
+    </div>
+
+    <div class="toolbar">
+      <div class="btn-group">
+        <label for="adminStaffSelect" class="lbl-bold">担当（送り主）：</label>
+        <select id="adminStaffSelect" onchange="AdminMailStats.onMailStaffChanged(this.value)"></select>
+        <button type="button" class="btn" onclick="AdminMailStats.createDrafts()">① 下書きを一括作成</button>
+      </div>
+      <button type="button" class="btn btn-success" onclick="AdminMailStats.sendSelected()">② 確認完了医師へ一括送信</button>
+    </div>
+
+    <div class="mail-split">
+      <div class="grid-scroll">
+        <table class="shift-grid-tbl">
+          <thead>
+            <tr>
+              <th style="width:36px;"><input type="checkbox" id="mailSelectAllChk" onchange="AdminMailStats.toggleSelectAllMail(this.checked)"></th>
+              <th>医師名</th><th>担当</th><th>審査完了</th><th>採用／見送り</th><th>下書き</th>
+            </tr>
+          </thead>
+          <tbody id="mailDoctorTableBody"></tbody>
+        </table>
+      </div>
+      <div class="mail-editor">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+          <span style="font-weight:800;font-size:13px;">メール内容確認</span>
+          <div id="mailTargetTabs" class="btn-group"></div>
+        </div>
+        <label>宛先（To）</label>
+        <input id="mailToInput" type="text" readonly>
+        <label>CC（固定）</label>
+        <input id="mailCcInput" type="text" readonly value="doctor-support@caps365.jp">
+        <label>件名（固定）</label>
+        <input id="mailSubjectInput" type="text" readonly>
+        <label for="mailBodyInput">本文</label>
+        <textarea id="mailBodyInput" oninput="AdminMailStats.cacheEdit()"></textarea>
+      </div>
+    </div>
+  </div>
+</section>

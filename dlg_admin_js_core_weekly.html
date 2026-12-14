@@ -1,0 +1,89 @@
+<script>
+const AdminCoreWeekly = (() => {
+  function getDowJaFromEntry(entry) {
+    if (entry && entry.dowJa) return String(entry.dowJa).replace(/曜日$/, '');
+    if (!entry || !entry.ymd) return '';
+    const parts = String(entry.ymd).split('-').map(Number);
+    if (parts.length !== 3) return '';
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    return ['日', '月', '火', '水', '木', '金', '土'][d.getDay()] || '';
+  }
+
+  function formatHourRangeSlash(startHour, endHour) {
+    const s = `${String(Number(startHour || 0)).padStart(2, '0')}:00`;
+    const e = `${String(Number(endHour || 0)).padStart(2, '0')}:00`;
+    return `${s}～${e}`;
+  }
+
+  function formatSlashYmd(ymd) {
+    return String(ymd || '').replace(/-/g, '/');
+  }
+
+  function getWeeklyGroupEntries(targetEntry) {
+    if (!targetEntry) return [];
+    const dow = getDowJaFromEntry(targetEntry);
+    const matches = (AdminCore.data.entries || []).filter(e => {
+      if (!e || e.status === '取り下げ') return false;
+      const sameDoc = String(e.licenseNo || e.name || '').trim() === String(targetEntry.licenseNo || targetEntry.name || '').trim();
+      const sameBase = String(e.base || '').trim() === String(targetEntry.base || '').trim();
+      const sameDept = !targetEntry.dept || !e.dept || String(e.dept).trim() === String(targetEntry.dept).trim();
+      const sameDow = dow && getDowJaFromEntry(e) === dow;
+      const sameTime = Number(e.startHour) === Number(targetEntry.startHour) && Number(e.endHour) === Number(targetEntry.endHour);
+      return sameDoc && sameBase && sameDept && sameDow && sameTime;
+    });
+
+    matches.sort((a, b) => (a.ymd < b.ymd ? -1 : (a.ymd > b.ymd ? 1 : 0)));
+    const isExplicitWeekly = Boolean(
+      targetEntry.isWeekly || targetEntry.recurrence === 'weekly' || String(targetEntry.pattern || '').indexOf('毎週') !== -1
+    );
+    return (matches.length >= 2 || isExplicitWeekly) ? matches : [];
+  }
+
+  function formatWeeklyMailBlock(groupEntries) {
+    if (!Array.isArray(groupEntries) || groupEntries.length === 0) return '';
+    const first = groupEntries[0];
+    const last = groupEntries[groupEntries.length - 1];
+    const period = AdminCore.data.period;
+    const startStr = formatSlashYmd(period && period.startYmd ? period.startYmd : first.ymd);
+    const endStr = formatSlashYmd(period && period.endYmd ? period.endYmd : last.ymd);
+    const dowShort = getDowJaFromEntry(first);
+    const dowLabel = dowShort ? `毎週${dowShort}曜日` : '毎週';
+    const timeLabel = formatHourRangeSlash(first.startHour, first.endHour);
+    return `${startStr}～${endStr}\n【${first.base}】 ${dowLabel}：${timeLabel}`;
+  }
+
+  function getDoctorReviewStatusMap() {
+    const map = {};
+    (AdminCore.data.entries || []).forEach(e => {
+      if (!e || e.status === '取り下げ') return;
+      const lic = String(e.licenseNo || e.name || '').trim();
+      if (!lic) return;
+      if (!map[lic]) {
+        map[lic] = {
+          licenseNo: e.licenseNo || lic,
+          name: e.name || lic,
+          totalActive: 0,
+          pendingCount: 0,
+          confirmedCount: 0,
+          rejectedCount: 0,
+          allReviewed: true
+        };
+      }
+      const st = map[lic];
+      st.totalActive += 1;
+      if (e.status === '未処理') st.pendingCount += 1;
+      else if (e.status === '確定') st.confirmedCount += 1;
+      else if (e.status === '見送り') st.rejectedCount += 1;
+    });
+    Object.keys(map).forEach(lic => {
+      map[lic].allReviewed = map[lic].totalActive > 0 && map[lic].pendingCount === 0;
+    });
+    return map;
+  }
+
+  return {
+    getDowJaFromEntry, formatHourRangeSlash, formatSlashYmd,
+    getWeeklyGroupEntries, formatWeeklyMailBlock, getDoctorReviewStatusMap
+  };
+})();
+</script>

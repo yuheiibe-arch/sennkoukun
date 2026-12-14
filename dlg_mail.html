@@ -5,6 +5,7 @@
   <style>
     body { font-family: 'Segoe UI', 'Hiragino Sans', Meiryo, sans-serif; margin: 0; padding: 16px; color: #202124; background: #F8FAFC; font-size: 13px; }
     .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #fff; padding: 12px 16px; border-radius: 8px; border: 1px solid #DADCE0; margin-bottom: 12px; }
+    .mail-meta-bar { display: flex; flex-wrap: wrap; gap: 16px; background: #F1F5F9; padding: 8px 14px; border-radius: 8px; border: 1px solid #CBD5E1; margin-bottom: 12px; font-size: 12px; }
     select, button { font-size: 13px; padding: 7px 14px; border-radius: 6px; }
     select { border: 1px solid #DADCE0; }
     .btn { border: none; cursor: pointer; font-weight: 600; }
@@ -36,6 +37,11 @@
     </div>
   </div>
 
+  <div class="mail-meta-bar">
+    <div><strong>固定件名：</strong><span id="fixedSubjectLabel">〇〇年度先行応募のご案内について</span></div>
+    <div><strong>CC（固定）：</strong><span id="fixedCcLabel">doctor-support@caps365.jp</span></div>
+  </div>
+
   <div id="listArea">読み込み中...</div>
   <div id="previewArea" class="preview-box" style="display:none;"></div>
 
@@ -45,7 +51,34 @@
   </div>
 
   <script>
+    const FIXED_CC = 'doctor-support@caps365.jp';
     let currentData = null;
+
+    function resolveFiscalYear(res) {
+      if (res && res.period && res.period.fiscalYear) {
+        return Number(res.period.fiscalYear);
+      }
+      if (res && res.fiscalYear) {
+        return Number(res.fiscalYear);
+      }
+      const m = String((res && res.period && res.period.periodLabel) || '').match(/(\d{4})\s*年度/);
+      if (m) return Number(m[1]);
+      const now = new Date();
+      const y = now.getFullYear();
+      const mo = now.getMonth() + 1;
+      return mo >= 4 ? y : y - 1;
+    }
+
+    function getFixedSubject(res) {
+      const fy = resolveFiscalYear(res || currentData);
+      return `${fy}年度先行応募のご案内について`;
+    }
+
+    function formatBodyWithCc(rawBody) {
+      const text = String(rawBody || '');
+      if (text.indexOf(FIXED_CC) !== -1) return text;
+      return `CC: ${FIXED_CC}\n----------------------------------------\n${text}`;
+    }
 
     function init() {
       google.script.run.withSuccessHandler(renderData).withFailureHandler(showErr).dlg_getMailTargets('');
@@ -59,9 +92,13 @@
 
     function renderData(res) {
       currentData = res;
+      const fixedSubject = getFixedSubject(res);
+      document.getElementById('fixedSubjectLabel').textContent = fixedSubject;
+      document.getElementById('fixedCcLabel').textContent = FIXED_CC;
+
       const sel = document.getElementById('staffSelect');
       sel.innerHTML = '';
-      res.staffList.forEach(name => {
+      (res.staffList || []).forEach(name => {
         const opt = document.createElement('option');
         opt.value = name;
         opt.textContent = name;
@@ -72,7 +109,7 @@
       const warn = document.getElementById('warnBox');
       if (!res.relayConfigured) {
         warn.style.display = 'block';
-        warn.textContent = '⚠️ 設定シートの「URL_CAPSメール送信API」またはメニュー「メール連携の秘密鍵設定」が未完了のため、通信前に設定してください（プレビュー確認は可能です）。';
+        warn.textContent = '⚠️ 設定シートの「URL_CAPSメール送信API」またはメール送信連携の設定が未完了のため、通信前に設定してください（プレビュー確認は可能です）。';
       } else {
         warn.style.display = 'none';
       }
@@ -88,12 +125,13 @@
       document.getElementById('btnDraft').disabled = !res.relayConfigured;
       document.getElementById('btnSend').disabled = !(res.relayConfigured && allDrafted);
 
-      let html = '<table><thead><tr><th>医師名</th><th>宛先 (To)</th><th>採用</th><th>見送り</th><th>下書き状態</th><th>本文確認</th></tr></thead><tbody>';
+      let html = '<table><thead><tr><th>医師名</th><th>宛先 (To)</th><th>CC</th><th>採用</th><th>見送り</th><th>下書き状態</th><th>本文確認</th></tr></thead><tbody>';
       res.packages.forEach((p, idx) => {
         const st = p.existingDraftId ? '<span class="badge-ok">下書き作成済</span>' : '未作成';
         html += `<tr>
           <td>${esc(p.name)} 先生</td>
           <td>${esc(p.to || '⚠️未登録')}</td>
+          <td>${esc(FIXED_CC)}</td>
           <td>${p.adoptedCount} 件</td>
           <td>${p.rejectedCount} 件</td>
           <td>${st}</td>
@@ -108,29 +146,32 @@
     function showPreview(idx) {
       if (!currentData || !currentData.packages[idx]) return;
       const p = currentData.packages[idx];
+      const fixedSubject = getFixedSubject(currentData);
       const box = document.getElementById('previewArea');
       box.style.display = 'block';
-      box.textContent = `【宛先】 ${p.to}\n【件名】 ${p.subject}\n----------------------------------------\n${p.body}`;
+      box.textContent = `【宛先】 ${p.to}\n【CC】 ${FIXED_CC}\n【件名】 ${fixedSubject}\n----------------------------------------\n${formatBodyWithCc(p.body)}`;
     }
 
     function createDrafts() {
       const staff = document.getElementById('staffSelect').value;
+      const fixedSubject = getFixedSubject(currentData);
       document.getElementById('btnDraft').disabled = true;
-      showStatus('doctor-support@caps365.jp のGmailに下書きを作成しています...');
+      showStatus(`${FIXED_CC} をCCに設定し、件名「${fixedSubject}」でGmail下書きを作成しています...`);
       google.script.run.withSuccessHandler(res => {
-        showStatus(`✅ ${res.count} 名分のGmail下書きを作成しました。内容を確認し、問題なければ「② 確認して一括送信する」を押してください。`);
+        showStatus(`✅ ${res.count} 名分のGmail下書きを作成しました（CC: ${FIXED_CC}）。内容を確認し、問題なければ「② 確認して一括送信する」を押してください。`);
         reloadTargets();
       }).withFailureHandler(showErr).dlg_createDrafts(staff);
     }
 
     function confirmAndSend() {
       const cnt = currentData ? currentData.packages.length : 0;
-      if (!confirm(`下書き作成済みの ${cnt} 名へ doctor-support@caps365.jp から結果メールを一括送信します。\n（送信すると医師のマイページにも確定・お見送り結果が公開されます）\n\n送信してよろしいですか？`)) return;
+      const fixedSubject = getFixedSubject(currentData);
+      if (!confirm(`下書き作成済みの ${cnt} 名へ結果メールを一括送信します。\n件名：${fixedSubject}\nCC：${FIXED_CC}\n\n送信してよろしいですか？`)) return;
       const staff = document.getElementById('staffSelect').value;
       document.getElementById('btnSend').disabled = true;
       showStatus('結果メールを送信中です...');
       google.script.run.withSuccessHandler(res => {
-        showStatus(`✅ ${res.sentMailCount} 通の結果メールを送信しました（対象 ${res.updatedEntryCount} 枠を送信済に更新）。`);
+        showStatus(`✅ ${res.sentMailCount} 通の結果メールを送信しました（CC: ${FIXED_CC} ／ 対象 ${res.updatedEntryCount} 枠を送信済に更新）。`);
         reloadTargets();
       }).withFailureHandler(showErr).dlg_sendDrafts(staff);
     }

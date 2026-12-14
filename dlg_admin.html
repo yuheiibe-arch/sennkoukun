@@ -12,15 +12,13 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="topbar-brand">
-      <span class="topbar-badge">LINE WORKS STYLE</span>
-      <div>
-        <div class="topbar-title">先行応募 管理者ワークベンチ（医師軸）</div>
-        <div id="wbPeriodLabel" class="topbar-sub">対象期間を読み込み中...</div>
-      </div>
+    <div>
+      <div class="topbar-title">先行応募 管理者ワークベンチ</div>
+      <div id="wbPeriodLabel" class="topbar-sub">対象期間を読み込み中...</div>
     </div>
     <div class="btn-group">
-      <a id="openFullWebBtn" class="btn btn-ext" href="#" target="_blank" rel="noopener" style="display:none;">↗ 別タブ（全画面）</a>
+      <label for="globalStaffSelect" class="lbl-bold" style="color:#FFFFFF;">担当：</label>
+      <select id="globalStaffSelect" onchange="AdminCore.onStaffChanged(this.value)"></select>
       <button type="button" class="btn btn-light" onclick="AdminCore.load(AdminCore.data.selectedYmd)">↻ 更新</button>
       <button type="button" class="btn btn-light" onclick="AdminCore.saveDraft(false)">一時保存</button>
       <button type="button" class="btn btn-light" onclick="AdminCore.openConfirmTransfer()">確認表へ転記</button>
@@ -28,202 +26,66 @@
     </div>
   </header>
 
-  <div id="adminLoadingBar" class="loading-strip">
-    <span class="spin-ring"></span>
-    <span id="adminLoadingText">データを読み込んでいます...</span>
+  <div id="adminLoadingOverlay" class="full-loading-overlay">
+    <div class="big-spinner"></div>
+    <div id="adminLoadingText" class="full-loading-text">データを読み込んでいます...</div>
   </div>
 
   <nav class="nav-tabs">
     <button type="button" id="tab-timetable" class="tab-btn active" onclick="AdminCore.switchTab('timetable')">
-      医師別・応募審査 <span id="badgePendingCount" class="tab-cnt">未処理 0件</span>
+      <span>応募審査・シフト確認</span> <span id="badgePendingCount" class="tab-cnt">未処理 0件</span>
     </button>
     <button type="button" id="tab-mail" class="tab-btn" onclick="AdminCore.switchTab('mail')">
-      結果メール送信 <span id="badgeMailCount" class="tab-cnt">完了 0名</span>
+      <span>結果メール送信</span> <span id="badgeMailCount" class="tab-cnt">送信可 0名</span>
     </button>
     <button type="button" id="tab-stats" class="tab-btn" onclick="AdminCore.switchTab('stats')">
-      年度・エリア別ダッシュボード
+      <span>年度・エリア別ダッシュボード</span>
     </button>
   </nav>
 
   <main class="container">
-    <!-- 入口KPI -->
     <section class="kpi-strip" aria-label="応募状況サマリー">
-      <div class="kpi-card c-app">
-        <div class="kpi-lbl">先行応募者</div>
-        <div id="kpiApplicantCount" class="kpi-val">0 名</div>
-        <div id="kpiApplicantSub" class="kpi-sub">応募枠ありの医師数</div>
-      </div>
-      <div class="kpi-card c-pen">
-        <div class="kpi-lbl">未処理</div>
+      <div class="kpi-card c-pen clickable" onclick="AdminTimetable.jumpToPending()" title="クリックして未処理枠を表示">
+        <div class="kpi-lbl">未処理（クリックで絞り込み）</div>
         <div id="kpiPendingHours" class="kpi-val">0 時間</div>
-        <div id="kpiPendingSub" class="kpi-sub">0 件</div>
+        <div id="kpiPendingSub" class="kpi-sub">未処理 0 件</div>
       </div>
-      <div class="kpi-card c-cnf">
-        <div class="kpi-lbl">競合時間</div>
-        <div id="kpiConflictHours" class="kpi-val">0 時間</div>
-        <div id="kpiConflictSub" class="kpi-sub">重複・競合該当分</div>
+      <div class="kpi-card c-app clickable" onclick="AdminTimetable.openDoctorFocusPanel()" title="医師ごとの応募枠状態・確定シフトを確認">
+        <div class="kpi-lbl">先行応募者（医師別専用ビュー）</div>
+        <div id="kpiApplicantCount" class="kpi-val">0 名</div>
+        <div id="kpiApplicantSub" class="kpi-sub">応募明細 0 件</div>
       </div>
-      <div class="kpi-card c-ok">
-        <div class="kpi-lbl">確定済</div>
+      <div class="kpi-card c-ok clickable" onclick="AdminTimetable.jumpToConfirmed()" title="クリックして確定済みを表示">
+        <div class="kpi-lbl">確定済（クリックで絞り込み）</div>
         <div id="kpiConfirmedHours" class="kpi-val">0 時間</div>
-        <div id="kpiConfirmedSub" class="kpi-sub">0 件</div>
+        <div id="kpiConfirmedSub" class="kpi-sub">確定 0 件</div>
+      </div>
+      <div class="kpi-card c-cnf clickable" onclick="AdminTimetable.jumpToConflicts()" title="クリックして競合枠を表示">
+        <div class="kpi-lbl">競合時間（クリックで絞り込み）</div>
+        <div id="kpiConflictHours" class="kpi-val">0 時間</div>
+        <div id="kpiConflictSub" class="kpi-sub">競合該当 0 件</div>
       </div>
     </section>
 
     <div id="overLimitBanner" class="alert-over" style="display:none;"></div>
     <div id="statusNotice" class="notice-ok"></div>
 
-    <!-- 1. 医師別・応募審査 -->
-    <section id="panel-timetable">
-      <!-- 競合がある場合の確認・両方採否パネル -->
-      <div id="conflictReviewPanel" class="conflict-panel" style="display:none;">
-        <div class="conflict-head">
-          <span id="conflictPanelTitle">⚠️ 競合注意：同一枠に複数の応募があります（両方を確認して個別に採否を選択できます）</span>
-          <button type="button" class="btn btn-muted btn-xs" onclick="AdminTimetable.toggleConflictPanel()">表示切替</button>
-        </div>
-        <div id="conflictGroupsBody"></div>
-      </div>
-
-      <div class="card">
-        <div class="toolbar">
-          <strong class="card-title">医師ごとの応募一覧（応募日クリックでその日のシフトを確認・一括承認可）</strong>
-          <div class="btn-group">
-            <button type="button" class="btn btn-confirm" onclick="AdminTimetable.applyBulkStatus('確定')">✓ チェックを一括承認（確定）</button>
-            <button type="button" class="btn btn-muted" onclick="AdminTimetable.applyBulkStatus('見送り')">選択を「見送り」</button>
-            <button type="button" class="btn btn-outline" onclick="AdminTimetable.applyBulkStatus('未処理')">「未処理」に戻す</button>
-          </div>
-        </div>
-
-        <div class="filter-bar">
-          <label class="btn btn-muted btn-xs" style="cursor:pointer;">
-            <input type="checkbox" id="globalSelectAllChk" onchange="AdminTimetable.toggleAllEntries(this.checked)"> 表示中を全選択
-          </label>
-          <label for="docAreaFilter" class="lbl-bold">エリア：</label>
-          <select id="docAreaFilter" onchange="AdminTimetable.render()">
-            <option value="">すべて（東京→神奈川→千葉→埼玉→大阪）</option>
-            <option value="東京">東京</option>
-            <option value="神奈川">神奈川</option>
-            <option value="千葉">千葉</option>
-            <option value="埼玉">埼玉</option>
-            <option value="大阪">大阪</option>
-          </select>
-          <label for="docStatusFilter" class="lbl-bold">状態：</label>
-          <select id="docStatusFilter" onchange="AdminTimetable.render()">
-            <option value="">すべて（取り下げ除く）</option>
-            <option value="未処理">★ 未処理ありの医師のみ</option>
-            <option value="overlap">⚡ 競合ありのみ</option>
-            <option value="ALL_DECIDED">✓ 審査完了（メール送信可）のみ</option>
-          </select>
-          <input id="docSearchInput" type="text" placeholder="医師名・拠点名で検索..." oninput="AdminTimetable.render()" style="min-width:170px;">
-        </div>
-
-        <div class="lw-workspace">
-          <!-- 左：医師ごとのカード一覧 -->
-          <div id="doctorGroupsContainer"></div>
-
-          <!-- 右：選択した応募日の医師シフト確認 -->
-          <aside class="shift-inspector" id="doctorShiftInspector">
-            <div class="toolbar" style="margin-bottom:6px;">
-              <strong class="card-title">医師シフト確認</strong>
-              <span id="inspectorDateBadge" class="doctor-meta-chip">応募日をクリック</span>
-            </div>
-            <div id="inspectorBody" style="font-size:12.5px;color:#475569;">
-              左の応募一覧で<strong>「応募日」</strong>を押すと、その医師・その日の勤務予定や同日同拠点の応募・競合状況を確認できます。
-            </div>
-          </aside>
-        </div>
-      </div>
-    </section>
-
-    <!-- 2. 結果メール送信 -->
-    <section id="panel-mail" style="display:none;">
-      <div class="card">
-        <div class="mail-lock-note">
-          <strong>送信ルール：</strong>すべての応募の採否（確定／見送り）が完了した医師のみ選択・送信できます（未処理が残っている医師はロックされます）。<br>
-          件名は <strong>「<span id="mailFixedSubjectPreview">〇〇年度先行応募のご案内について</span>」</strong> 固定、<strong>CC：`doctor-support@caps365.jp`</strong> が自動付与されます。
-        </div>
-
-        <div class="toolbar">
-          <div class="btn-group">
-            <label for="adminStaffSelect" class="lbl-bold">署名担当者：</label>
-            <select id="adminStaffSelect"></select>
-            <button type="button" class="btn btn-outline" onclick="AdminMailStats.createDrafts()">① 下書きを一括作成（完了医師のみ）</button>
-          </div>
-          <button type="button" class="btn btn-success" onclick="AdminMailStats.sendSelected()">② 完了済み医師へ一括送信（CC: doctor-support@caps365.jp）</button>
-        </div>
-
-        <div class="mail-split">
-          <div class="table-scroll">
-            <table class="data-tbl">
-              <thead>
-                <tr>
-                  <th style="width:38px;"><input type="checkbox" id="mailSelectAllChk" onchange="AdminMailStats.toggleSelectAllMail(this.checked)"></th>
-                  <th>医師名</th><th>審査状況</th><th>採用／見送り</th><th>下書き</th>
-                </tr>
-              </thead>
-              <tbody id="mailDoctorTableBody"></tbody>
-            </table>
-          </div>
-          <div class="mail-editor">
-            <div style="font-weight:800;font-size:13.5px;margin-bottom:6px;">メール内容確認（件名固定・CC自動）</div>
-            <label>宛先（To）</label>
-            <input id="mailToInput" type="text" readonly>
-            <label>CC（固定）</label>
-            <input id="mailCcInput" type="text" readonly value="doctor-support@caps365.jp">
-            <label for="mailSubjectInput">件名（固定形式）</label>
-            <input id="mailSubjectInput" type="text" readonly>
-            <label for="mailBodyInput">本文（CC: doctor-support@caps365.jp 宛て共有情報を含む）</label>
-            <textarea id="mailBodyInput" oninput="AdminMailStats.cacheEdit()"></textarea>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 3. 年度・エリア別ダッシュボード -->
-    <section id="panel-stats" style="display:none;">
-      <div class="card">
-        <div class="toolbar">
-          <strong class="card-title">年度別 × エリア別 実績ダッシュボード</strong>
-          <div class="btn-group">
-            <label for="dashFiscalYearSelect" class="lbl-bold">年度：</label>
-            <select id="dashFiscalYearSelect" onchange="AdminMailStats.renderStats()"></select>
-          </div>
-        </div>
-        <div id="statsKpiGrid" class="dash-kpi-grid"></div>
-        <div class="table-scroll" style="margin-bottom:16px;">
-          <table class="data-tbl">
-            <thead>
-              <tr>
-                <th>エリア</th>
-                <th>獲得時間数（確定）</th>
-                <th>未確定数（未処理）</th>
-                <th>競合した時間</th>
-                <th>案内人数</th>
-                <th>応募医師数</th>
-              </tr>
-            </thead>
-            <tbody id="areaDashboardTableBody"></tbody>
-          </table>
-        </div>
-
-        <strong class="card-title" style="display:block;margin-bottom:8px;">医師別 稼働・採用サマリー</strong>
-        <div class="table-scroll">
-          <table class="data-tbl">
-            <thead>
-              <tr>
-                <th>医師名</th><th>地域・診療科</th><th>先行応募時間合計</th>
-                <th>月間平均（応募）</th><th>確定時間合計</th><th>月間平均（確定）</th><th>採用割合</th>
-              </tr>
-            </thead>
-            <tbody id="statsTableBody"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
+    <?!= includeHtml('dlg_admin_panel_timetable') ?>
+    <?!= includeHtml('dlg_admin_panel_mail') ?>
+    <?!= includeHtml('dlg_admin_panel_stats') ?>
   </main>
 
+  <?!= includeHtml('dlg_admin_modals') ?>
+
   <?!= includeHtml('dlg_admin_js_core') ?>
+  <?!= includeHtml('dlg_admin_js_core_weekly') ?>
+  <?!= includeHtml('dlg_admin_js_core_actions') ?>
   <?!= includeHtml('dlg_admin_js_timetable') ?>
+  <?!= includeHtml('dlg_admin_js_timetable_save') ?>
+  <?!= includeHtml('dlg_admin_js_timetable_doctor') ?>
+  <?!= includeHtml('dlg_admin_js_timetable_popup') ?>
   <?!= includeHtml('dlg_admin_js_mail_stats') ?>
+  <?!= includeHtml('dlg_admin_js_mail_composer') ?>
+  <?!= includeHtml('dlg_admin_js_mail_actions') ?>
 </body>
 </html>

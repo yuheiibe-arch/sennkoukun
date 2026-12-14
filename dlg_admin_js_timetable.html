@@ -1,210 +1,219 @@
 <script>
 const AdminTimetable = (() => {
-  const { data, esc, resolveAreaLabel, compareRowsByAreaAndAccess, getDoctorReviewStatusMap, setLoading, showNotice, runServer, load } = AdminCore;
+  const { data, esc, resolveAreaLabel, compareRowsByAreaAndAccess, getWeeklyGroupEntries, getDowJaFromEntry } = AdminCore;
   let checkedEntryIds = new Set();
-  let conflictCollapsed = false;
+  let activeRegionTab = '';
+  const timetableCacheByYmd = {};
+  const inflightByYmd = {};
 
-  function isWeeklyLikeDoctor(doctorEntries) {
-    if (!Array.isArray(doctorEntries) || doctorEntries.length < 2) return false;
-    const dows = new Set(doctorEntries.map(e => e.dowJa).filter(Boolean));
-    return doctorEntries.length >= 3 || (dows.size === 1 && doctorEntries.length >= 2);
+  function isKansaiArea(label) {
+    return label === '大阪' || label === '関西';
   }
 
-  function renderConflicts() {
-    const panel = document.getElementById('conflictReviewPanel');
-    const body = document.getElementById('conflictGroupsBody');
-    if (!panel || !body) return;
+  function matchesRegionTab(areaLabel) {
+    if (!activeRegionTab) return true;
+    if (activeRegionTab === '関西') return isKansaiArea(areaLabel);
+    if (activeRegionTab === '関東') return !isKansaiArea(areaLabel);
+    return true;
+  }
 
-    const active = (data.entries || []).filter(e => e.hasOverlap && e.status !== '取り下げ' && e.status !== '見送り');
-    if (active.length === 0) {
-      panel.style.display = 'none';
-      body.innerHTML = '';
-      return;
+  function syncRegionTabButtons() {
+    const map = { '': 'regTab-ALL', '関東': 'regTab-KANTO', '関西': 'regTab-KANSAI' };
+    Object.keys(map).forEach(k => {
+      const btn = document.getElementById(map[k]);
+      if (!btn) return;
+      btn.className = (activeRegionTab === k) ? 'btn btn-confirm btn-xs' : 'btn btn-xs';
+    });
+  }
+
+  function selectRegionTab(reg) {
+    activeRegionTab = reg || '';
+    const areaSel = document.getElementById('docAreaFilter');
+    if (areaSel) {
+      if (activeRegionTab === '関東' || activeRegionTab === '関西') areaSel.value = activeRegionTab;
+      else if (areaSel.value === '関東' || areaSel.value === '関西') areaSel.value = '';
     }
+    syncRegionTabButtons();
+    render();
+  }
 
-    // 同じ日付・拠点で重なる応募をグループ化
-    const groupsMap = {};
-    active.forEach(e => {
-      const k = `${e.ymd}__${e.baseKey || (e.base + '_' + e.dept)}`;
-      if (!groupsMap[k]) {
-        groupsMap[k] = {
-          key: k,
-          ymd: e.ymd,
-          dowJa: e.dowJa || '',
-          base: e.base || '',
-          dept: e.dept || '',
-          items: []
-        };
-      }
-      groupsMap[k].items.push(e);
+  function onAreaSelectChanged(val) {
+    if (val === '関西') activeRegionTab = '関西';
+    else if (val === '関東' || ['東京', '神奈川', '千葉', '埼玉'].includes(val)) activeRegionTab = '関東';
+    else activeRegionTab = '';
+    syncRegionTabButtons();
+    render();
+  }
+
+  function rebuildMonthDropdown() {
+    const sel = document.getElementById('docMonthFilter');
+    if (!sel) return;
+    const prev = sel.value;
+    const months = Array.from(new Set(
+      (data.entries || [])
+        .filter(e => e && e.status !== '取り下げ' && e.ymd && String(e.ymd).length >= 7)
+        .map(e => String(e.ymd).slice(0, 7))
+    )).sort();
+
+    sel.innerHTML = '<option value="">全月</option>' +
+      months.map(m => `<option value="${esc(m)}" ${m === prev ? 'selected' : ''}>${esc(m)}</option>`).join('');
+  }
+
+  function rebuildDoctorDropdown() {
+    rebuildMonthDropdown();
+    const sel = document.getElementById('docDoctorFilter');
+    if (!sel) return;
+    const prev = sel.value;
+    const names = Array.from(new Set(
+      (data.entries || [])
+        .filter(e => e && e.status !== '取り下げ' && e.name)
+        .map(e => String(e.name).trim())
+    )).sort((a, b) => a.localeCompare(b, 'ja'));
+
+    sel.innerHTML = '<option value="">すべて</option>' +
+      names.map(n => `<option value="${esc(n)}" ${n === prev ? 'selected' : ''}>${esc(n)} 先生</option>`).join('');
+  }
+
+  function jumpToFilter(statusVal) {
+    if (typeof AdminTimetableDoctor !== 'undefined') AdminTimetableDoctor.closeDoctorFocusPanel();
+    AdminCore.switchTab('timetable', { keepDoctorFocus: false });
+    const stSel = document.getElementById('docStatusFilter');
+    if (stSel) stSel.value = statusVal;
+    render();
+    const tbl = document.querySelector('.grid-scroll');
+    if (tbl) tbl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function jumpToAll() { jumpToFilter(''); }
+  function jumpToPending() { jumpToFilter('未処理'); }
+  function jumpToConflicts() { jumpToFilter('overlap'); }
+  function jumpToConfirmed() { jumpToFilter('確定'); }
+
+  function renderWeeklySection(filteredEntries) {
+    const tbody = document.getElementById('weeklyGridBody');
+    if (!tbody) return;
+
+    const seenKeys = new Set();
+    const weeklyBlocks = [];
+
+    filteredEntries.forEach(e => {
+      const grp = getWeeklyGroupEntries(e);
+      if (grp.length < 2) return;
+      const first = grp[0];
+      const last = grp[grp.length - 1];
+      const dow = getDowJaFromEntry(first);
+      const key = `${String(first.licenseNo || first.name)}__${String(first.base)}__${dow}__${first.startHour}-${first.endHour}`;
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
+      weeklyBlocks.push({ first, last, dow, count: grp.length });
     });
 
-    const groups = Object.values(groupsMap).filter(g => g.items.length >= 2);
-    if (groups.length === 0) {
-      panel.style.display = 'none';
+    if (weeklyBlocks.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="9" style="padding:12px;text-align:center;color:#64748B;font-weight:700;">該当する毎週応募枠はありません。</td></tr>';
       return;
     }
 
-    panel.style.display = 'block';
-    document.getElementById('conflictPanelTitle').textContent =
-      `⚠️ 競合注意（${groups.length} 枠で重複あり）：両方の応募内容を確認し、個別に「確定」「見送り」を選択できます`;
-
-    if (conflictCollapsed) {
-      body.innerHTML = '<div style="font-size:12px;color:#92400E;">競合パネルは折りたたまれています（「表示切替」で展開）。</div>';
-      return;
-    }
-
-    body.innerHTML = groups.map(g => {
-      const rowsHtml = g.items.map(it => {
-        const isConf = it.status === '確定';
-        const isRej = it.status === '見送り';
-        return `<div class="conflict-cand-row">
-          <div>
-            <span class="st-pill st-${esc(it.status)}">${esc(it.status)}</span>
-            <strong>${esc(it.name)} 先生</strong>
-            <span style="margin-left:6px;font-weight:700;">${it.startHour}:00〜${it.endHour}:00（${it.hours}h）</span>
-            <span style="margin-left:6px;color:#475569;font-size:11.5px;">当月確定累計：${it.monthlyConfirmedHours}h / ${data.monthlyLimit}h</span>
-          </div>
-          <div class="btn-group">
-            <button type="button" class="btn btn-confirm btn-xs" ${isConf ? 'disabled' : ''} onclick="AdminTimetable.decideSingleEntry('${esc(it.entryId)}', '確定')">✓ この枠を確定</button>
-            <button type="button" class="btn btn-muted btn-xs" ${isRej ? 'disabled' : ''} onclick="AdminTimetable.decideSingleEntry('${esc(it.entryId)}', '見送り')">見送りにする</button>
-            <button type="button" class="btn btn-outline btn-xs" onclick="AdminTimetable.inspectDoctorShift('${esc(it.licenseNo)}', '${esc(it.name)}', '${esc(it.ymd)}', '${esc(it.base)}')">シフト確認</button>
-          </div>
-        </div>`;
-      }).join('');
-
-      return `<div class="conflict-group">
-        <div class="conflict-slot-title">
-          <button type="button" class="date-link-btn" onclick="AdminTimetable.inspectDoctorShift('', '', '${esc(g.ymd)}', '${esc(g.base)}')">${esc(g.ymd)}（${esc(g.dowJa)}）</button>
-          【${esc(g.base)}（${esc(g.dept)}）】に ${g.items.length} 件の競合応募
-        </div>
-        ${rowsHtml}
-      </div>`;
+    tbody.innerHTML = weeklyBlocks.map(wb => {
+      const f = wb.first;
+      const areaLabel = resolveAreaLabel(f.area, f.base);
+      const periodText = `${String(f.ymd || '').replace(/-/g, '/')}〜${String(wb.last.ymd || '').replace(/-/g, '/')}`;
+      const dowText = wb.dow ? `毎週${wb.dow}曜` : '毎週';
+      return `<tr style="background:#F8FAFC;">
+        <td><strong>${esc(f.name)} 先生</strong></td>
+        <td>${esc(areaLabel)}</td>
+        <td><strong>${esc(f.base)}</strong>（${esc(f.dept)}） <span class="conflict-tag" style="background:#EFF6FF;color:#1E40AF;border-color:#93C5FD;">毎週</span></td>
+        <td>${esc(periodText)}（${esc(dowText)}）</td>
+        <td><strong>${f.startHour}:00〜${f.endHour}:00</strong>（${f.hours}h）</td>
+        <td>${wb.count} 枠</td>
+        <td>${esc(f.staffName || data.selectedStaff || '—')}</td>
+        <td><button type="button" class="btn btn-shift btn-xs" onclick="AdminTimetablePopup.openShiftPopup('${esc(f.entryId)}')">シフト確認</button></td>
+        <td><span style="font-size:11px;color:#1E40AF;font-weight:700;">毎週枠（別軸）</span></td>
+      </tr>`;
     }).join('');
   }
 
-  function toggleConflictPanel() {
-    conflictCollapsed = !conflictCollapsed;
-    renderConflicts();
-  }
-
-  async function decideSingleEntry(entryId, newStatus) {
-    if (!entryId || !newStatus) return;
-    setLoading(true, `応募を「${newStatus}」に更新しています...`);
-    const res = await runServer('admin_batchUpdateStatuses', [[{ entryId, status: newStatus }], false]);
-    setLoading(false);
-    showNotice(`✅ ${res.changedCount} 件を「${newStatus}」に更新しました。`);
-    await load(data.selectedYmd);
-  }
-
   function render() {
-    renderConflicts();
+    if (data.selectedYmd && Array.isArray(data.timetable) && data.timetable.length > 0) {
+      timetableCacheByYmd[data.selectedYmd] = data.timetable;
+    }
+    syncRegionTabButtons();
 
     const areaFilter = document.getElementById('docAreaFilter').value;
+    const monthFilter = document.getElementById('docMonthFilter') ? document.getElementById('docMonthFilter').value : '';
+    const monthSort = document.getElementById('docMonthSortOrder') ? document.getElementById('docMonthSortOrder').value : 'asc';
+    const docFilter = document.getElementById('docDoctorFilter').value;
     const stFilter = document.getElementById('docStatusFilter').value;
     const kw = (document.getElementById('docSearchInput').value || '').trim().toLowerCase();
-    const docStatusMap = getDoctorReviewStatusMap();
 
-    // 医師単位でグルーピング
-    const byDoctor = {};
-    (data.entries || []).forEach(e => {
-      if (!e || e.status === '取り下げ') return;
-      const lic = String(e.licenseNo || e.name || '').trim();
-      if (!lic) return;
-      const areaLabel = resolveAreaLabel(e.area, e.base);
-      if (!byDoctor[lic]) {
-        byDoctor[lic] = {
-          licenseNo: e.licenseNo || lic,
-          name: e.name || lic,
-          dept: e.dept || '',
-          area: areaLabel,
-          entries: []
-        };
-      }
-      byDoctor[lic].entries.push(e);
-    });
-
-    const doctors = Object.values(byDoctor)
-      .filter(doc => {
-        if (areaFilter && doc.area !== areaFilter) return false;
-        const stInfo = docStatusMap[doc.licenseNo] || {};
-        if (stFilter === '未処理' && !(stInfo.pendingCount > 0)) return false;
-        if (stFilter === 'overlap' && !doc.entries.some(e => e.hasOverlap && e.status !== '見送り')) return false;
-        if (stFilter === 'ALL_DECIDED' && !stInfo.allReviewed) return false;
+    const baseFiltered = (data.entries || [])
+      .filter(e => {
+        if (!e || e.status === '取り下げ') return false;
+        const areaLabel = resolveAreaLabel(e.area, e.base);
+        if (!matchesRegionTab(areaLabel)) return false;
+        if (areaFilter && areaFilter !== '関東' && areaFilter !== '関西' && areaLabel !== areaFilter) return false;
+        if (monthFilter && String(e.ymd || '').slice(0, 7) !== monthFilter) return false;
+        if (docFilter && String(e.name || '').trim() !== docFilter) return false;
+        if (stFilter === 'overlap') {
+          if (!e.hasOverlap || e.status === '見送り') return false;
+        } else if (stFilter && e.status !== stFilter) {
+          return false;
+        }
         if (kw) {
-          const hay = `${doc.name} ${doc.dept} ${doc.area} ${doc.entries.map(x => x.base).join(' ')}`.toLowerCase();
+          const hay = `${e.name || ''} ${e.base || ''} ${e.dept || ''} ${e.ymd || ''} ${e.staffName || ''}`.toLowerCase();
           if (hay.indexOf(kw) === -1) return false;
         }
         return true;
       })
-      .sort((a, b) => compareRowsByAreaAndAccess(
-        { area: a.area, base: (a.entries[0] && a.entries[0].base) || '' },
-        { area: b.area, base: (b.entries[0] && b.entries[0].base) || '' }
-      ));
+      .slice()
+      .sort((a, b) => {
+        if (a.ymd !== b.ymd) {
+          return monthSort === 'desc' ? (a.ymd < b.ymd ? 1 : -1) : (a.ymd < b.ymd ? -1 : 1);
+        }
+        return compareRowsByAreaAndAccess(a, b);
+      });
 
-    const host = document.getElementById('doctorGroupsContainer');
-    if (!host) return;
+    renderWeeklySection(baseFiltered);
 
-    if (doctors.length === 0) {
-      host.innerHTML = '<div style="padding:24px;text-align:center;color:#64748B;font-weight:700;background:#F8FAFC;border-radius:10px;">条件に一致する応募医師はありません。</div>';
+    // 毎週枠は別軸表示とし、承認対象はスポット枠に絞る
+    const spotRows = baseFiltered.filter(e => getWeeklyGroupEntries(e).length < 2);
+    const tbody = document.getElementById('entriesGridBody');
+    if (!tbody) return;
+
+    if (spotRows.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="10" style="padding:18px;text-align:center;color:#64748B;font-weight:700;">該当するスポット応募枠はありません。</td></tr>';
+      if (typeof AdminTimetableDoctor !== 'undefined') AdminTimetableDoctor.renderDoctorFocusPanel();
       return;
     }
 
-    host.innerHTML = doctors.map(doc => {
-      const sortedEntries = doc.entries.slice().sort((a, b) => a.ymd < b.ymd ? -1 : (a.ymd > b.ymd ? 1 : (a.startHour - b.startHour)));
-      const isWeekly = isWeeklyLikeDoctor(sortedEntries);
-      const stInfo = docStatusMap[doc.licenseNo] || { pendingCount: 0, confirmedCount: 0, rejectedCount: 0, allReviewed: false };
-      const totalHours = sortedEntries.filter(e => e.status !== '見送り').reduce((s, e) => s + Number(e.hours || 0), 0);
+    tbody.innerHTML = spotRows.map(e => {
+      const areaLabel = resolveAreaLabel(e.area, e.base);
+      const isChecked = checkedEntryIds.has(String(e.entryId)) ? 'checked' : '';
+      const hasConflict = Boolean(e.hasOverlap && e.status !== '見送り');
+      const staffLabel = e.staffName || data.selectedStaff || '—';
+      const sentBadge = (e.status === '確定' && e.mailStatus === '送信済')
+        ? '<span class="conflict-tag" style="background:#CCFBF1;color:#115E59;border-color:#5EEAD4;">メール送信済</span>'
+        : '';
 
-      const statusChip = stInfo.allReviewed
-        ? '<span class="doctor-meta-chip pill-review-done">✓ 全件審査完了（メール送信可）</span>'
-        : `<span class="doctor-meta-chip pill-review-rem">★ 未処理 ${stInfo.pendingCount}件</span>`;
-
-      const weeklyBadge = isWeekly ? '<span class="weekly-tag">毎週／複数日一覧</span>' : '';
-
-      const rowsHtml = sortedEntries.map(e => {
-        const checked = checkedEntryIds.has(String(e.entryId)) ? 'checked' : '';
-        const cnfBadge = (e.hasOverlap && e.status !== '見送り') ? '<span class="conflict-mini">⚡ 競合あり</span>' : '';
-        const rowCls = (e.hasOverlap && e.status !== '見送り') ? 'doc-entry-row is-conflict' : 'doc-entry-row';
-
-        return `<div class="${rowCls}">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <input type="checkbox" class="entry-chk" value="${esc(e.entryId)}" ${checked} onchange="AdminTimetable.toggleEntryCheck('${esc(e.entryId)}', this.checked)">
-            <span class="st-pill st-${esc(e.status)}">${esc(e.status)}</span>
-            <button type="button" class="date-link-btn" title="クリックしてこの日の医師シフトを確認" onclick="AdminTimetable.inspectDoctorShift('${esc(doc.licenseNo)}', '${esc(doc.name)}', '${esc(e.ymd)}', '${esc(e.base)}')">
-              ${esc(e.ymd)}（${esc(e.dowJa)}）
-            </button>
-            <strong>${esc(e.base)}</strong> <span style="color:#64748B;font-size:11.5px;">（${esc(e.dept)}）</span>
-            <strong>${e.startHour}:00〜${e.endHour}:00</strong>（${e.hours}h）
-            ${cnfBadge}
-          </div>
+      return `<tr class="${hasConflict ? 'is-conflict-row' : ''}">
+        <td><input type="checkbox" class="entry-chk" value="${esc(e.entryId)}" ${isChecked} onchange="AdminTimetable.toggleEntryCheck('${esc(e.entryId)}', this.checked)"></td>
+        <td><strong>${esc(e.name)} 先生</strong></td>
+        <td>${esc(areaLabel)}</td>
+        <td><strong>${esc(e.base)}</strong>（${esc(e.dept)}）</td>
+        <td><strong>${esc(e.ymd)}</strong>（${esc(e.dowJa)}）</td>
+        <td><strong>${e.startHour}:00〜${e.endHour}:00</strong>（${e.hours}h）${hasConflict ? '<span class="conflict-tag">競合</span>' : ''}</td>
+        <td><span class="st-pill st-${esc(e.status)}">${esc(e.status)}</span>${sentBadge}</td>
+        <td>${esc(staffLabel)}</td>
+        <td><button type="button" class="btn btn-shift btn-xs" onclick="AdminTimetablePopup.openShiftPopup('${esc(e.entryId)}')">シフト確認</button></td>
+        <td>
           <div class="btn-group">
             <button type="button" class="btn btn-confirm btn-xs" onclick="AdminTimetable.decideSingleEntry('${esc(e.entryId)}', '確定')">確定</button>
-            <button type="button" class="btn btn-muted btn-xs" onclick="AdminTimetable.decideSingleEntry('${esc(e.entryId)}', '見送り')">見送り</button>
+            <button type="button" class="btn btn-xs" onclick="AdminTimetable.decideSingleEntry('${esc(e.entryId)}', '見送り')">見送り</button>
           </div>
-        </div>`;
-      }).join('');
-
-      const cardCls = stInfo.allReviewed ? 'doctor-card is-ready-mail' : 'doctor-card has-pending';
-
-      return `<article class="${cardCls}">
-        <div class="doctor-card-head">
-          <div>
-            <span class="pref-pill">${esc(doc.area)}</span>
-            <span class="doctor-name-main">${esc(doc.name)} 先生</span>
-            <span class="doctor-meta-chip">${esc(doc.dept)}</span>
-            <span class="doctor-meta-chip">${sortedEntries.length}枠 / 計${totalHours}h</span>
-            ${weeklyBadge}
-            ${statusChip}
-          </div>
-          <div class="btn-group">
-            <button type="button" class="btn btn-outline btn-xs" onclick="AdminTimetable.selectDoctorEntries('${esc(doc.licenseNo)}')">この医師の全枠を選択</button>
-            <button type="button" class="btn btn-confirm btn-xs" onclick="AdminTimetable.approveAllForDoctor('${esc(doc.licenseNo)}', '${esc(doc.name)}')">✓ この医師を一括承認</button>
-          </div>
-        </div>
-        <div class="doc-entry-list">${rowsHtml}</div>
-      </article>`;
+        </td>
+      </tr>`;
     }).join('');
+
+    if (typeof AdminTimetableDoctor !== 'undefined') AdminTimetableDoctor.renderDoctorFocusPanel();
   }
 
   function toggleEntryCheck(entryId, checked) {
@@ -220,112 +229,26 @@ const AdminTimetable = (() => {
     });
   }
 
-  function selectDoctorEntries(licenseNo) {
-    (data.entries || []).forEach(e => {
-      if (e.status !== '取り下げ' && String(e.licenseNo || e.name) === String(licenseNo)) {
-        checkedEntryIds.add(String(e.entryId));
-      }
-    });
-    render();
-  }
-
-  async function approveAllForDoctor(licenseNo, doctorName) {
-    const targets = (data.entries || []).filter(e =>
-      e.status === '未処理' && String(e.licenseNo || e.name) === String(licenseNo)
-    );
-    if (targets.length === 0) {
-      alert(`${doctorName} 先生に未処理の応募枠はありません。`);
-      return;
-    }
-    if (!confirm(`${doctorName} 先生の未処理応募 ${targets.length} 件を一括承認（確定）しますか？`)) return;
-    setLoading(true, `${doctorName} 先生の応募を一括承認しています...`);
-    const updates = targets.map(t => ({ entryId: t.entryId, status: '確定' }));
-    const res = await runServer('admin_batchUpdateStatuses', [updates, false]);
-    setLoading(false);
-    showNotice(`✅ ${doctorName} 先生の ${res.changedCount} 件を「確定」にしました。`);
-    await load(data.selectedYmd);
-  }
-
-  async function applyBulkStatus(newStatus) {
-    const ids = Array.from(checkedEntryIds);
-    if (ids.length === 0) {
-      alert('一括処理したい応募にチェックを入れてください。');
-      return;
-    }
-    setLoading(true, `${ids.length} 件を「${newStatus}」に更新しています...`);
-    const updates = ids.map(entryId => ({ entryId, status: newStatus }));
-    const res = await runServer('admin_batchUpdateStatuses', [updates, false]);
-    setLoading(false);
+  function clearCheckedEntries() {
     checkedEntryIds.clear();
     const gChk = document.getElementById('globalSelectAllChk');
     if (gChk) gChk.checked = false;
-    showNotice(`✅ ${res.changedCount} 件を「${newStatus}」に更新しました。`);
-    await load(data.selectedYmd);
-  }
-
-  async function inspectDoctorShift(licenseNo, doctorName, ymd, baseHint) {
-    if (!ymd) return;
-    document.getElementById('inspectorDateBadge').textContent = `${ymd}${doctorName ? ` / ${doctorName}先生` : ''}`;
-    const body = document.getElementById('inspectorBody');
-    body.innerHTML = '<div style="color:#0369A1;font-weight:700;">シフト状況を読み込んでいます...</div>';
-
-    // 選択日の時間割データを取得（別日ならサーバーから読み込み）
-    let ttList = data.timetable || [];
-    if (data.selectedYmd !== ymd) {
-      const res = await runServer('admin_getWorkbenchPayload', [ymd]);
-      data.selectedYmd = res.selectedYmd || ymd;
-      data.timetable = res.timetable || [];
-      ttList = data.timetable;
-    }
-
-    const docEntriesOnDay = (data.entries || []).filter(e =>
-      e.ymd === ymd && e.status !== '取り下げ' && (!doctorName || e.name === doctorName)
-    );
-
-    const matchingBases = ttList.filter(b => {
-      const hasDocApp = (b.applications || []).some(a => !doctorName || a.doctorName === doctorName);
-      const hasDocStaff = [].concat(b.slot1 || [], b.slot2 || []).some(s => doctorName && s.doctorName === doctorName);
-      const matchHint = baseHint && String(b.displayName || '').indexOf(baseHint) !== -1;
-      return hasDocApp || hasDocStaff || matchHint;
-    });
-
-    const displayBases = matchingBases.length > 0 ? matchingBases : ttList.slice(0, 8);
-
-    const docSummaryHtml = docEntriesOnDay.length > 0
-      ? `<div style="margin-bottom:10px;padding:8px 10px;border-radius:8px;background:#F0F9FF;border:1px solid #BAE6FD;">
-          <div style="font-weight:800;color:#0369A1;margin-bottom:4px;">${esc(ymd)} の応募枠（${docEntriesOnDay.length}件）</div>
-          ${docEntriesOnDay.map(d => `<div>・<span class="st-pill st-${esc(d.status)}">${esc(d.status)}</span> <strong>${esc(d.base)}</strong> ${d.startHour}:00〜${d.endHour}:00（${d.hours}h）${d.hasOverlap ? '<span class="conflict-mini">⚡競合</span>' : ''}</div>`).join('')}
-        </div>`
-      : '';
-
-    const cardsHtml = displayBases.map(b => {
-      const staffList = [].concat(b.slot1 || [], b.slot2 || []);
-      const appsList = b.applications || [];
-      const hasConflict = appsList.length > 1;
-      const cls = hasConflict ? 'shift-slot-card is-conflict-slot' : 'shift-slot-card';
-
-      const staffHtml = staffList.map(s =>
-        `<div style="color:#475569;">[${esc(s.empType || '勤務')}] ${esc(s.doctorName)}（${s.startHour}:00〜${s.endHour}:00）</div>`
-      ).join('');
-
-      const appsHtml = appsList.map(a =>
-        `<div style="font-weight:800;color:#92400E;">★応募（${esc(a.status)}）：${esc(a.doctorName)}（${a.startHour}:00〜${a.endHour}:00）</div>`
-      ).join('');
-
-      return `<div class="${cls}">
-        <div style="font-weight:800;color:#0F172A;margin-bottom:3px;">${esc(b.displayName)} <span style="font-size:11px;color:#64748B;">（${b.closeHour}時閉院）</span></div>
-        ${appsHtml || '<div style="color:#15803D;font-size:11.5px;">応募なし</div>'}
-        ${staffHtml}
-      </div>`;
-    }).join('');
-
-    body.innerHTML = docSummaryHtml + (cardsHtml || '<div>該当日のシフト枠データはありません。</div>');
   }
 
   return {
-    render, toggleEntryCheck, toggleAllEntries, selectDoctorEntries,
-    approveAllForDoctor, applyBulkStatus, decideSingleEntry,
-    toggleConflictPanel, inspectDoctorShift
+    timetableCacheByYmd, inflightByYmd,
+    getCheckedEntryIds: () => Array.from(checkedEntryIds),
+    clearCheckedEntries, selectRegionTab, onAreaSelectChanged,
+    rebuildDoctorDropdown, jumpToAll, jumpToPending, jumpToConflicts, jumpToConfirmed,
+    render, toggleEntryCheck, toggleAllEntries,
+    isFlushing: () => (typeof AdminTimetableSave !== 'undefined' ? AdminTimetableSave.isFlushing() : false),
+    decideSingleEntry: (id, st) => AdminTimetableSave.decideSingleEntry(id, st),
+    decideWeeklyGroup: (id, st) => AdminTimetableSave.decideWeeklyGroup(id, st),
+    applyBulkStatus: st => AdminTimetableSave.applyBulkStatus(st),
+    openDoctorFocusPanel: () => AdminTimetableDoctor.openDoctorFocusPanel(),
+    selectFocusDoctor: name => AdminTimetableDoctor.selectFocusDoctor(name),
+    closeDoctorFocusPanel: () => AdminTimetableDoctor.closeDoctorFocusPanel(),
+    scheduleBackgroundPrefetch: () => AdminTimetableDoctor.scheduleBackgroundPrefetch()
   };
 })();
 </script>

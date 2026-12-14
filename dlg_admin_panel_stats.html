@@ -1,0 +1,40 @@
+<section id="panel-stats" style="display:none;">
+  <div class="card">
+    <div class="toolbar">
+      <strong class="card-title">年度別 × エリア別 実績ダッシュボード</strong>
+      <div class="btn-group">
+        <label for="dashFiscalYearSelect" class="lbl-bold">年度：</label>
+        <select id="dashFiscalYearSelect" onchange="AdminMailStats.renderStats()"></select>
+      </div>
+    </div>
+    <div id="statsKpiGrid" class="dash-kpi-grid"></div>
+    <div class="grid-scroll" style="margin-bottom:14px;">
+      <table class="shift-grid-tbl">
+        <thead>
+          <tr>
+            <th>エリア</th>
+            <th>獲得時間数</th>
+            <th>未確定数</th>
+            <th>競合した時間</th>
+            <th>案内人数</th>
+            <th>応募医師数</th>
+          </tr>
+        </thead>
+        <tbody id="areaDashboardTableBody"></tbody>
+      </table>
+    </div>
+
+    <strong class="card-title" style="display:block;margin-bottom:8px;">医師別 稼働・採用サマリー</strong>
+    <div class="grid-scroll">
+      <table class="shift-grid-tbl">
+        <thead>
+          <tr>
+            <th>医師名</th><th>地域・診療科</th><th>先行応募時間合計</th>
+            <th>月間平均（応募）</th><th>確定時間合計</th><th>月間平均（確定）</th><th>採用割合</th>
+          </tr>
+        </thead>
+        <tbody id="statsTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>

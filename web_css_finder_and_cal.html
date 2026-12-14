@@ -19,13 +19,15 @@
     font-weight: 800;
   }
   .cal-day-btn.is-own-locked,
-  .cal-day-btn.is-own-locked:disabled {
+  .cal-day-btn.is-own-locked:disabled,
+  .cal-day-btn.is-weekly-blocked,
+  .dow-chip.is-weekly-blocked {
     background: repeating-linear-gradient(-45deg, #E2E8F0, #E2E8F0 4px, #F1F5F9 4px, #F1F5F9 8px) !important;
-    border: 1px solid #CBD5E1 !important;
-    color: #94A3B8 !important;
+    border: 1.5px solid #94A3B8 !important;
+    color: #64748B !important;
     text-decoration: line-through;
     cursor: not-allowed !important;
-    opacity: 0.78;
+    opacity: 0.85;
     box-shadow: none !important;
   }
   .cal-day-btn.selected {
@@ -33,6 +35,50 @@
     color: #FFFFFF !important;
     border: 2px solid #A80038 !important;
     font-weight: 700;
+  }
+
+  /* 専用モーダルポップアップ（物理的移動不可の案内） */
+  .weekly-conflict-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    background: rgba(15, 23, 42, 0.55);
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .weekly-conflict-backdrop.open { display: flex; }
+  .weekly-conflict-dialog {
+    background: #FFFFFF;
+    border: 1.5px solid #CBD5E1;
+    border-top: 5px solid #D9044B;
+    border-radius: 12px;
+    max-width: 460px;
+    width: 100%;
+    padding: 18px 20px;
+    box-shadow: 0 20px 45px rgba(15, 23, 42, 0.28);
+  }
+  .weekly-conflict-title {
+    font-size: 15px;
+    font-weight: 800;
+    color: #0F172A;
+    margin-bottom: 8px;
+  }
+  .weekly-conflict-msg {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #9F1239;
+    background: #FFF1F2;
+    border: 1px solid #FECDD3;
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-bottom: 14px;
+    line-height: 1.6;
+  }
+  .weekly-conflict-actions {
+    display: flex;
+    justify-content: flex-end;
   }
 
   /* 日付結果タブ */

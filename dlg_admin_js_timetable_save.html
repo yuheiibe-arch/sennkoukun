@@ -1,0 +1,128 @@
+<script>
+const AdminTimetableSave = (() => {
+  const { data, getWeeklyGroupEntries, setLoading, showNotice, runServer, load } = AdminCore;
+  const pendingServerUpdates = {};
+  let flushTimer = null;
+  let flushingNow = false;
+
+  function enqueueServerSave(updatesArr) {
+    (updatesArr || []).forEach(u => {
+      if (!u || !u.entryId) return;
+      pendingServerUpdates[String(u.entryId)] = {
+        entryId: String(u.entryId),
+        status: u.status,
+        staffName: u.staffName || ''
+      };
+    });
+    if (flushTimer) clearTimeout(flushTimer);
+    flushTimer = setTimeout(flushUpdateQueue, 900);
+  }
+
+  async function flushUpdateQueue() {
+    if (flushingNow) {
+      flushTimer = setTimeout(flushUpdateQueue, 900);
+      return;
+    }
+    const batch = Object.values(pendingServerUpdates);
+    if (batch.length === 0) return;
+
+    Object.keys(pendingServerUpdates).forEach(k => delete pendingServerUpdates[k]);
+    flushingNow = true;
+    try {
+      await runServer('admin_batchUpdateStatuses', [batch, false], true);
+    } catch (err) {
+      batch.forEach(b => {
+        if (!pendingServerUpdates[b.entryId]) pendingServerUpdates[b.entryId] = b;
+      });
+      flushTimer = setTimeout(flushUpdateQueue, 2000);
+    } finally {
+      flushingNow = false;
+      if (Object.keys(pendingServerUpdates).length > 0) flushTimer = setTimeout(flushUpdateQueue, 900);
+    }
+  }
+
+  async function decideSingleEntry(entryId, newStatus) {
+    if (!entryId || !newStatus) return;
+    const currentEntry = (data.entries || []).find(e => String(e.entryId) === String(entryId));
+    const docName = currentEntry ? currentEntry.name : '';
+    const wasInPopup = typeof AdminTimetablePopup !== 'undefined' && AdminTimetablePopup.isActiveEntry(entryId);
+    const nextId = wasInPopup
+      ? AdminTimetablePopup.findNextPendingEntryId(entryId, currentEntry ? currentEntry.ymd : '')
+      : '';
+
+    if (currentEntry) {
+      currentEntry.status = newStatus;
+      if (data.selectedStaff) currentEntry.staffName = data.selectedStaff;
+    }
+
+    AdminCore.updateEntryKpis();
+    AdminCore.syncTopButtonsAndBadges();
+    AdminTimetable.render();
+    showNotice(`${currentEntry ? currentEntry.ymd + ' ' + currentEntry.base : entryId} を「${newStatus}」にしました。`);
+    if (typeof AdminMailActions !== 'undefined') AdminMailActions.notifyDoctorReviewedIfComplete(docName);
+
+    if (wasInPopup) {
+      if (nextId) await AdminTimetablePopup.openShiftPopup(nextId);
+      else AdminTimetablePopup.closeShiftPopup();
+    }
+
+    enqueueServerSave([{ entryId, status: newStatus, staffName: data.selectedStaff || '' }]);
+  }
+
+  async function decideWeeklyGroup(entryId, newStatus) {
+    const baseEntry = (data.entries || []).find(e => String(e.entryId) === String(entryId));
+    if (!baseEntry) return;
+    const group = getWeeklyGroupEntries(baseEntry);
+    const targets = group.length > 0 ? group : [baseEntry];
+    const wasInPopup = typeof AdminTimetablePopup !== 'undefined' && AdminTimetablePopup.isActiveEntry(entryId);
+    const nextId = wasInPopup
+      ? AdminTimetablePopup.findNextPendingEntryId(entryId, baseEntry.ymd || '')
+      : '';
+
+    const updates = [];
+    targets.forEach(item => {
+      item.status = newStatus;
+      if (data.selectedStaff) item.staffName = data.selectedStaff;
+      updates.push({ entryId: item.entryId, status: newStatus, staffName: data.selectedStaff || '' });
+    });
+
+    AdminCore.updateEntryKpis();
+    AdminCore.syncTopButtonsAndBadges();
+    AdminTimetable.render();
+    showNotice(`${baseEntry.base} の毎週枠（${targets.length}件）を一気に「${newStatus}」にしました。`);
+    if (typeof AdminMailActions !== 'undefined') AdminMailActions.notifyDoctorReviewedIfComplete(baseEntry.name);
+
+    if (wasInPopup) {
+      if (nextId) await AdminTimetablePopup.openShiftPopup(nextId);
+      else AdminTimetablePopup.closeShiftPopup();
+    }
+    enqueueServerSave(updates);
+  }
+
+  async function applyBulkStatus(newStatus) {
+    const ids = AdminTimetable.getCheckedEntryIds();
+    if (ids.length === 0) {
+      showNotice('一括処理したい応募にチェックを入れてください。');
+      return;
+    }
+    setLoading(true, `${ids.length} 件を「${newStatus}」に更新しています...`);
+    try {
+      const updates = ids.map(entryId => ({ entryId, status: newStatus, staffName: data.selectedStaff || '' }));
+      const res = await runServer('admin_batchUpdateStatuses', [updates, false], true);
+      Object.keys(AdminTimetable.timetableCacheByYmd).forEach(k => delete AdminTimetable.timetableCacheByYmd[k]);
+      AdminTimetable.clearCheckedEntries();
+      showNotice(`${res.changedCount} 件を「${newStatus}」に更新しました。`);
+      await load(data.selectedYmd, false);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return {
+    isFlushing: () => flushingNow,
+    decideSingleEntry,
+    decideWeeklyGroup,
+    applyBulkStatus
+  };
+})();
+</script>

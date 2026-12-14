@@ -1,0 +1,287 @@
+<script>
+const SearchWeeklyConflict = (() => {
+  const DOW_JA = ['日', '月', '火', '水', '木', '金', '土'];
+
+  function ensureModal() {
+    let el = document.getElementById('weeklyConflictModal');
+    if (el) return el;
+    el = document.createElement('div');
+    el.id = 'weeklyConflictModal';
+    el.className = 'weekly-conflict-backdrop';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.addEventListener('click', ev => {
+      if (ev && ev.target === el) closeModal();
+    });
+    el.innerHTML = `
+      <div class="weekly-conflict-dialog" onclick="event.stopPropagation()">
+        <div class="weekly-conflict-title">選択できない曜日・日程のご案内</div>
+        <div id="weeklyConflictMessage" class="weekly-conflict-msg"></div>
+        <div style="font-size:12px;color:#475569;margin-bottom:12px;line-height:1.5;">
+          ※同時間帯のご勤務・ご応募、または午後・夜間の別拠点移動が物理的に困難な日程が含まれているため、この曜日の毎週選択はブロックされています。「カレンダーから探す」または「勤務できる日から探す」より個別の日程をお選びください。
+        </div>
+        <div class="weekly-conflict-actions">
+          <button type="button" class="btn-primary sm-btn" onclick="SearchWeeklyConflict.closeModal()">閉じる</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(el);
+    return el;
+  }
+
+  function formatSingleConflictLine(info) {
+    const ymd = String((info && info.ymd) || '');
+    const parts = ymd.split('-');
+    const mmdd = parts.length === 3 ? `${Number(parts[1])}/${Number(parts[2])}` : ymd;
+
+    let dowChar = (info && info.dowJa) ? String(info.dowJa).replace(/曜日?$/, '') : '';
+    if (!dowChar && /^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
+      const dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+      if (!isNaN(dt.getTime())) dowChar = DOW_JA[dt.getDay()];
+    }
+    const dowFull = dowChar ? `${dowChar}曜日` : '';
+
+    const sH = (info && info.startHour !== undefined) ? Number(info.startHour) : 9;
+    const eH = (info && info.endHour !== undefined) ? Number(info.endHour) : 21;
+    const timeRange = `${String(sH).padStart(2, '0')}:00-${String(eH).padStart(2, '0')}:00`;
+    const locName = (info && (info.baseName || info.displayName || info.base)) || '既存勤務枠';
+    const suffix = (info && info.sourceType === 'own') ? '勤務予定あり（または応募済み）です。' : '応募済みです。';
+
+    return `${mmdd}（${dowFull}）${timeRange}で【${locName}】${suffix}`;
+  }
+
+  function openModal(conflictsInput) {
+    const list = Array.isArray(conflictsInput) ? conflictsInput : [conflictsInput];
+    const valid = list.filter(Boolean);
+    if (valid.length === 0) return;
+
+    const modal = ensureModal();
+    const msgEl = document.getElementById('weeklyConflictMessage');
+    if (msgEl) {
+      const lines = valid.slice(0, 4).map(formatSingleConflictLine);
+      if (valid.length > 4) {
+        lines.push(`ほか ${valid.length - 4} 件の重複・移動不可日程があります。`);
+      }
+      msgEl.innerHTML = lines.map(l => `<div>${App.esc(l)}</div>`).join('');
+    }
+    modal.classList.add('open');
+  }
+
+  function closeModal() {
+    const modal = document.getElementById('weeklyConflictModal');
+    if (modal) modal.classList.remove('open');
+  }
+
+  function isRegularOrFullTimeDoctor() {
+    if (typeof SearchRoleUI !== 'undefined' && typeof SearchRoleUI.isExistingWorker === 'function') {
+      return SearchRoleUI.isExistingWorker();
+    }
+    const doc = (typeof App !== 'undefined' && App.state && App.state.doctor) || {};
+    const prof = (typeof App !== 'undefined' && App.state && App.state.doctorWorkdayProfile) || {};
+    return Boolean(doc.isFullTime || doc.isPartTime || prof.isFullTime || prof.isActiveFullTime || prof.isPartTime);
+  }
+
+  function parseYmdDow(ymd) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(ymd || ''))) return -1;
+    const [y, m, d] = ymd.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    return isNaN(dt.getTime()) ? -1 : dt.getDay();
+  }
+
+  // 医師の既存シフト（常勤・定期非常勤）＋応募済み（審査中・確定）＋選択中カート枠を収集
+  function collectDoctorBusySlots() {
+    const list = [];
+    const prof = (typeof App !== 'undefined' && App.state && App.state.doctorWorkdayProfile) || {};
+    const ownMap = prof.ownSlotsByDate || {};
+
+    Object.keys(ownMap).forEach(ymd => {
+      (ownMap[ymd] || []).forEach(s => {
+        const sH = s.startHour !== undefined ? Number(s.startHour) : Math.floor(Number(s.startMin || 0) / 60);
+        const eH = s.endHour !== undefined ? Number(s.endHour) : Math.ceil(Number(s.endMin || 1260) / 60);
+        list.push({
+          ymd,
+          dow: parseYmdDow(ymd),
+          startHour: Math.max(9, sH || 9),
+          endHour: Math.min(21, eH || 21),
+          baseKey: s.baseKey || '',
+          baseName: s.baseName || s.displayName || s.base || 'ご自身の定期勤務',
+          sourceType: 'own'
+        });
+      });
+    });
+
+    const mp = (typeof App !== 'undefined' && App.state && App.state.myPage) || {};
+    [].concat(mp.entries || [], mp.activeCommitments || []).forEach(e => {
+      if (!e || !e.ymd) return;
+      const st = e.visibleStatus || e.status || '';
+      if (st === '取り下げ' || st === 'お見送り' || st === '見送り') return;
+      list.push({
+        ymd: e.ymd,
+        dow: parseYmdDow(e.ymd),
+        startHour: Number(e.startHour || 9),
+        endHour: Number(e.endHour || 21),
+        baseKey: e.baseKey || '',
+        baseName: e.displayName || e.base || '応募先拠点',
+        sourceType: 'entry'
+      });
+    });
+
+    const cart = (typeof App !== 'undefined' && App.state && App.state.cart) || [];
+    cart.forEach(c => {
+      if (!c || !c.ymd) return;
+      list.push({
+        ymd: c.ymd,
+        dow: parseYmdDow(c.ymd),
+        startHour: Number(c.startHour || 9),
+        endHour: Number(c.endHour || 21),
+        baseKey: c.baseKey || '',
+        baseName: c.displayName || c.baseName || '選択中枠',
+        sourceType: 'cart'
+      });
+    });
+
+    // 重複除去
+    const uniq = new Map();
+    list.forEach(it => {
+      const k = `${it.ymd}_${it.startHour}_${it.endHour}_${it.baseName}`;
+      if (!uniq.has(k)) uniq.set(k, it);
+    });
+    return Array.from(uniq.values()).sort((a, b) => a.ymd.localeCompare(b.ymd));
+  }
+
+  // 現在画面でチェックされている希望時間帯（未選択時は全時間帯＝終日想定）を取得
+  function getRequestedHourRanges() {
+    const amEl = document.querySelector('#step-search input[value="am"]');
+    const pmEl = document.querySelector('#step-search input[value="pm"]');
+    const ntEl = document.querySelector('#step-search input[value="night"]');
+    const ranges = [];
+    if (amEl && amEl.checked) ranges.push({ startHour: 9, endHour: 13 });
+    if (pmEl && pmEl.checked) ranges.push({ startHour: 15, endHour: 18 });
+    if (ntEl && ntEl.checked) ranges.push({ startHour: 18, endHour: 21 });
+    if (ranges.length === 0) {
+      // 時間帯未指定の場合、午後・夜間の別拠点移動不可や同時間帯重複を検知するため 9-21 で判定
+      ranges.push({ startHour: 9, endHour: 21 });
+    }
+    return ranges;
+  }
+
+  function isPhysicallyBlocked(reqRange, busySlot, selectedBaseKeys) {
+    const sA = reqRange.startHour;
+    const eA = reqRange.endHour;
+    const sB = busySlot.startHour;
+    const eB = busySlot.endHour;
+
+    // 1. 実働時間帯の直接重複（休憩13-15時を除く）
+    const expand = (s, e) => {
+      const arr = [];
+      for (let h = s; h < e; h++) {
+        if (h >= 13 && h < 15) continue;
+        arr.push(h);
+      }
+      return arr;
+    };
+    const setA = new Set(expand(sA, eA));
+    const overlap = expand(sB, eB).some(h => setA.has(h));
+    if (overlap) return true;
+
+    // 2. 午後（〜18:00）と夜間（18:00〜）が連続する場合の別拠点移動不可
+    const aEnds18 = (eA === 18 && sA < 18);
+    const bEnds18 = (eB === 18 && sB < 18);
+    const aIsNight = (sA >= 18 || eA > 18);
+    const bIsNight = (sB >= 18 || eB > 18);
+
+    if ((aEnds18 && bIsNight) || (bEnds18 && aIsNight)) {
+      if (!busySlot.baseKey) return true;
+      if (!selectedBaseKeys || selectedBaseKeys.size === 0) return true;
+      // 選択拠点の中に busySlot と異なる拠点が含まれていれば物理移動不可
+      const hasDifferentBase = Array.from(selectedBaseKeys).some(k => k !== busySlot.baseKey);
+      if (hasDifferentBase) return true;
+    }
+
+    return false;
+  }
+
+  // 対象月・除外日設定を考慮して、指定曜日(0..6)に物理移動不可・重複日程があるか返す
+  function getConflictsForDow(sfState, dowNum) {
+    if (!isRegularOrFullTimeDoctor()) return [];
+    const scopedMonths = (typeof SearchCalendar !== 'undefined' && typeof SearchCalendar.getScopedMonths === 'function')
+      ? new Set(SearchCalendar.getScopedMonths(sfState))
+      : new Set();
+    const exclHol = Boolean(document.getElementById('excludeHolidayChk') && document.getElementById('excludeHolidayChk').checked);
+    const exclYe = Boolean(document.getElementById('excludeYearEndChk') && document.getElementById('excludeYearEndChk').checked);
+    const holMap = (typeof App !== 'undefined' && App.state && App.state.holidayMap) || {};
+    const excludedDates = (sfState && sfState.excludedDates) || new Set();
+    const selectedBaseKeys = (sfState && sfState.selectedBaseKeys) || new Set();
+
+    const reqRanges = getRequestedHourRanges();
+    const busySlots = collectDoctorBusySlots();
+
+    return busySlots.filter(bs => {
+      if (bs.dow !== Number(dowNum)) return false;
+      if (scopedMonths.size > 0 && !scopedMonths.has(bs.ymd.slice(0, 7))) return false;
+      if (excludedDates.has(bs.ymd)) return false;
+      if (exclHol && Boolean(holMap[bs.ymd])) return false;
+      if (exclYe) {
+        const mmdd = bs.ymd.slice(5);
+        if (mmdd >= '12-29' || mmdd <= '01-03') return false;
+      }
+      return reqRanges.some(rng => isPhysicallyBlocked(rng, bs, selectedBaseKeys));
+    });
+  }
+
+  // 「毎週から探す」ブロック内の曜日ボタン／チェックボックスに網掛け＆モーダルインターセプトを適用
+  function syncWeeklyDowChipsUI(sfState) {
+    const block = document.getElementById('weeklyFilterBlock');
+    if (!block || !sfState) return;
+
+    const isWeeklyMode = sfState.finderMode === 'weekly';
+    const candidates = block.querySelectorAll('label, button');
+
+    candidates.forEach(el => {
+      const txt = String(el.textContent || '').replace(/\s+/g, '').trim();
+      let dowIdx = -1;
+      for (let i = 0; i < DOW_JA.length; i++) {
+        if (txt === DOW_JA[i] || txt === `${DOW_JA[i]}曜` || txt === `${DOW_JA[i]}曜日`) {
+          dowIdx = i;
+          break;
+        }
+      }
+      if (dowIdx < 0) return;
+
+      const conflicts = isWeeklyMode ? getConflictsForDow(sfState, dowIdx) : [];
+      const inp = el.tagName === 'INPUT' ? el : el.querySelector('input[type="checkbox"]');
+
+      if (conflicts.length > 0) {
+        el.classList.add('is-weekly-blocked', 'dow-chip');
+        el.setAttribute('data-blocked-dow', String(dowIdx));
+        if (inp && inp.checked) {
+          inp.checked = false;
+          if (sfState.selectedDows) sfState.selectedDows.delete(dowIdx);
+        }
+        el.onclick = function(ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (inp) inp.checked = false;
+          if (sfState.selectedDows) sfState.selectedDows.delete(dowIdx);
+          openModal(conflicts);
+          return false;
+        };
+      } else {
+        if (el.hasAttribute('data-blocked-dow')) {
+          el.classList.remove('is-weekly-blocked');
+          el.removeAttribute('data-blocked-dow');
+          el.onclick = null;
+        }
+      }
+    });
+  }
+
+  return {
+    openModal,
+    closeModal,
+    isRegularOrFullTimeDoctor,
+    getConflictsForDow,
+    syncWeeklyDowChipsUI
+  };
+})();
+</script>

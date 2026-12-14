@@ -4,11 +4,14 @@ const AdminCore = (() => {
   const adminKey = initCfg.adminKey || '';
   const AREA_PRIORITY = ['東京', '神奈川', '千葉', '埼玉', '大阪'];
   const CC_ADDRESS = 'doctor-support@caps365.jp';
+  const SESSION_CACHE_KEY = 'CAPS_ADMIN_WB_CACHE_V1';
 
   const data = {
     period: null,
     monthlyLimit: 80,
     selectedYmd: '',
+    selectedStaff: '',
+    staffList: [],
     entries: [],
     timetable: [],
     statistics: null,
@@ -26,9 +29,7 @@ const AdminCore = (() => {
   }
 
   function getFiscalYearLabel() {
-    if (data.period && data.period.fiscalYear) {
-      return `${data.period.fiscalYear}年度`;
-    }
+    if (data.period && data.period.fiscalYear) return `${data.period.fiscalYear}年度`;
     const now = new Date();
     const y = now.getFullYear();
     const m = now.getMonth() + 1;
@@ -81,123 +82,50 @@ const AdminCore = (() => {
     return String(a.displayName || a.base || '').localeCompare(String(b.displayName || b.base || ''), 'ja');
   }
 
-  function getDoctorReviewStatusMap() {
-    const map = {};
-    (data.entries || []).forEach(e => {
-      if (!e || e.status === '取り下げ') return;
-      const lic = String(e.licenseNo || e.name || '').trim();
-      if (!lic) return;
-      if (!map[lic]) {
-        map[lic] = {
-          licenseNo: e.licenseNo || lic,
-          name: e.name || lic,
-          totalActive: 0,
-          pendingCount: 0,
-          confirmedCount: 0,
-          rejectedCount: 0,
-          allReviewed: true
-        };
-      }
-      const st = map[lic];
-      st.totalActive += 1;
-      if (e.status === '未処理') st.pendingCount += 1;
-      else if (e.status === '確定') st.confirmedCount += 1;
-      else if (e.status === '見送り') st.rejectedCount += 1;
+  function syncStaffSelectors() {
+    const list = (data.staffList && data.staffList.length > 0)
+      ? data.staffList
+      : ((data.mailTargets && data.mailTargets.staffList) || ['事務局担当']);
+    data.staffList = list;
+    if (!data.selectedStaff && list.length > 0) {
+      data.selectedStaff = (data.mailTargets && data.mailTargets.selectedStaff) || list[0];
+    }
+
+    ['globalStaffSelect', 'adminStaffSelect'].forEach(id => {
+      const sel = document.getElementById(id);
+      if (!sel) return;
+      sel.innerHTML = list.map(s =>
+        `<option value="${esc(s)}" ${s === data.selectedStaff ? 'selected' : ''}>${esc(s)}</option>`
+      ).join('');
     });
-    Object.keys(map).forEach(lic => {
-      map[lic].allReviewed = map[lic].totalActive > 0 && map[lic].pendingCount === 0;
-    });
-    return map;
+
+    const senderDisp = document.getElementById('mailSenderDisplay');
+    if (senderDisp) senderDisp.textContent = data.selectedStaff || '未選択';
   }
 
-  function setLoading(isLoading, msg) {
-    const bar = document.getElementById('adminLoadingBar');
-    const txt = document.getElementById('adminLoadingText');
-    if (!bar) return;
-    if (msg && txt) txt.textContent = msg;
-    bar.style.display = isLoading ? 'flex' : 'none';
+  function onStaffChanged(newStaff) {
+    data.selectedStaff = newStaff || '';
+    syncStaffSelectors();
+    AdminTimetable.render();
+    AdminMailStats.renderMail();
   }
 
-  function showNotice(msg) {
-    const el = document.getElementById('statusNotice');
-    if (!el) return;
-    el.style.display = 'block';
-    el.textContent = msg;
-  }
-
-  function runServer(fn, args) {
+  function runServer(fn, args, silentError) {
     const finalArgs = (args || []).concat([adminKey]);
     return new Promise((resolve, reject) => {
       const r = google.script.run.withSuccessHandler(resolve).withFailureHandler(err => {
-        setLoading(false);
-        alert('エラー: ' + (err && err.message ? err.message : err));
+        if (typeof AdminCoreActions !== 'undefined') AdminCoreActions.setLoading(false);
+        const errMsg = err && err.message ? err.message : String(err || 'エラーが発生しました');
+        if (!silentError && typeof AdminCoreActions !== 'undefined') {
+          AdminCoreActions.showNotice('エラー: ' + errMsg);
+        }
         reject(err);
       });
       r[fn].apply(r, finalArgs);
     });
   }
 
-  function updateEntryKpis() {
-    const active = (data.entries || []).filter(e => e.status !== '取り下げ' && e.status !== '見送り');
-    const uniqueApplicants = new Set(active.map(e => String(e.licenseNo || e.name || '').trim()).filter(Boolean));
-
-    const pendingRows = (data.entries || []).filter(e => e.status === '未処理');
-    const pendingHours = pendingRows.reduce((s, e) => s + Number(e.hours || 0), 0);
-
-    const conflictRows = (data.entries || []).filter(e => e.hasOverlap && e.status !== '取り下げ' && e.status !== '見送り');
-    const conflictHours = conflictRows.reduce((s, e) => s + Number(e.hours || 0), 0);
-
-    const confirmedRows = (data.entries || []).filter(e => e.status === '確定');
-    const confirmedHours = confirmedRows.reduce((s, e) => s + Number(e.hours || 0), 0);
-
-    document.getElementById('kpiApplicantCount').textContent = `${uniqueApplicants.size} 名`;
-    document.getElementById('kpiApplicantSub').textContent = `応募明細 計 ${active.length} 件`;
-    document.getElementById('kpiPendingHours').textContent = `${pendingHours} 時間`;
-    document.getElementById('kpiPendingSub').textContent = `未処理 ${pendingRows.length} 件`;
-    document.getElementById('kpiConflictHours').textContent = `${conflictHours} 時間`;
-    document.getElementById('kpiConflictSub').textContent = `競合該当 ${conflictRows.length} 件`;
-    document.getElementById('kpiConfirmedHours').textContent = `${confirmedHours} 時間`;
-    document.getElementById('kpiConfirmedSub').textContent = `確定 ${confirmedRows.length} 件`;
-  }
-
-  function syncTopButtonsAndBadges() {
-    const extBtn = document.getElementById('openFullWebBtn');
-    if (extBtn) {
-      if (initCfg.mode !== 'webapp' && initCfg.adminUrl) {
-        extBtn.href = initCfg.adminUrl;
-        extBtn.style.display = 'inline-flex';
-      } else {
-        extBtn.style.display = 'none';
-      }
-    }
-
-    const subjPreview = document.getElementById('mailFixedSubjectPreview');
-    if (subjPreview) subjPreview.textContent = getFixedSubject();
-
-    const pendingCnt = (data.entries || []).filter(e => e.status === '未処理').length;
-    const pBadge = document.getElementById('badgePendingCount');
-    if (pBadge) {
-      pBadge.textContent = `未処理 ${pendingCnt}件`;
-      pBadge.className = pendingCnt > 0 ? 'tab-cnt warn' : 'tab-cnt';
-    }
-
-    const docMap = getDoctorReviewStatusMap();
-    const readyDocs = Object.values(docMap).filter(d => d.allReviewed);
-    const mBadge = document.getElementById('badgeMailCount');
-    if (mBadge) {
-      mBadge.textContent = `送信可 ${readyDocs.length}名`;
-      mBadge.className = readyDocs.length > 0 ? 'tab-cnt warn' : 'tab-cnt';
-    }
-  }
-
-  async function load(ymdOpt) {
-    setLoading(true, '最新の応募・シフトデータを読み込んでいます...');
-    const [res, meta] = await Promise.all([
-      runServer('admin_getWorkbenchPayload', [ymdOpt || '']),
-      runServer('admin_getDashboardMeta', []).catch(() => ({ accessOrderMap: {}, invitedCountsByYearArea: {} }))
-    ]);
-    setLoading(false);
-
+  function applyPayloadToState(res, meta) {
     data.period = res.period;
     data.monthlyLimit = res.monthlyLimit || 80;
     data.selectedYmd = res.selectedYmd;
@@ -213,66 +141,63 @@ const AdminCore = (() => {
       data.selectedLicenses = new Set(res.savedDraft.selectedLicenses || []);
     }
 
-    document.getElementById('wbPeriodLabel').textContent =
-      `対象期間：${res.period.periodLabel} ／ 月間上限：${data.monthlyLimit}時間 ／ CC: ${CC_ADDRESS}`;
+    syncStaffSelectors();
+    if (res.period && res.period.periodLabel) {
+      document.getElementById('wbPeriodLabel').textContent =
+        `対象期間：${res.period.periodLabel} ／ 月間上限：${data.monthlyLimit}時間 ／ CC: ${CC_ADDRESS}`;
+    }
 
     const banner = document.getElementById('overLimitBanner');
     if (res.overLimitAlerts && res.overLimitAlerts.length > 0) {
       banner.style.display = 'block';
-      banner.textContent = '⚠️ 月間80時間超過の注意：' + res.overLimitAlerts.join(' ／ ');
+      banner.textContent = '⚠️ 月間80時間超過：' + res.overLimitAlerts.join(' ／ ');
     } else {
       banner.style.display = 'none';
     }
 
-    updateEntryKpis();
-    syncTopButtonsAndBadges();
+    AdminCoreActions.updateEntryKpis();
+    AdminCoreActions.syncTopButtonsAndBadges();
+    AdminTimetable.rebuildDoctorDropdown();
     AdminTimetable.render();
     AdminMailStats.renderMail();
     AdminMailStats.renderStats();
   }
 
-  function switchTab(tab) {
-    ['timetable', 'mail', 'stats'].forEach(t => {
-      document.getElementById('tab-' + t).classList.toggle('active', t === tab);
-      document.getElementById('panel-' + t).style.display = t === tab ? 'block' : 'none';
-    });
-    if (tab === 'mail') AdminMailStats.renderMail();
-    if (tab === 'stats') AdminMailStats.renderStats();
+  function readSessionCache() {
+    try {
+      const raw = sessionStorage.getItem(SESSION_CACHE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return (parsed && parsed.res && Array.isArray(parsed.res.entries)) ? parsed : null;
+    } catch (e) { return null; }
   }
 
-  async function saveDraft(silent) {
-    AdminMailStats.cacheEdit();
-    setLoading(true, '作業内容を一時保存しています...');
-    const res = await runServer('admin_saveWorkbenchDraft', [{
-      mailEdits: data.mailEdits,
-      selectedLicenses: Array.from(data.selectedLicenses)
-    }]);
-    setLoading(false);
-    if (!silent) showNotice(`作業内容を一時保存しました（保存時刻：${res.savedAt}）。`);
+  function writeSessionCache(res, meta) {
+    try {
+      sessionStorage.setItem(SESSION_CACHE_KEY, JSON.stringify({ savedAt: Date.now(), res, meta }));
+    } catch (e) {}
   }
 
-  async function openConfirmTransfer() {
-    if (!confirm('確定済みの応募データを「先行応募確認表」シートへ転記しますか？')) return;
-    setLoading(true, '先行応募確認表へ転記しています...');
-    const res = await runServer('admin_transferToMatrix', []);
-    setLoading(false);
-    showNotice(`シート「${res.sheetName}」へ招待医師 ${res.doctorCount} 名分を転記しました。`);
-  }
-
-  async function archiveBoard() {
-    if (!confirm('現在の募集枠一覧を次年度案内用の保存シートとして作成しますか？')) return;
-    setLoading(true, '保存シートを作成しています...');
-    const res = await runServer('admin_archiveBoard', []);
-    setLoading(false);
-    showNotice(`保存シート「${res.archiveName}」（${res.rowCount} 件）を作成しました。`);
-  }
-
-  window.addEventListener('DOMContentLoaded', () => load(''));
   return {
     data, CC_ADDRESS, esc, getFixedSubject,
     resolveAreaLabel, getAreaOrderIndex, compareRowsByAreaAndAccess,
-    getDoctorReviewStatusMap, setLoading, showNotice, runServer,
-    load, switchTab, saveDraft, openConfirmTransfer, archiveBoard
+    syncStaffSelectors, onStaffChanged, runServer,
+    applyPayloadToState, readSessionCache, writeSessionCache,
+    getDowJaFromEntry: e => AdminCoreWeekly.getDowJaFromEntry(e),
+    formatHourRangeSlash: (s, e) => AdminCoreWeekly.formatHourRangeSlash(s, e),
+    formatSlashYmd: y => AdminCoreWeekly.formatSlashYmd(y),
+    getWeeklyGroupEntries: e => AdminCoreWeekly.getWeeklyGroupEntries(e),
+    formatWeeklyMailBlock: g => AdminCoreWeekly.formatWeeklyMailBlock(g),
+    getDoctorReviewStatusMap: () => AdminCoreWeekly.getDoctorReviewStatusMap(),
+    setLoading: (f, m) => AdminCoreActions.setLoading(f, m),
+    showNotice: m => AdminCoreActions.showNotice(m),
+    updateEntryKpis: () => AdminCoreActions.updateEntryKpis(),
+    syncTopButtonsAndBadges: () => AdminCoreActions.syncTopButtonsAndBadges(),
+    load: (y, s) => AdminCoreActions.load(y, s),
+    switchTab: (t, o) => AdminCoreActions.switchTab(t, o),
+    saveDraft: s => AdminCoreActions.saveDraft(s),
+    openConfirmTransfer: () => AdminCoreActions.openConfirmTransfer(),
+    archiveBoard: () => AdminCoreActions.archiveBoard()
   };
 })();
 </script>
