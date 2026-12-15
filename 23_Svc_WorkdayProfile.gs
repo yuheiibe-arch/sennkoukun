@@ -1,11 +1,12 @@
 /**
- * 役割: 医師ごとの契約レコード・勤務備考・勤怠シートを統合し、期間内の日別勤務スケジュール（ownSlotsByDate）と属性を構築・キャッシュする
+ * 役割: 医師ごとの契約レコード・勤務備考・勤怠シートを統合し、期間内の日別勤務スケジュール（ownSlotsByDate）、
+ *       定期非常勤の月別契約時間（contractHoursByMonth）・スポット上限（spotLimitByMonth = 80 - 契約時間）を構築・キャッシュする
  * 依存: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_Doctor.gs, 10_Repo_Master.gs,
  *       10_Repo_Calendar.gs, 20_Domain_NoteParser.gs, 22_Svc_WorkdayAttendance.gs, 30_Svc_Slots.gs
  */
 const SvcWorkdayProfile = (() => {
-  const PROFILE_CACHE_PREFIX = 'DOC_WD_PROF_V5_';
-  const RECORDS_CACHE_PREFIX = 'DOC_SHIFT_RECS_V5_';
+  const PROFILE_CACHE_PREFIX = 'DOC_WD_PROF_V7_';
+  const RECORDS_CACHE_PREFIX = 'DOC_SHIFT_RECS_V7_';
   const CACHE_TTL_SEC = 900; // 15分
 
   function normalizeMedId(val) {
@@ -25,7 +26,6 @@ const SvcWorkdayProfile = (() => {
     return diffDays >= 0 && (diffDays % 14 === 0);
   }
 
-  /** 常勤・定期非常勤の契約一覧をScriptCacheに載せ、毎回外部ブックを開くオーバーヘッドを削減する */
   function loadDoctorRecordsCached(period, ss) {
     const cache = CacheService.getScriptCache();
     const recKey = `${RECORDS_CACHE_PREFIX}${period.fiscalYear}_${period.term}`;
@@ -56,14 +56,29 @@ const SvcWorkdayProfile = (() => {
       isPartTime: false,
       isExistingWorker: false,
       showWage: true,
-      ownSlotsByDate: {}
+      ownSlotsByDate: {},
+      contractHoursByMonth: {},
+      spotLimitByMonth: {}
     };
+  }
+
+  function mergeSlotListUnique(baseList, addList) {
+    const out = Array.isArray(baseList) ? baseList.slice() : [];
+    (addList || []).forEach(sl => {
+      if (!sl) return;
+      const dup = out.some(ex =>
+        ex.baseKey === sl.baseKey && Number(ex.startHour) === Number(sl.startHour) && Number(ex.endHour) === Number(sl.endHour)
+      );
+      if (!dup) out.push(sl);
+    });
+    return out;
   }
 
   function getDoctorWorkdayProfile(licenseNo, periodOpt, holidayMapOpt) {
     const normLic = normalizeMedId(licenseNo);
     const ctx = SvcSlots.getCurrentContext();
     const period = periodOpt || ctx.period;
+    const monthlyCap = Number((Config && Config.RULES && Config.RULES.MONTHLY_LIMIT_HOURS) || 80);
 
     if (!normLic) {
       return buildEmptyProfile('');
@@ -87,7 +102,6 @@ const SvcWorkdayProfile = (() => {
       return joinOk && leaveOk;
     });
 
-    // 常勤・定期非常勤の対象期間契約がない医師は即座に返却
     if (matched.length === 0) {
       const spotProfile = buildEmptyProfile(normLic);
       try {
@@ -100,9 +114,9 @@ const SvcWorkdayProfile = (() => {
     const baseInfo = RepoMaster.loadBases(ctx.ss);
 
     const remarksSlotsByDate = {};
+    const partTimeContractSlotsByDate = {};
     let isFullTime = false;
     let isPartTime = false;
-    let hasIrregularOrUnspecifiedBiweekly = false;
     let primaryDept = '小児科';
     const matchedEmpTypes = [];
 
@@ -127,17 +141,18 @@ const SvcWorkdayProfile = (() => {
 
     matched.forEach(rec => {
       if (rec.dept) primaryDept = rec.dept;
-      if (rec.empType === '常勤') {
+      const recIsFull = rec.empType === '常勤';
+      const recIsPart = rec.empType === '定期非常勤';
+      if (recIsFull) {
         isFullTime = true;
         if (!matchedEmpTypes.includes('常勤')) matchedEmpTypes.push('常勤');
       }
-      if (rec.empType === '定期非常勤') {
+      if (recIsPart) {
         isPartTime = true;
         if (!matchedEmpTypes.includes('定期非常勤')) matchedEmpTypes.push('定期非常勤');
       }
 
       const parsed = NoteParser.parseDoctorRecord(rec, safeResolveBaseKey);
-      if (parsed.hasIrregular) hasIrregularOrUnspecifiedBiweekly = true;
 
       dates.forEach(ymd => {
         const dm = UtilDate.getDayMeta(ymd);
@@ -155,50 +170,68 @@ const SvcWorkdayProfile = (() => {
             if (!sh.dows.includes(dm.dow) || !sh.weeks.includes(dm.nthWeek)) return;
             if (sh.biweeklyAnchorYmd && !matchesBiweeklyAnchor(ymd, sh.biweeklyAnchorYmd)) return;
 
-            if (!remarksSlotsByDate[ymd]) remarksSlotsByDate[ymd] = [];
-
             const baseObj = baseInfo.baseByKey[sh.baseKey];
             const dispName = baseObj
               ? (baseObj.canonical || baseObj.displayName || sh.baseKey)
               : (rawNameByFallbackKey[sh.baseKey] || '自院');
 
-            const dup = remarksSlotsByDate[ymd].some(ex =>
-              ex.baseKey === sh.baseKey && ex.startHour === sh.startHour && ex.endHour === sh.endHour
-            );
-            if (!dup) {
-              remarksSlotsByDate[ymd].push({
-                baseKey: baseObj ? baseObj.baseKey : sh.baseKey,
-                displayName: dispName,
-                startHour: sh.startHour,
-                endHour: sh.endHour,
-                startMin: sh.startHour * 60,
-                endMin: sh.endHour * 60
-              });
+            const slotItem = {
+              baseKey: baseObj ? baseObj.baseKey : sh.baseKey,
+              displayName: dispName,
+              startHour: sh.startHour,
+              endHour: sh.endHour,
+              startMin: sh.startHour * 60,
+              endMin: sh.endHour * 60
+            };
+
+            remarksSlotsByDate[ymd] = mergeSlotListUnique(remarksSlotsByDate[ymd], [slotItem]);
+            if (recIsPart) {
+              partTimeContractSlotsByDate[ymd] = mergeSlotListUnique(partTimeContractSlotsByDate[ymd], [slotItem]);
             }
           });
         });
       });
     });
 
-    let ownSlotsByDate = remarksSlotsByDate;
+    // ★契約上の勤務日は無条件でブロック維持（有給・欠勤等による解除は行わず、勤怠側の登録枠のみ加算マージ）
+    const ownSlotsByDate = {};
+    Object.keys(remarksSlotsByDate).forEach(ymd => {
+      ownSlotsByDate[ymd] = remarksSlotsByDate[ymd].slice();
+    });
+
     if (typeof SvcWorkdayAttendance !== 'undefined' && typeof SvcWorkdayAttendance.loadDoctorAttendanceSlots === 'function') {
       const attRes = SvcWorkdayAttendance.loadDoctorAttendanceSlots(
         normLic, period, baseInfo, primaryDept, safeResolveBaseKey, rawNameByFallbackKey, ctx.ss, matchedEmpTypes
       );
 
-      if (attRes.hasShiftsInPeriod && (Object.keys(remarksSlotsByDate).length === 0 || hasIrregularOrUnspecifiedBiweekly)) {
-        ownSlotsByDate = attRes.slotsByDate;
-      } else if (attRes.foundDoctorColumn) {
-        const merged = {};
-        Object.keys(remarksSlotsByDate).forEach(ymd => {
-          if (attRes.exceptionOffDates[ymd]) return;
-          merged[ymd] = remarksSlotsByDate[ymd].slice();
+      if (attRes.foundDoctorColumn) {
+        Object.keys(attRes.slotsByDate || {}).forEach(ymd => {
+          ownSlotsByDate[ymd] = mergeSlotListUnique(ownSlotsByDate[ymd], attRes.slotsByDate[ymd]);
         });
-        Object.keys(attRes.subSlotsByDate).forEach(ymd => {
-          merged[ymd] = attRes.subSlotsByDate[ymd].slice();
+        Object.keys(attRes.subSlotsByDate || {}).forEach(ymd => {
+          ownSlotsByDate[ymd] = mergeSlotListUnique(ownSlotsByDate[ymd], attRes.subSlotsByDate[ymd]);
         });
-        ownSlotsByDate = merged;
       }
+    }
+
+    // 定期非常勤の月別契約時間と月間スポット可能上限（80 - 契約時間）を算出
+    const contractHoursByMonth = {};
+    const spotLimitByMonth = {};
+    const targetMonths = Array.isArray(period.months) ? period.months : [];
+
+    if (!isFullTime && isPartTime) {
+      targetMonths.forEach(ym => { contractHoursByMonth[ym] = 0; });
+      Object.keys(partTimeContractSlotsByDate).forEach(ymd => {
+        const ym = String(ymd).slice(0, 7);
+        const daySlots = partTimeContractSlotsByDate[ymd] || [];
+        daySlots.forEach(sl => {
+          const hrs = UtilDate.expandWorkHours(Number(sl.startHour), Number(sl.endHour)).length;
+          contractHoursByMonth[ym] = (contractHoursByMonth[ym] || 0) + hrs;
+        });
+      });
+      Object.keys(contractHoursByMonth).forEach(ym => {
+        spotLimitByMonth[ym] = Math.max(0, monthlyCap - Number(contractHoursByMonth[ym] || 0));
+      });
     }
 
     const empType = isFullTime ? '常勤' : (isPartTime ? '定期非常勤' : '');
@@ -210,7 +243,9 @@ const SvcWorkdayProfile = (() => {
       isPartTime,
       isExistingWorker,
       showWage: !isFullTime,
-      ownSlotsByDate
+      ownSlotsByDate,
+      contractHoursByMonth,
+      spotLimitByMonth
     };
 
     try {

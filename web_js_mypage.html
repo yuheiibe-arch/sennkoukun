@@ -9,6 +9,13 @@ const MyPageView = (() => {
     return Boolean(App.state && App.state.doctor && App.state.doctor.isFullTime);
   }
 
+  function isPartTime() {
+    if (typeof CartState !== 'undefined' && typeof CartState.isPartTimeDoctor === 'function') {
+      return CartState.isPartTimeDoctor();
+    }
+    return false;
+  }
+
   function shouldShowWage() {
     if (typeof CartState !== 'undefined' && typeof CartState.shouldShowWage === 'function') {
       return CartState.shouldShowWage();
@@ -90,6 +97,7 @@ const MyPageView = (() => {
     const mp = App.state.myPage;
     if (!mp) return;
     const fullTime = isFullTime();
+    const partTime = isPartTime();
     const showWage = shouldShowWage();
     const defaultLimit = Number(mp.monthlyLimit || App.state.monthlyLimit || 80);
     const ownMonthly = (typeof CartState !== 'undefined' && typeof CartState.calcOwnMonthlyStatsMap === 'function')
@@ -98,9 +106,13 @@ const MyPageView = (() => {
 
     const pTitle = document.getElementById('mypagePeriodTitle');
     if (pTitle && App.state.period) {
-      pTitle.textContent = fullTime
-        ? `${App.state.period.periodLabel}（所定休出のご応募状況 ／ ※12連勤以上にならないようご注意ください）`
-        : `${App.state.period.periodLabel}（月間上限 ${defaultLimit} 時間）`;
+      if (fullTime) {
+        pTitle.textContent = `${App.state.period.periodLabel}（所定休出のご応募状況 ／ ※12連勤以上にならないようご注意ください）`;
+      } else if (partTime) {
+        pTitle.textContent = `${App.state.period.periodLabel}（月間上限 ${defaultLimit} 時間 ※定期非常勤の契約時間を除く）`;
+      } else {
+        pTitle.textContent = `${App.state.period.periodLabel}（月間上限 ${defaultLimit} 時間）`;
+      }
     }
 
     const grid = document.getElementById('mypageMonthMeterGrid');
@@ -135,17 +147,24 @@ const MyPageView = (() => {
             </div>`;
           }
 
-          const limit = Number(m.limit !== undefined ? m.limit : defaultLimit);
-          const remRaw = m.remainingHours !== undefined
-            ? m.remainingHours
-            : (m.remainHours !== undefined ? m.remainHours : Math.max(0, limit - confirmed));
-          const remaining = Number(isNaN(Number(remRaw)) ? Math.max(0, limit - confirmed) : remRaw);
-          const isOver = Boolean(m.overLimit) || (confirmed > limit);
-          const overTxt = isOver ? `<div class="over-warn-text">月${limit}時間を超過しています</div>` : '';
+          const contractHrs = (partTime && typeof CartState !== 'undefined' && typeof CartState.getContractHoursForMonth === 'function')
+            ? CartState.getContractHoursForMonth(m.ym)
+            : 0;
+          const limit = (partTime && typeof CartState !== 'undefined' && typeof CartState.getMonthlySpotLimit === 'function')
+            ? CartState.getMonthlySpotLimit(m.ym)
+            : Number(m.limit !== undefined ? m.limit : defaultLimit);
+
+          const remaining = Math.max(0, limit - confirmed);
+          const isOver = confirmed > limit;
+          const contractNote = (partTime && contractHrs > 0)
+            ? `<div class="month-box-stat">定期契約：${contractHrs}時間（総枠${defaultLimit}h − 契約${contractHrs}h ＝ スポット上限${limit}h）</div>`
+            : '';
+          const overTxt = isOver ? `<div class="over-warn-text">スポット上限（${limit}時間）を超過しています</div>` : '';
 
           return `<div class="month-box">
             <div class="month-box-title">${App.esc(label)}</div>
-            <div class="month-box-stat">確定：${confirmed}時間 ／ 審査中：${pending}時間</div>
+            ${contractNote}
+            <div class="month-box-stat">スポット確定：${confirmed}時間 ／ 審査中：${pending}時間</div>
             <div class="month-box-rem">残り目安：${remaining}時間（上限${limit}時間）</div>
             ${overTxt}
           </div>`;

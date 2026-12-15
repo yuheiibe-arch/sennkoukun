@@ -19,6 +19,15 @@ const CartState = (() => {
     return emp === '常勤';
   }
 
+  function isPartTimeDoctor() {
+    if (isFullTimeDoctor()) return false;
+    const prof = getWorkdayProfile();
+    if (prof && typeof prof.isPartTime === 'boolean') return prof.isPartTime;
+    const doc = App.state && App.state.doctor;
+    if (doc && (doc.isPartTime || doc.empType === '定期非常勤')) return true;
+    return false;
+  }
+
   function isExistingWorker() {
     const prof = getWorkdayProfile();
     if (prof && typeof prof.isExistingWorker === 'boolean') return prof.isExistingWorker;
@@ -44,6 +53,26 @@ const CartState = (() => {
       : {};
   }
 
+  function resolveStartHour(sl) {
+    if (sl && sl.startHour !== undefined && sl.startHour !== null && !isNaN(Number(sl.startHour))) {
+      return Number(sl.startHour);
+    }
+    if (sl && sl.startMin !== undefined && sl.startMin !== null && !isNaN(Number(sl.startMin))) {
+      return Math.floor(Number(sl.startMin) / 60);
+    }
+    return 0;
+  }
+
+  function resolveEndHour(sl) {
+    if (sl && sl.endHour !== undefined && sl.endHour !== null && !isNaN(Number(sl.endHour))) {
+      return Number(sl.endHour);
+    }
+    if (sl && sl.endMin !== undefined && sl.endMin !== null && !isNaN(Number(sl.endMin))) {
+      return Math.ceil(Number(sl.endMin) / 60);
+    }
+    return 24;
+  }
+
   function calcNetSlotHours(startHour, endHour) {
     const s = Number(startHour);
     const e = Number(endHour);
@@ -66,10 +95,33 @@ const CartState = (() => {
       if (!res[ym]) res[ym] = { ownHours: 0, ownDays: 0 };
       res[ym].ownDays += 1;
       slots.forEach(sl => {
-        res[ym].ownHours += calcNetSlotHours(sl.startHour, sl.endHour);
+        res[ym].ownHours += calcNetSlotHours(resolveStartHour(sl), resolveEndHour(sl));
       });
     });
     return res;
+  }
+
+  /** 定期非常勤の当月契約時間を取得する（なければ ownMonthly からフォールバック算出） */
+  function getContractHoursForMonth(ym) {
+    if (!isPartTimeDoctor() || !ym) return 0;
+    const prof = getWorkdayProfile();
+    if (prof && prof.contractHoursByMonth && prof.contractHoursByMonth[ym] !== undefined) {
+      return Number(prof.contractHoursByMonth[ym] || 0);
+    }
+    const ownMonthly = calcOwnMonthlyStatsMap();
+    return (ownMonthly[ym] && Number(ownMonthly[ym].ownHours)) || 0;
+  }
+
+  /** 月間スポット応募上限（スポット医師: 80h / 定期非常勤: 80 - 当月契約時間）を返す */
+  function getMonthlySpotLimit(ym) {
+    const baseCap = Number((App.state && App.state.monthlyLimit) || 80);
+    if (!isPartTimeDoctor() || !ym) return baseCap;
+    const prof = getWorkdayProfile();
+    if (prof && prof.spotLimitByMonth && prof.spotLimitByMonth[ym] !== undefined) {
+      return Number(prof.spotLimitByMonth[ym]);
+    }
+    const contractHrs = getContractHoursForMonth(ym);
+    return Math.max(0, baseCap - contractHrs);
   }
 
   function getDraftKey() {
@@ -149,10 +201,12 @@ const CartState = (() => {
     for (let i = 0; i < ownSlots.length; i++) {
       const ow = ownSlots[i];
       if (!ow) continue;
-      if (App.hasHourOverlapClient(ow.startHour, ow.endHour, startHour, endHour)) {
-        return { blocked: true, reason: `ご自身の勤務（${ow.displayName || '自院'} ${ow.startHour}-${ow.endHour}）と重複` };
+      const owS = resolveStartHour(ow);
+      const owE = resolveEndHour(ow);
+      if (App.hasHourOverlapClient(owS, owE, startHour, endHour)) {
+        return { blocked: true, reason: `ご自身の勤務（${ow.displayName || '自院'} ${owS}-${owE}）と重複` };
       }
-      if (hasCrossBaseTransferConflict(targetBaseKey, startHour, endHour, ow.baseKey, ow.startHour, ow.endHour)) {
+      if (hasCrossBaseTransferConflict(targetBaseKey, startHour, endHour, ow.baseKey, owS, owE)) {
         return { blocked: true, reason: '18:00までの勤務後は18:00以降に別拠点へ選択不可' };
       }
     }
@@ -187,7 +241,6 @@ const CartState = (() => {
   }
 
   function calcMonthlyProjection() {
-    const limit = App.state.monthlyLimit || 80;
     const showWage = shouldShowWage();
     const ownMonthly = calcOwnMonthlyStatsMap();
     const map = {};
@@ -198,11 +251,14 @@ const CartState = (() => {
         confirmedHours: 0, pendingHours: 0
       };
       const own = ownMonthly[ym] || { ownHours: 0, ownDays: 0 };
+      const contractHours = getContractHoursForMonth(ym);
+      const limit = getMonthlySpotLimit(ym);
       map[ym] = {
         ym,
         label: `${Number(ym.split('-')[1])}月`,
         ownHours: own.ownHours,
         ownDays: own.ownDays,
+        contractHours,
         confirmed: baseStat.confirmedHours || 0,
         pending: baseStat.pendingHours || 0,
         cart: 0,
@@ -215,11 +271,14 @@ const CartState = (() => {
     (App.state.cart || []).forEach(item => {
       if (!map[item.ym]) {
         const own = ownMonthly[item.ym] || { ownHours: 0, ownDays: 0 };
+        const contractHours = getContractHoursForMonth(item.ym);
+        const limit = getMonthlySpotLimit(item.ym);
         map[item.ym] = {
           ym: item.ym,
           label: `${Number(item.ym.split('-')[1])}月`,
           ownHours: own.ownHours,
           ownDays: own.ownDays,
+          contractHours,
           confirmed: 0,
           pending: 0,
           cart: 0,
@@ -241,7 +300,10 @@ const CartState = (() => {
     getWorkdayProfile,
     getOwnSlotsMap,
     calcOwnMonthlyStatsMap,
+    getContractHoursForMonth,
+    getMonthlySpotLimit,
     isFullTimeDoctor,
+    isPartTimeDoctor,
     isExistingWorker,
     shouldShowWage,
     getDraftKey,

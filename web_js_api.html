@@ -10,6 +10,7 @@ const App = (() => {
     clientToken: '',
     sessionToken: '',
     doctor: null,
+    doctorWorkdayProfile: null,
     period: null,
     stopAccept: false,
     monthlyLimit: 80,
@@ -179,6 +180,7 @@ const App = (() => {
   function logout() {
     state.sessionToken = '';
     state.doctor = null;
+    state.doctorWorkdayProfile = null;
     state.cart = [];
     try { window.sessionStorage.removeItem(SESSION_KEY); } catch (e) {}
     const userArea = document.getElementById('headerUserArea');
@@ -201,6 +203,7 @@ const App = (() => {
     state.holidayMap = res.holidayMap || {};
     state.cards = res.cards || [];
     state.myPage = res.myPage || { months: [], entries: [], activeCommitments: [] };
+    state.doctorWorkdayProfile = res.doctorWorkdayProfile || (state.myPage && state.myPage.doctorWorkdayProfile) || null;
     if (res.doctor) state.doctor = res.doctor;
 
     if (typeof CartView !== 'undefined' && CartView.restoreDraftIfAvailable) {

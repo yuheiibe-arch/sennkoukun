@@ -3,6 +3,26 @@
  * 依存: 01_Util_Date.gs, 23_Svc_WorkdayProfile.gs
  */
 const SvcDoctorWorkdayGuard = (() => {
+  function resolveSlotStartHour(sl) {
+    if (sl && sl.startHour !== undefined && sl.startHour !== null && !isNaN(Number(sl.startHour))) {
+      return Number(sl.startHour);
+    }
+    if (sl && sl.startMin !== undefined && sl.startMin !== null && !isNaN(Number(sl.startMin))) {
+      return Math.floor(Number(sl.startMin) / 60);
+    }
+    return 0;
+  }
+
+  function resolveSlotEndHour(sl) {
+    if (sl && sl.endHour !== undefined && sl.endHour !== null && !isNaN(Number(sl.endHour))) {
+      return Number(sl.endHour);
+    }
+    if (sl && sl.endMin !== undefined && sl.endMin !== null && !isNaN(Number(sl.endMin))) {
+      return Math.ceil(Number(sl.endMin) / 60);
+    }
+    return 24;
+  }
+
   function isNightOrLateSlot(startHour, endHour) {
     const s = Number(startHour);
     const e = Number(endHour);
@@ -89,10 +109,16 @@ const SvcDoctorWorkdayGuard = (() => {
         if (oCopy.available === false) return oCopy;
 
         if (daySlots.length > 0) {
-          const optOverlap = daySlots.some(sl =>
-            UtilDate.hasHourOverlap(sl.startHour, sl.endHour, oCopy.startHour, oCopy.endHour) ||
-            hasCrossBaseTransferConflict(copy.baseKey, oCopy.startHour, oCopy.endHour, sl.baseKey, sl.startHour, sl.endHour)
-          );
+          const optOverlap = daySlots.some(sl => {
+            const slStartH = resolveSlotStartHour(sl);
+            const slEndH = resolveSlotEndHour(sl);
+            const slBase = sl.baseKey || sl.baseName || '';
+            const cardBase = copy.baseKey || copy.canonical || '';
+            return (
+              UtilDate.hasHourOverlap(slStartH, slEndH, oCopy.startHour, oCopy.endHour) ||
+              hasCrossBaseTransferConflict(cardBase, oCopy.startHour, oCopy.endHour, slBase, slStartH, slEndH)
+            );
+          });
           if (optOverlap) {
             oCopy.available = false;
             oCopy.blockedByOwnSchedule = true;
@@ -120,6 +146,8 @@ const SvcDoctorWorkdayGuard = (() => {
   }
 
   return Object.freeze({
+    resolveSlotStartHour,
+    resolveSlotEndHour,
     getDoctorWorkdayProfile,
     applyToCandidateCards
   });

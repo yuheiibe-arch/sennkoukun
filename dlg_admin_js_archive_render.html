@@ -1,0 +1,305 @@
+<script>
+const AdminArchiveRender = (() => {
+  function esc(str) {
+    return String(str === null || str === undefined ? '' : str)
+      .replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function findStatsPanel() {
+    return document.getElementById('panel-stats')
+      || (document.getElementById('areaDashboardTableBody') && document.getElementById('areaDashboardTableBody').closest('.card, section, div'));
+  }
+
+  function injectStyleOnce() {
+    if (document.getElementById('archiveDashSubtabStyle')) return;
+    const st = document.createElement('style');
+    st.id = 'archiveDashSubtabStyle';
+    st.textContent = `
+      @keyframes archSpin {
+        to { transform: rotate(360deg); }
+      }
+      @keyframes archShimmer {
+        0% { background-position: -200% 0; }
+        100% { background-position: 200% 0; }
+      }
+      @keyframes archFlashDone {
+        0% { box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.28); background-color: #EFF6FF; }
+        100% { box-shadow: none; background-color: transparent; }
+      }
+      .arch-btn-spinner {
+        display: inline-block;
+        width: 11px;
+        height: 11px;
+        margin-right: 6px;
+        border: 2px solid currentColor;
+        border-right-color: transparent;
+        border-radius: 50%;
+        vertical-align: -1px;
+        animation: archSpin 0.7s linear infinite;
+      }
+      .arch-loading-banner {
+        display: none;
+        align-items: center;
+        gap: 10px;
+        margin: 0 0 12px 0;
+        padding: 10px 14px;
+        border-radius: 8px;
+        border: 1px solid #BFDBFE;
+        background: linear-gradient(90deg, #EFF6FF 0%, #DBEAFE 50%, #EFF6FF 100%);
+        background-size: 200% 100%;
+        animation: archShimmer 1.6s ease-in-out infinite;
+        color: #1E3A8A;
+        font-size: 13px;
+        font-weight: 700;
+      }
+      .arch-loading-banner.is-active {
+        display: flex;
+      }
+      .arch-banner-spinner {
+        width: 15px;
+        height: 15px;
+        border: 2.5px solid #2563EB;
+        border-right-color: transparent;
+        border-radius: 50%;
+        animation: archSpin 0.75s linear infinite;
+        flex-shrink: 0;
+      }
+      .arch-skeleton-bar {
+        height: 14px;
+        border-radius: 6px;
+        background: linear-gradient(90deg, #E2E8F0 25%, #F1F5F9 50%, #E2E8F0 75%);
+        background-size: 200% 100%;
+        animation: archShimmer 1.2s infinite;
+      }
+      .arch-flash-done {
+        animation: archFlashDone 0.75s ease-out;
+        border-radius: 8px;
+      }
+      .arch-mode-badge {
+        margin-left: 8px;
+        font-size: 12px;
+        color: #0F172A;
+        background: #E0F2FE;
+        border: 1px solid #BAE6FD;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-weight: 600;
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function ensureLoadingBanner(panel) {
+    if (!panel) return null;
+    let banner = document.getElementById('archiveLoadingBanner');
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'archiveLoadingBanner';
+      banner.className = 'arch-loading-banner';
+      banner.innerHTML = `<span class="arch-banner-spinner"></span><span id="archiveLoadingText">集計データを読み込んでいます...</span>`;
+      const tabs = document.getElementById('periodHistoryTabs');
+      if (tabs && tabs.parentElement) {
+        tabs.parentElement.insertAdjacentElement('afterend', banner);
+      } else {
+        panel.insertBefore(banner, panel.firstChild);
+      }
+    }
+    return banner;
+  }
+
+  function getDomRefs() {
+    const panel = findStatsPanel();
+    if (!panel) return {};
+    const tables = panel.querySelectorAll('table');
+    const kpiBoxes = panel.querySelectorAll('.dash-kpi-box');
+    return {
+      panel,
+      kpiContainer: (kpiBoxes.length > 0 && kpiBoxes[0].parentElement) || document.getElementById('statsKpiGrid') || null,
+      areaThead: tables[0] ? tables[0].querySelector('thead') : null,
+      areaTbody: (tables[0] ? tables[0].querySelector('tbody') : null) || document.getElementById('areaDashboardTableBody'),
+      docThead: tables[1] ? tables[1].querySelector('thead') : null,
+      docTbody: (tables[1] ? tables[1].querySelector('tbody') : null) || document.getElementById('statsTableBody')
+    };
+  }
+
+  function saveOriginalHeadersOnce(refs) {
+    if (refs.areaThead && !refs.areaThead.dataset.origHtml) refs.areaThead.dataset.origHtml = refs.areaThead.innerHTML;
+    if (refs.docThead && !refs.docThead.dataset.origHtml) refs.docThead.dataset.origHtml = refs.docThead.innerHTML;
+  }
+
+  function restoreDefaultHeaders() {
+    const refs = getDomRefs();
+    saveOriginalHeadersOnce(refs);
+    if (refs.areaThead && refs.areaThead.dataset.origHtml) refs.areaThead.innerHTML = refs.areaThead.dataset.origHtml;
+    if (refs.docThead && refs.docThead.dataset.origHtml) refs.docThead.innerHTML = refs.docThead.dataset.origHtml;
+    const badge = document.getElementById('archiveModeBadge');
+    if (badge) badge.style.display = 'none';
+  }
+
+  function setLoadingState(isLoading, targetLabel) {
+    injectStyleOnce();
+    const refs = getDomRefs();
+    const banner = ensureLoadingBanner(refs.panel);
+    const txt = document.getElementById('archiveLoadingText');
+
+    if (banner) {
+      banner.classList.toggle('is-active', Boolean(isLoading));
+      if (isLoading && txt) {
+        txt.textContent = targetLabel
+          ? `「${targetLabel}」の集計データを取得・計算しています...`
+          : '集計データを読み込んでいます...';
+      }
+    }
+
+    const tabHost = document.getElementById('periodHistoryTabs');
+    if (tabHost) {
+      tabHost.querySelectorAll('button').forEach(btn => {
+        btn.disabled = Boolean(isLoading);
+      });
+    }
+
+    if (!isLoading) return;
+
+    if (refs.kpiContainer) {
+      refs.kpiContainer.innerHTML = [0, 1, 2, 3].map(() => `
+        <div class="dash-kpi-box">
+          <div class="arch-skeleton-bar" style="width:65%;margin-bottom:10px;"></div>
+          <div class="arch-skeleton-bar" style="width:45%;height:22px;"></div>
+        </div>
+      `).join('');
+    }
+
+    if (refs.areaTbody) {
+      refs.areaTbody.innerHTML = [0, 1, 2, 3, 4].map(() => `
+        <tr>
+          <td><div class="arch-skeleton-bar" style="width:70%;"></div></td>
+          <td><div class="arch-skeleton-bar" style="width:60%;"></div></td>
+          <td><div class="arch-skeleton-bar" style="width:50%;"></div></td>
+          <td><div class="arch-skeleton-bar" style="width:55%;"></div></td>
+          <td><div class="arch-skeleton-bar" style="width:45%;"></div></td>
+          <td><div class="arch-skeleton-bar" style="width:60%;"></div></td>
+        </tr>
+      `).join('');
+    }
+
+    if (refs.docTbody) {
+      refs.docTbody.innerHTML = [0, 1, 2].map(() => `
+        <tr>
+          <td colspan="6"><div class="arch-skeleton-bar" style="width:92%;"></div></td>
+        </tr>
+      `).join('');
+    }
+  }
+
+  function flashCompleted() {
+    const refs = getDomRefs();
+    [refs.kpiContainer, refs.areaTbody && refs.areaTbody.closest('table'), refs.docTbody && refs.docTbody.closest('table')]
+      .filter(Boolean)
+      .forEach(el => {
+        el.classList.remove('arch-flash-done');
+        void el.offsetWidth;
+        el.classList.add('arch-flash-done');
+      });
+  }
+
+  function renderControls(modes, currentMode, loadingMode) {
+    injectStyleOnce();
+    const refs = getDomRefs();
+    ensureLoadingBanner(refs.panel);
+
+    const tabHost = document.getElementById('periodHistoryTabs');
+    if (tabHost) {
+      tabHost.innerHTML = modes.map((m, idx) => {
+        const isLoadingThis = Boolean(loadingMode && loadingMode === m.key);
+        const isActive = currentMode === m.key || isLoadingThis;
+        const cls = isActive ? 'btn btn-confirm btn-xs' : 'btn btn-xs';
+        const btnId = m.key ? `histTab-${m.key}-${idx}` : 'histTab-current';
+        const spinner = isLoadingThis ? '<span class="arch-btn-spinner"></span>' : '';
+        const text = isLoadingThis ? `${m.label} 読込中...` : m.label;
+        const disabledAttr = loadingMode ? 'disabled' : '';
+        return `<button type="button" id="${btnId}" class="${cls}" ${disabledAttr} onclick="AdminArchiveDashboard.switchView('${esc(m.key)}')">${spinner}${esc(text)}</button>`;
+      }).join('') + `<span id="archiveModeBadge" class="arch-mode-badge" style="display:none;"></span>`;
+    }
+
+    const panel = refs.panel;
+    if (panel) {
+      const sig = modes.map(m => m.key).join('|');
+      panel.querySelectorAll('select').forEach(sel => {
+        if (sel.dataset.archSig !== sig) {
+          sel.innerHTML = modes.map(m => `<option value="${esc(m.key)}">${esc(m.label)}</option>`).join('');
+          sel.dataset.archSig = sig;
+          sel.onchange = function () { AdminArchiveDashboard.switchView(this.value); };
+        }
+        sel.disabled = Boolean(loadingMode);
+        if (sel.value !== currentMode) sel.value = currentMode;
+      });
+    }
+  }
+
+  function renderArchiveSummary(data) {
+    const refs = getDomRefs();
+    saveOriginalHeadersOnce(refs);
+    setLoadingState(false);
+
+    const badge = document.getElementById('archiveModeBadge');
+    if (badge) {
+      badge.style.display = 'inline-block';
+      badge.textContent = `${data.sourceLabel || data.sheetName}（${data.totalHours}h / ${data.doctorCount}名）`;
+    }
+
+    if (refs.kpiContainer) {
+      const avg = Number((Number(data.totalHours || 0) / 6).toFixed(1));
+      refs.kpiContainer.innerHTML = `
+        <div class="dash-kpi-box"><div class="dash-kpi-label">${esc(data.sheetName)} 獲得合計時間</div><div class="dash-kpi-val">${esc(data.totalHours)} 時間</div></div>
+        <div class="dash-kpi-box"><div class="dash-kpi-label">${esc(data.sheetName)} 確定枠数</div><div class="dash-kpi-val">${esc(data.totalSlots)} 枠</div></div>
+        <div class="dash-kpi-box"><div class="dash-kpi-label">月間平均（6ヶ月換算）</div><div class="dash-kpi-val">${avg} 時間/月</div></div>
+        <div class="dash-kpi-box"><div class="dash-kpi-label">稼働医師数（バイネーム）</div><div class="dash-kpi-val">${esc(data.doctorCount)} 名</div></div>
+      `;
+    }
+
+    if (refs.areaThead) {
+      refs.areaThead.innerHTML = '<tr><th>エリア</th><th>獲得時間数</th><th>確定枠数</th><th>月平均（6ヶ月）</th><th>稼働医師数</th><th>対象期</th></tr>';
+    }
+    if (refs.areaTbody) {
+      refs.areaTbody.innerHTML = (data.areas || []).map(a => `
+        <tr>
+          <td><strong>${esc(a.area)}</strong></td>
+          <td><strong>${esc(a.hours)} 時間</strong></td>
+          <td>${esc(a.slots)} 枠</td>
+          <td>${Number((Number(a.hours || 0) / 6).toFixed(1))} 時間/月</td>
+          <td>${esc(a.doctorCount)} 名</td>
+          <td>${esc(data.sheetName)}</td>
+        </tr>
+      `).join('');
+    }
+
+    if (refs.docThead) {
+      refs.docThead.innerHTML = '<tr><th>医師名</th><th>地域・診療科</th><th>確定時間合計（枠数）</th><th>月間平均（6ヶ月）</th><th>医籍番号</th><th>対象期</th></tr>';
+    }
+    if (refs.docTbody) {
+      refs.docTbody.innerHTML = (!data.doctors || data.doctors.length === 0)
+        ? `<tr><td colspan="6">${esc(data.sheetName)} の稼働データがありません。</td></tr>`
+        : data.doctors.map(d => `
+          <tr>
+            <td><strong>${esc(d.name)} 先生</strong></td>
+            <td>${esc(d.area)} ${esc(d.dept)}</td>
+            <td><strong>${esc(d.hours)} 時間</strong>（${esc(d.slots)}枠）</td>
+            <td>${esc(d.monthlyAvgHours)} 時間/月</td>
+            <td>${esc(d.medId || '—')}</td>
+            <td>${esc(data.sheetName)}</td>
+          </tr>
+        `).join('');
+    }
+
+    flashCompleted();
+  }
+
+  return {
+    renderControls,
+    restoreDefaultHeaders,
+    setLoadingState,
+    renderArchiveSummary,
+    flashCompleted
+  };
+})();
+</script>

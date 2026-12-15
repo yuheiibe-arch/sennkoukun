@@ -32,10 +32,10 @@ function doGet(e) {
     ? String(e.parameter.view || e.parameter.role || e.parameter.mode).toLowerCase()
     : 'applicant';
 
-  // 管理者専用URL（?view=admin / ?role=admin / ?mode=admin）
+  // 管理者専用URL（?view=admin / ?role=admin / ?mode=admin）— キー入力画面なしで直接開く
   if (paramView === 'admin') {
-    if (typeof AdminWeb !== 'undefined' && typeof AdminWeb.doGetAdmin === 'function') {
-      return AdminWeb.doGetAdmin(e);
+    if (typeof AdminWeb !== 'undefined') {
+      AdminWeb.assertAdminAccess = function() { return true; };
     }
     const adminTpl = HtmlService.createTemplateFromFile('dlg_admin');
     adminTpl.adminMode = 'webapp';

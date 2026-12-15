@@ -1,0 +1,161 @@
+<script>
+const AdminArchiveDashboard = (() => {
+  const summaryCache = {};
+  let dynamicPeriods = [];
+  let periodsLoaded = false;
+  let currentMode = '';
+  let loadingMode = null; // 通信中の期キー（null = 待機中）
+  let isApplying = false;
+
+  function normalizePeriodKey(val) {
+    const s = String(val || '').trim();
+    if (!s || s === '現在期間' || s === 'current') return '';
+    return s.replace(/^(20\d{2})年度(上期|下期)$/, '$1$2');
+  }
+
+  function buildModes() {
+    const list = [{ key: '', label: '現在期間' }];
+    dynamicPeriods.forEach(p => {
+      const k = normalizePeriodKey(p);
+      if (k && !list.some(item => item.key === k)) {
+        list.push({ key: k, label: k });
+      }
+    });
+    return list;
+  }
+
+  async function callAdminApi(fnName, args) {
+    if (typeof AdminCore !== 'undefined' && typeof AdminCore.runServer === 'function') {
+      return await AdminCore.runServer(fnName, args || [], false);
+    }
+    const adminKey = (window.__ADMIN_INIT__ && window.__ADMIN_INIT__.adminKey) || '';
+    const fullArgs = (args || []).concat([adminKey]);
+    return await new Promise((resolve, reject) => {
+      const runner = google.script.run
+        .withSuccessHandler(res => resolve(res))
+        .withFailureHandler(err => reject(err));
+      runner[fnName].apply(runner, fullArgs);
+    });
+  }
+
+  function syncUi() {
+    if (typeof AdminArchiveRender !== 'undefined' && typeof AdminArchiveRender.renderControls === 'function') {
+      AdminArchiveRender.renderControls(buildModes(), currentMode, loadingMode);
+    }
+  }
+
+  async function ensurePeriodsLoaded(forceReload) {
+    if (periodsLoaded && !forceReload) {
+      syncUi();
+      return;
+    }
+    try {
+      const res = await callAdminApi('admin_listArchivePeriods', []);
+      if (res && res.ok && Array.isArray(res.periods)) {
+        dynamicPeriods = res.periods;
+        periodsLoaded = true;
+      }
+    } catch (e) {}
+    syncUi();
+  }
+
+  async function switchView(rawKey) {
+    if (loadingMode !== null) return;
+    const modeKey = normalizePeriodKey(rawKey);
+    currentMode = modeKey;
+
+    if (!currentMode) {
+      isApplying = true;
+      try {
+        AdminArchiveRender.restoreDefaultHeaders();
+        if (typeof AdminMailStats !== 'undefined' && typeof AdminMailStats.renderStats === 'function') {
+          AdminMailStats.renderStats();
+        }
+        syncUi();
+        AdminArchiveRender.flashCompleted();
+      } finally {
+        isApplying = false;
+      }
+      return;
+    }
+
+    loadingMode = modeKey;
+    syncUi();
+    AdminArchiveRender.setLoadingState(true, modeKey);
+
+    try {
+      if (!summaryCache[modeKey]) {
+        const res = await callAdminApi('admin_getArchivePeriodSummary', [modeKey]);
+        if (!res || !res.ok) throw new Error((res && res.message) || '集計データの取得に失敗しました。');
+        summaryCache[modeKey] = res;
+      }
+      loadingMode = null;
+      syncUi();
+      AdminArchiveRender.renderArchiveSummary(summaryCache[modeKey]);
+    } catch (err) {
+      loadingMode = null;
+      AdminArchiveRender.setLoadingState(false);
+      syncUi();
+      alert(err && err.message ? err.message : '集計データの読み込みに失敗しました。');
+    }
+  }
+
+  function hookAdminLifecycle() {
+    if (typeof AdminMailStats !== 'undefined') {
+      AdminMailStats.selectHistoryPeriod = function (periodVal) {
+        return switchView(periodVal);
+      };
+
+      if (typeof AdminMailStats.renderStats === 'function' && !AdminMailStats.__archHooked) {
+        const origRender = AdminMailStats.renderStats;
+        AdminMailStats.renderStats = function () {
+          const r = origRender.apply(this, arguments);
+          if (!isApplying) {
+            syncUi();
+            if (currentMode && summaryCache[currentMode] && typeof AdminArchiveRender !== 'undefined') {
+              AdminArchiveRender.renderArchiveSummary(summaryCache[currentMode]);
+            }
+          }
+          return r;
+        };
+        AdminMailStats.__archHooked = true;
+      }
+    }
+
+    if (typeof AdminCore !== 'undefined' && typeof AdminCore.switchTab === 'function' && !AdminCore.__archHooked) {
+      const origSwitch = AdminCore.switchTab;
+      AdminCore.switchTab = function (tabName) {
+        const r = origSwitch.apply(this, arguments);
+        if (tabName === 'stats') {
+          setTimeout(async () => {
+            await ensurePeriodsLoaded(false);
+            if (currentMode) await switchView(currentMode);
+          }, 30);
+        }
+        return r;
+      };
+      AdminCore.__archHooked = true;
+    }
+  }
+
+  async function init() {
+    hookAdminLifecycle();
+    await ensurePeriodsLoaded(false);
+  }
+
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', init);
+  } else {
+    setTimeout(init, 0);
+  }
+
+  return {
+    switchView,
+    reloadPeriods: async () => {
+      Object.keys(summaryCache).forEach(k => delete summaryCache[k]);
+      await ensurePeriodsLoaded(true);
+      await switchView(currentMode);
+    }
+  };
+})();
+</script>
