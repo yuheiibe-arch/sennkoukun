@@ -22,6 +22,7 @@ const RepoSheetInit = (() => {
     const defaults = [
       [K.TARGET_YEAR,       '',          '空欄で実行月から自動判定（例: 2026, 2027）'],
       [K.TARGET_TERM,       '自動',      '自動 ／ 上期 ／ 下期'],
+      [K.PUBLISH_SCOPE,     'すべて',    'すべて ／ 関西 ／ 関東（プレリリース時の公開エリア制限）'],
       [K.FORCE_OPEN,        true,        '開発・期間外テスト時はON、本番自動スケジュール時はOFF'],
       [K.STOP_ACCEPT,       false,       'ONにすると公開期間中でも新規応募送信を停止'],
       [K.SHOW_OVERLAP,      false,       'ONにすると医師画面に「希望者あり」を表示（初期OFF）'],
@@ -67,6 +68,8 @@ const RepoSheetInit = (() => {
       const cell = sh.getRange(idx + 2, 2);
       if (key === K.TARGET_TERM) {
         cell.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['自動', '上期', '下期'], true).build());
+      } else if (key === K.PUBLISH_SCOPE) {
+        cell.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['すべて', '関西', '関東'], true).build());
       } else if ([K.FORCE_OPEN, K.STOP_ACCEPT, K.SHOW_OVERLAP].includes(key)) {
         cell.insertCheckboxes();
       }
@@ -269,6 +272,9 @@ const RepoSheetInit = (() => {
       ensureSheetWithHeaders(ss, k, H[Object.keys(S).find(key => S[key] === k)], '#F1F3F4')
     );
     ensureSheetWithHeaders(ss, S.ERRORS, H.ERRORS, '#FCE8E6');
+    if (S.EXCLUSIONS && H.EXCLUSIONS) {
+      ensureSheetWithHeaders(ss, S.EXCLUSIONS, H.EXCLUSIONS, '#FCE8E6');
+    }
 
     applySheetRules(ss);
     const syncRes = syncAccessSheetFromMasters(ss);

@@ -87,13 +87,16 @@ const AdminCoreActions = (() => {
   function switchTab(tab, opts) {
     const keepFocus = Boolean(opts && opts.keepDoctorFocus);
     const focusCard = document.getElementById('doctorFocusCard');
-    ['timetable', 'mail', 'stats'].forEach(t => {
-      document.getElementById('tab-' + t).classList.toggle('active', t === tab);
-      document.getElementById('panel-' + t).style.display = t === tab ? 'block' : 'none';
+    ['timetable', 'mail', 'stats', 'slots'].forEach(t => {
+      const tabEl = document.getElementById('tab-' + t);
+      const panelEl = document.getElementById('panel-' + t);
+      if (tabEl) tabEl.classList.toggle('active', t === tab);
+      if (panelEl) panelEl.style.display = t === tab ? 'block' : 'none';
     });
     if (focusCard && (tab !== 'timetable' || !keepFocus)) focusCard.style.display = 'none';
     if (tab === 'mail') AdminMailStats.renderMail();
     if (tab === 'stats') AdminMailStats.renderStats();
+    if (tab === 'slots' && typeof AdminSlotsConfig !== 'undefined') AdminSlotsConfig.onTabOpened();
   }
 
   async function saveDraft(silent) {

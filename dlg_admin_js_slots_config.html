@@ -1,0 +1,230 @@
+<script>
+const AdminSlotsConfig = (() => {
+  const { runServer, setLoading, showNotice } = AdminCore;
+  const { state, updateTabBadge, hydrate, collectRulesPayload } = AdminSlotsState;
+
+  async function reloadPreview(scopeOpt) {
+    if (scopeOpt) state.currentPreviewScope = scopeOpt;
+    setLoading(true, `${state.currentPreviewScope}エリアの移行シートから空き枠を計算しています...`);
+    try {
+      const res = await runServer('admin_getSlotPublishPreview', [state.currentPreviewScope], false);
+      state.loadedOnce = true;
+      hydrate(res);
+      AdminSlotsRender.syncTopControls();
+      updateTabBadge(res.publishScope);
+      AdminSlotsRender.renderTable();
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function onTabOpened() {
+    if (!state.loadedOnce) reloadPreview(state.currentPreviewScope);
+    else AdminSlotsRender.renderTable();
+  }
+
+  function switchPreviewScope(sc) {
+    if (state.currentPreviewScope === sc && state.loadedOnce) return;
+    reloadPreview(sc);
+  }
+
+  function onPublishScopeSelectChanged(val) {
+    updateTabBadge(val);
+  }
+
+  function applyPresetDoctorUrl(which) {
+    const inp = document.getElementById('slotsDoctorUrlInp');
+    if (!inp) return;
+    const res = state.previewData || {};
+    if (which === 'migration2027') {
+      inp.value = res.migration2027Url || 'https://docs.google.com/spreadsheets/d/13PlAElj8SODdBNME28TIDpifxG0oxS3wAnKIsFTa53k/edit';
+      const yr = document.getElementById('slotsTargetYearInp');
+      const tm = document.getElementById('slotsTargetTermSel');
+      if (yr) yr.value = '2027';
+      if (tm) tm.value = '上期';
+    } else {
+      inp.value = res.defaultDoctorInfoUrl || 'https://docs.google.com/spreadsheets/d/1aEjphEv_63SeWQmwiOy9sx7IrMfawU01sHbKd_Ki4iA/edit';
+    }
+    showNotice('URLを入力欄にセットしました。「参照設定を適用して再計算」を押すと設定シートへ保存・再計算されます。');
+  }
+
+  async function saveSourceSettingsAndReload() {
+    const targetYear = (document.getElementById('slotsTargetYearInp').value || '').trim();
+    const targetTerm = document.getElementById('slotsTargetTermSel').value;
+    const doctorInfoUrl = (document.getElementById('slotsDoctorUrlInp').value || '').trim();
+
+    setLoading(true, '参照設定を更新して空き枠を再計算しています...');
+    try {
+      const res = await runServer('admin_updatePeriodAndSourceSettings', [{
+        targetYear, targetTerm, doctorInfoUrl, previewScope: state.currentPreviewScope
+      }], false);
+      state.loadedOnce = true;
+      hydrate(res);
+      AdminSlotsRender.syncTopControls();
+      updateTabBadge(res.publishScope);
+      AdminSlotsRender.renderTable();
+      showNotice('対象期間・医師情報シート設定を更新し、最新の空き枠を再計算しました。');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function togglePatternExclusion(ruleId, checked) {
+    if (!state.patternMap[ruleId]) state.patternMap[ruleId] = { excluded: false, memo: '' };
+    state.patternMap[ruleId].excluded = Boolean(checked);
+    updateTabBadge();
+    AdminSlotsRender.renderTable();
+  }
+
+  function onPatternMemoInput(ruleId, val) {
+    if (!state.patternMap[ruleId]) state.patternMap[ruleId] = { excluded: false, memo: '' };
+    state.patternMap[ruleId].memo = val;
+  }
+
+  function toggleExpandDates(ruleId) {
+    if (state.expandedIds.has(ruleId)) state.expandedIds.delete(ruleId);
+    else state.expandedIds.add(ruleId);
+    AdminSlotsRender.renderTable();
+  }
+
+  function toggleSingleDateExclusion(ruleId, dateRuleId) {
+    if (!state.previewData) return;
+    const pat = (state.previewData.patterns || []).find(p => p.ruleId === ruleId);
+    const dObj = pat && (pat.dates || []).find(d => d.dateRuleId === dateRuleId);
+    if (!pat || !dObj) return;
+
+    if (state.dateRuleMap[dateRuleId] && state.dateRuleMap[dateRuleId].excluded) {
+      delete state.dateRuleMap[dateRuleId];
+    } else {
+      const patMemo = (state.patternMap[ruleId] && state.patternMap[ruleId].memo) || '';
+      state.dateRuleMap[dateRuleId] = {
+        excluded: true, ruleId: dateRuleId, area: pat.area,
+        baseKey: pat.baseKey, baseName: pat.baseName, dept: pat.dept,
+        ymd: dObj.ymd, startHour: pat.startHour, endHour: pat.endHour,
+        memo: patMemo || '個別日除外'
+      };
+    }
+    updateTabBadge();
+    AdminSlotsRender.renderTable();
+  }
+
+  function toggleManualAddBox() {
+    const box = document.getElementById('slotsManualAddBox');
+    if (box) box.style.display = box.style.display === 'none' ? 'block' : 'none';
+  }
+
+  function syncManualTypeInputs() {
+    const t = document.getElementById('manualExclTypeSel').value;
+    document.getElementById('manualExclDateInp').style.display = t === 'DATE' ? '' : 'none';
+    document.getElementById('manualExclDowSel').style.display = t === 'PATTERN' ? '' : 'none';
+  }
+
+  function addManualRule() {
+    if (!state.previewData) return;
+    const bKey = document.getElementById('manualExclBaseSel').value;
+    const baseObj = (state.previewData.bases || []).find(b => b.baseKey === bKey);
+    if (!baseObj) return;
+
+    const ruleType = document.getElementById('manualExclTypeSel').value;
+    const startH = Number(document.getElementById('manualExclStartInp').value);
+    const endH = Number(document.getElementById('manualExclEndInp').value);
+    const memo = (document.getElementById('manualExclMemoInp').value || '').trim() || '手動除外';
+    if (isNaN(startH) || isNaN(endH) || endH <= startH) {
+      showNotice('開始時刻と終了時刻を正しく指定してください。');
+      return;
+    }
+
+    if (ruleType === 'DATE') {
+      const ymd = (document.getElementById('manualExclDateInp').value || '').trim();
+      if (!ymd) { showNotice('除外する日付を選択してください。'); return; }
+      state.manualRules.push({
+        ruleId: `DATE__${bKey}__${ymd}__${startH}-${endH}`, enabled: true,
+        area: baseObj.area, baseKey: baseObj.baseKey, baseName: baseObj.baseName, dept: baseObj.dept,
+        ruleType: 'DATE', dow: -1, weeks: [], dayType: 'DATE', months: [], ymd,
+        startHour: startH, endHour: endH, memo
+      });
+    } else {
+      const dow = Number(document.getElementById('manualExclDowSel').value);
+      state.manualRules.push({
+        ruleId: `PAT__${bKey}__${dow}__1,2,3,4,5__REG__ALL__${startH}-${endH}`, enabled: true,
+        area: baseObj.area, baseKey: baseObj.baseKey, baseName: baseObj.baseName, dept: baseObj.dept,
+        ruleType: 'PATTERN', dow, weeks: [1, 2, 3, 4, 5], dayType: 'REG', months: [], ymd: '',
+        startHour: startH, endHour: endH, memo
+      });
+    }
+    document.getElementById('manualExclMemoInp').value = '';
+    updateTabBadge();
+    AdminSlotsRender.renderTable();
+    showNotice('除外リストに追加しました。「💾 除外設定・公開範囲を保存して反映」を押すと確定保存されます。');
+  }
+
+  function removeManualRule(idx) {
+    state.manualRules.splice(idx, 1);
+    updateTabBadge();
+    AdminSlotsRender.renderTable();
+  }
+
+  async function saveAndPublish() {
+    if (!state.previewData) return;
+    const publishScope = document.getElementById('slotsPublishScopeSel').value;
+    const rules = collectRulesPayload();
+
+    setLoading(true, `除外設定（${rules.length}件）・公開範囲（${publishScope}）を保存し、応募画面キャッシュと募集枠一覧シートへ反映しています...`);
+    try {
+      const res = await runServer('admin_saveSlotExclusionsAndPublish', [{
+        previewScope: state.currentPreviewScope,
+        publishScope,
+        rules,
+        staffName: AdminCore.data.selectedStaff || '',
+        updateBoard: true
+      }], false);
+
+      updateTabBadge(res.publishScope);
+      const boardInfo = res.boardRes
+        ? ` ／ 募集枠一覧シート：計${res.boardRes.slotCount}枠（確定済・他エリア保護 ${res.boardRes.preservedCount}枠）`
+        : '';
+      showNotice(`✅ 反映完了：公開エリア「${res.publishScope}」・有効除外ルール ${res.activeExclusionCount}件・配信カード ${res.totalCards}件${boardInfo}`);
+      await reloadPreview(state.currentPreviewScope);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function openCopyTextModal() {
+    if (!state.previewData) return;
+    const modal = document.getElementById('slotsCopyTextModal');
+    if (modal) modal.classList.add('open');
+    AdminSlotsRender.renderCopyText(state.copyMode);
+  }
+
+  function closeCopyTextModal() {
+    const modal = document.getElementById('slotsCopyTextModal');
+    if (modal) modal.classList.remove('open');
+  }
+
+  function copyTextareaToClipboard() {
+    const ta = document.getElementById('slotsCopyTextarea');
+    if (!ta) return;
+    ta.focus();
+    ta.select();
+    try {
+      document.execCommand('copy');
+      showNotice('公開募集枠テキストをクリップボードにコピーしました。');
+    } catch (e) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(ta.value).then(() => showNotice('公開募集枠テキストをクリップボードにコピーしました。'));
+      }
+    }
+  }
+
+  return {
+    onTabOpened, reloadPreview, switchPreviewScope, onPublishScopeSelectChanged,
+    applyPresetDoctorUrl, saveSourceSettingsAndReload,
+    togglePatternExclusion, onPatternMemoInput, toggleExpandDates, toggleSingleDateExclusion,
+    toggleManualAddBox, syncManualTypeInputs, addManualRule, removeManualRule,
+    renderTable: () => AdminSlotsRender.renderTable(),
+    renderCopyText: m => AdminSlotsRender.renderCopyText(m),
+    saveAndPublish, openCopyTextModal, closeCopyTextModal, copyTextareaToClipboard
+  };
+})();
+</script>

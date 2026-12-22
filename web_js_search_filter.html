@@ -29,7 +29,7 @@ const SearchFilter = (() => {
   function isExistingWorker() { return SearchRoleUI.isExistingWorker(); }
   function syncDoctorRoleUI() { SearchRoleUI.syncDoctorRoleUI(state); }
 
-  /** ログイン医師が切り替わった際、関西医師なら関西を全選択状態で初期化する */
+  /** ログイン医師が切り替わった際、関西医師または関西限定公開中なら関西を全選択状態で初期化する */
   function applyDoctorDefaultLocationIfNeeded() {
     const curLic = String((App.state && App.state.doctor && App.state.doctor.licenseNo) || '').trim();
     if (!curLic || state.initializedForDoctorLic === curLic) return;
@@ -40,7 +40,11 @@ const SearchFilter = (() => {
     state.manuallyUncheckedBases.clear();
     state.clearedAllManually = false;
 
-    if (typeof SearchLocationData !== 'undefined' && SearchLocationData.isKansaiDoctor && SearchLocationData.isKansaiDoctor()) {
+    const allCardsKansaiOnly = Array.isArray(App.state && App.state.cards) &&
+      App.state.cards.length > 0 &&
+      App.state.cards.every(c => c && c.area === '関西');
+
+    if (allCardsKansaiOnly || (typeof SearchLocationData !== 'undefined' && SearchLocationData.isKansaiDoctor && SearchLocationData.isKansaiDoctor())) {
       const kansaiPrefs = SearchLocationData.getDefaultKansaiPrefs();
       kansaiPrefs.forEach(p => {
         state.selectedPrefs.add(p);
@@ -156,6 +160,7 @@ const SearchFilter = (() => {
   function clearExcludedDates() { SearchWeekly.clearExcludedDates(state); refreshAfterChange(false); }
   function selectActiveWeeklyDow(dowIdx) { SearchWeekly.selectActiveWeeklyDow(state, dowIdx); SearchCards.render(false); }
   function selectAllWeeklyPeriodSlots() { const n = SearchWeekly.selectAllWeeklyPeriodSlots(state); SearchCards.render(false); return n; }
+  function executeBulkWeeklySelect() { return selectAllWeeklyPeriodSlots(); }
   function selectWeeklyAndGoConfirm() {
     SearchWeekly.selectAllWeeklyPeriodSlots(state);
     if (App.state.cart.length > 0 && !App.state.stopAccept && App.state.period && App.state.period.isOpen) {
@@ -298,7 +303,7 @@ const SearchFilter = (() => {
     syncYearEndVisibility, openHolidayPopup, closeHolidayPopup,
     setCalendarSpan, shiftMonth, toggleDate, clearDates, toggleDow,
     excludeSpecificDate, restoreExcludedDate, clearExcludedDates, selectActiveWeeklyDow,
-    selectAllWeeklyPeriodSlots, selectWeeklyAndGoConfirm,
+    selectAllWeeklyPeriodSlots, executeBulkWeeklySelect, selectWeeklyAndGoConfirm,
     togglePref, selectAllBases, clearAllBases, toggleBasePicker, toggleBase,
     onFilterChange, executeSearch, resetFilters,
     onSortChange, toggleSortDir, applyDistanceSort, getMatchingRows, queryFilteredSorted,

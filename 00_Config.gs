@@ -61,6 +61,7 @@ const Config = Object.freeze({
     BASE_MASTER:   'https://docs.google.com/spreadsheets/d/14RbsDcv0nXfEwweki8-9cK3lQUg1XUuhozLNF9u2qAs/edit',
     WAGE_MASTER:   'https://docs.google.com/spreadsheets/d/14RbsDcv0nXfEwweki8-9cK3lQUg1XUuhozLNF9u2qAs/edit',
     DOCTOR_INFO:   'https://docs.google.com/spreadsheets/d/1aEjphEv_63SeWQmwiOy9sx7IrMfawU01sHbKd_Ki4iA/edit',
+    MIGRATION_2027:'https://docs.google.com/spreadsheets/d/13PlAElj8SODdBNME28TIDpifxG0oxS3wAnKIsFTa53k/edit',
     DOCTOR_MASTER: 'https://docs.google.com/spreadsheets/d/1-Ss0Zo1TZkl01d208_zVpG9DSLWOwLh7DntsvvK81Fc/edit',
     CLOSED_DAYS:   'https://docs.google.com/spreadsheets/d/1cbeXWojsxNMhQUo1c6VflF5hLUJUyfuOXCFbGP5jJEA/edit?gid=1223503167#gid=1223503167',
     ACCESS_MASTER: 'https://docs.google.com/spreadsheets/d/1sKAo07c9xwk6oR2rb-Z_uCi8cindAtpQPYACxlnVwtU/edit#gid=634605849',
@@ -70,21 +71,23 @@ const Config = Object.freeze({
   }),
 
   SHEETS: Object.freeze({
-    SETTINGS: '設定',
-    INVITED:  '招待医師',
-    ENTRIES:  '希望集約',
-    MONTHLY:  '月間集計',
-    ACCESS:   '拠点アクセス',
-    STAFF:    '担当者',
-    HOLIDAYS: '祝日',
-    COORDS:   '拠点座標',
-    ERRORS:   '解析エラー',
-    LOGS:     'アクセスログ'
+    SETTINGS:   '設定',
+    INVITED:    '招待医師',
+    ENTRIES:    '希望集約',
+    MONTHLY:    '月間集計',
+    ACCESS:     '拠点アクセス',
+    STAFF:      '担当者',
+    HOLIDAYS:   '祝日',
+    COORDS:     '拠点座標',
+    ERRORS:     '解析エラー',
+    LOGS:       'アクセスログ',
+    EXCLUSIONS: '募集除外設定'
   }),
 
   SETTING_KEYS: Object.freeze({
     TARGET_YEAR:       '対象年度（空欄で自動判定）',
     TARGET_TERM:       '対象期（自動／上期／下期）',
+    PUBLISH_SCOPE:     '公開対象エリア（すべて／関西／関東）',
     FORCE_OPEN:        '期間外テスト公開（ONで公開期間外も閲覧可）',
     STOP_ACCEPT:       '受付停止（ONで新規送信を停止）',
     SHOW_OVERLAP:      '被り表示（ONで医師画面に希望者あり表示）',
@@ -117,7 +120,12 @@ const Config = Object.freeze({
     HOLIDAYS: ['日付', '祝日名', '更新日時'],
     COORDS:   ['正規拠点名', '住所', '緯度', '経度', '更新日時'],
     ERRORS:   ['検出日時', '区分', '元シート', '対象名・行', '内容', '原文抜粋'],
-    LOGS:     ['日時', '端末トークン', '医籍番号', '操作種別', '結果', '詳細']
+    LOGS:     ['日時', '端末トークン', '医籍番号', '操作種別', '結果', '詳細'],
+    EXCLUSIONS: [
+      '除外ID', '有効', 'エリア', '拠点キー', '拠点', '診療科',
+      '種別', '曜日', '対象週', '日区分', '対象月', '個別日付',
+      '開始', '終了', '除外メモ', '更新日時', '更新者'
+    ]
   }),
 
   EXTERNAL_SCHEMA: Object.freeze({

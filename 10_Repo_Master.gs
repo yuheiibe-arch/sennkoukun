@@ -3,7 +3,6 @@
  * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 02_SheetResolver.gs, 10_Repo_SheetInit.gs
  */
 const RepoMaster = (() => {
-  /** ローカル「拠点アクセス」シートから { 正規拠点名: { kana, accessUrl } } を取得する */
   function readLocalAccessMap(ss) {
     const sh = ss.getSheetByName(Config.SHEETS.ACCESS);
     const map = {};
@@ -15,7 +14,6 @@ const RepoMaster = (() => {
     return map;
   }
 
-  /** ローカル「拠点座標」シートから { 正規拠点名: { address, lat, lng } } を取得する */
   function readCoordsMap(ss) {
     const sh = ss.getSheetByName(Config.SHEETS.COORDS);
     const map = {};
@@ -29,7 +27,6 @@ const RepoMaster = (() => {
     return map;
   }
 
-  /** 未取得または住所変更があった拠点のみ Maps.newGeocoder() で緯度経度を取得しキャッシュする */
   function syncBaseCoordinates(bases, ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
     const sh = ss.getSheetByName(Config.SHEETS.COORDS);
@@ -60,7 +57,6 @@ const RepoMaster = (() => {
           updated++;
         }
       } catch (e) {
-        // Maps上限エラー時は既存キャッシュを維持して継続
         if (cur) rows.push([b.canonical, cur.address, cur.lat, cur.lng, nowStr]);
       }
     });
@@ -70,9 +66,6 @@ const RepoMaster = (() => {
     return { updated, total: rows.length };
   }
 
-  /**
-   * 拠点マスタを読み込み、拠点一覧（正規記載＋診療科単位）と表記揺れ解決関数を返す
-   */
   function loadBases(ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
     const cfg = RepoSheetInit.readSettingsMap(ss);
@@ -130,7 +123,6 @@ const RepoMaster = (() => {
       varCols.forEach(cIdx => {
         const vNorm = UtilText.normalizeKey(row[cIdx]);
         if (vNorm) variantToCanonical[vNorm] = canonical;
-        // 「2.北葛西(D)」のような先頭番号・末尾記号を除いたキーも登録
         const stripped = UtilText.cleanText(row[cIdx])
           .replace(/^\d+\./, '')
           .replace(/\([A-Za-z0-9]+\)$/, '');
@@ -139,7 +131,6 @@ const RepoMaster = (() => {
       });
     }
 
-    /** 表記揺れ拠点文字列＋参照元の診療科から baseKey を一意に解決する（北葛西・亀有の内科分岐対応） */
     function resolveBaseKey(rawText, fallbackDept) {
       const clean = UtilText.cleanText(rawText);
       if (!clean) return null;
@@ -148,18 +139,29 @@ const RepoMaster = (() => {
       if (clean.includes('内科')) explicitDept = '内科';
       else if (clean.includes('小児科')) explicitDept = '小児科';
 
-      let norm = UtilText.normalizeKey(clean);
-      let canonical = variantToCanonical[norm];
-      if (!canonical) {
-        const withoutDept = UtilText.normalizeKey(clean.replace(/小児科|内科/g, ''));
-        canonical = variantToCanonical[withoutDept] || null;
+      const norm = UtilText.normalizeKey(clean);
+      const withoutDept = UtilText.normalizeKey(clean.replace(/小児科|内科/g, ''));
+      let canonical = variantToCanonical[norm] || variantToCanonical[withoutDept] || null;
+
+      // 表記揺れ未登録の略称（天美⇔セブンパーク天美、あべの⇔あべのキューズ、豊中⇔豊中駅前など）の一意解決
+      if (!canonical && withoutDept && withoutDept.length >= 2) {
+        const matchedCanonicals = Array.from(new Set(
+          bases
+            .filter(b => {
+              const cn = UtilText.normalizeKey(b.canonical);
+              return cn && (cn.includes(withoutDept) || withoutDept.includes(cn));
+            })
+            .map(b => b.canonical)
+        ));
+        if (matchedCanonicals.length === 1) {
+          canonical = matchedCanonicals[0];
+        }
       }
       if (!canonical) return null;
 
       const targetDept = explicitDept || UtilText.cleanText(fallbackDept) || '小児科';
       const exactKey = `${canonical}__${targetDept}`;
       if (baseByKey[exactKey]) return exactKey;
-      // 単科拠点で参照元の専門表記が揺れている場合のフォールバック
       if (!Config.RULES.DUAL_DEPT_BASES.includes(canonical)) {
         const single = bases.find(b => b.canonical === canonical);
         return single ? single.baseKey : null;
@@ -170,9 +172,6 @@ const RepoMaster = (() => {
     return { bases, baseByKey, resolveBaseKey };
   }
 
-  /**
-   * 時給マスタを動的に読み込む（対象年度・期のシートが未作成なら最新の時給シートにフォールバックし警告を記録）
-   */
   function loadWageTable(period, baseInfo, ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
     const cfg = RepoSheetInit.readSettingsMap(ss);
@@ -182,7 +181,6 @@ const RepoMaster = (() => {
     let res = SheetResolver.resolvePeriodMaster(url, 'WAGE_MASTER', period.fiscalYear, period.term, schema);
     let fallbackWarning = '';
     if (!res.ok) {
-      // 2026テスト時に2027上期時給しかないケース等に対応するため一般マスタ解決でフォールバック
       const fb = SheetResolver.resolveGeneralMaster(url, { sheetKeywords: ['時給'], columns: schema.columns });
       if (fb.ok) {
         res = fb;

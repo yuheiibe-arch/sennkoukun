@@ -41,6 +41,9 @@
     <button type="button" id="tab-stats" class="tab-btn" onclick="AdminCore.switchTab('stats')">
       <span>年度・エリア別ダッシュボード</span>
     </button>
+    <button type="button" id="tab-slots" class="tab-btn" onclick="AdminCore.switchTab('slots')">
+      <span>募集枠生成・公開除外設定</span> <span id="badgeSlotsScope" class="tab-cnt">公開設定</span>
+    </button>
   </nav>
 
   <main class="container">
@@ -73,9 +76,11 @@
     <?!= includeHtml('dlg_admin_panel_timetable') ?>
     <?!= includeHtml('dlg_admin_panel_mail') ?>
     <?!= includeHtml('dlg_admin_panel_stats') ?>
+    <?!= includeHtml('dlg_admin_panel_slots') ?>
   </main>
 
   <?!= includeHtml('dlg_admin_modals') ?>
+  <?!= includeHtml('dlg_admin_modal_slots_copy') ?>
 
   <?!= includeHtml('dlg_admin_js_core') ?>
   <?!= includeHtml('dlg_admin_js_core_weekly') ?>
@@ -89,5 +94,8 @@
   <?!= includeHtml('dlg_admin_js_mail_actions') ?>
   <?!= includeHtml('dlg_admin_js_archive_render') ?>
   <?!= includeHtml('dlg_admin_js_archive_dashboard') ?>
+  <?!= includeHtml('dlg_admin_js_slots_state') ?>
+  <?!= includeHtml('dlg_admin_js_slots_render') ?>
+  <?!= includeHtml('dlg_admin_js_slots_config') ?>
 </body>
 </html>

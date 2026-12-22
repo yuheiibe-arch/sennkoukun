@@ -1,6 +1,8 @@
 /**
  * 役割: スプレッドシートのカスタムメニュー・トリガー・管理者ワークベンチおよびメール確認ダイアログの接続
- * 依存するファイル: 00_Config.gs, 10_Repo_*.gs, 30_Svc_Slots.gs, 30_Svc_Transfer.gs, 30_Svc_Mail.gs, 30_Svc_Admin.gs, 30_Svc_Admin_Board.gs, 30_Svc_NewYearPrep.gs, 41_AdminWeb.gs
+ * 依存するファイル: 00_Config.gs, 10_Repo_*.gs, 15_Repo_SlotExclusions.gs, 30_Svc_Slots.gs,
+ *                 30_Svc_Transfer.gs, 30_Svc_Mail.gs, 30_Svc_Admin.gs, 30_Svc_Admin_Board.gs,
+ *                 30_Svc_NewYearPrep.gs, 31_Svc_SlotPublish.gs, 41_AdminWeb.gs
  */
 
 const ADMIN_TEST_MAIL = 'yuhei.ibe@mnys.jp';
@@ -13,10 +15,16 @@ function includeHtml(filename) {
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('先行応募管理')
+    .addItem('0. 🌐 管理者ワークベンチをWeb全画面で開く', 'menu_openAdminWebUrl')
+    .addSeparator()
     .addItem('1. 初期セットアップ（全シート自動生成＆拠点同期）', 'menu_setupSheets')
     .addItem('2. 拠点アクセス同期・外部マスタ接続テスト', 'menu_syncAccessWithDiag')
     .addItem('3. 新年度準備（医師情報取得・祝日更新・アーカイブ・枠再生成）', 'menu_prepareNewYear2027H1')
     .addToUi();
+}
+
+function menu_openAdminWebUrl() {
+  AdminWeb.showUrlLauncherDialog();
 }
 
 function menu_prepareNewYear2027H1() {
@@ -151,6 +159,19 @@ function admin_sendResultMails(staffOrItems, adminKey) {
 function admin_archiveBoard(adminKey) {
   AdminWeb.assertAdminAccess(adminKey);
   return SvcAdmin.archivePeriodBoard();
+}
+
+function admin_getSlotPublishPreview(scopeArea, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcSlotPublish.getSlotPublishPreview(scopeArea);
+}
+function admin_updatePeriodAndSourceSettings(payload, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcSlotPublish.updatePeriodAndSourceSettings(payload);
+}
+function admin_saveSlotExclusionsAndPublish(payload, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcSlotPublish.saveExclusionsAndPublish(payload);
 }
 
 function trigger_dailyRefresh() {
