@@ -1,5 +1,5 @@
 /**
- * 役割: 空き枠計算結果の分割キャッシュ保存・高速取得（公開対象エリア・除外設定連動）、および直線距離計算
+ * 役割: 空き枠計算結果の分割キャッシュ保存・高速取得（公開対象エリア・回答期限自動ロック・除外設定連動）、および直線距離計算
  * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 10_Repo_*.gs, 15_Repo_SlotExclusions.gs, 20_Domain_*.gs
  */
 const SvcSlots = (() => {
@@ -12,18 +12,24 @@ const SvcSlots = (() => {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
     const cfg = RepoSheetInit.readSettingsMap(ss);
     const K = Config.SETTING_KEYS;
+    const now = new Date();
     const period = UtilDate.resolveTargetPeriod(
-      new Date(), cfg[K.TARGET_YEAR], cfg[K.TARGET_TERM], cfg[K.FORCE_OPEN]
+      now, cfg[K.TARGET_YEAR], cfg[K.TARGET_TERM], cfg[K.FORCE_OPEN]
     );
     const rawScope = UtilText.cleanText(cfg[K.PUBLISH_SCOPE]);
     const publishScope = (rawScope === '関西' || rawScope === '関東') ? rawScope : 'すべて';
+    const deadline = UtilDate.parseDeadlineInfo(cfg[K.ENTRY_DEADLINE], now);
+    const manualStop = Boolean(cfg[K.STOP_ACCEPT]);
+    const stopAccept = Boolean(manualStop || deadline.isExpired);
 
     return {
       ss,
       cfg,
       period,
       publishScope,
-      stopAccept: Boolean(cfg[K.STOP_ACCEPT]),
+      deadline,
+      manualStop,
+      stopAccept,
       showOverlap: Boolean(cfg[K.SHOW_OVERLAP]),
       monthlyLimit: Number(cfg[K.MONTHLY_LIMIT]) || Config.RULES.MONTHLY_LIMIT_HOURS,
       provRefMap: {
@@ -174,6 +180,8 @@ const SvcSlots = (() => {
     return {
       period: ctx.period,
       publishScope: ctx.publishScope,
+      deadline: ctx.deadline,
+      manualStop: ctx.manualStop,
       stopAccept: ctx.stopAccept,
       monthlyLimit: ctx.monthlyLimit,
       builtAt: payload ? payload.builtAt : UtilDate.nowTimestamp(),

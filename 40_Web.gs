@@ -62,6 +62,8 @@ function api_getPublicBootstrap() {
     period: ctx.period,
     publishScope: ctx.publishScope,
     authEpoch,
+    deadline: ctx.deadline,
+    manualStop: ctx.manualStop,
     stopAccept: ctx.stopAccept,
     monthlyLimit: ctx.monthlyLimit,
     rules: {
@@ -116,6 +118,8 @@ function api_getDoctorPortalData(sessionToken, clientToken) {
       doctorWorkdayProfile: workdayProfile,
       period: slotRes.period,
       publishScope: slotRes.publishScope,
+      deadline: slotRes.deadline,
+      manualStop: slotRes.manualStop,
       stopAccept: slotRes.stopAccept,
       monthlyLimit: workdayProfile.isFullTime ? null : slotRes.monthlyLimit,
       builtAt: slotRes.builtAt,

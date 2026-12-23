@@ -1,3 +1,4 @@
+<!-- web_js_api.html -->
 <script>
 const App = (() => {
   const CLIENT_TOKEN_KEY = 'CAPS_PREENTRY_CLIENT_TOKEN_V1';
@@ -12,6 +13,8 @@ const App = (() => {
     doctor: null,
     doctorWorkdayProfile: null,
     period: null,
+    deadline: null,
+    manualStop: false,
     stopAccept: false,
     monthlyLimit: 80,
     builtAt: '',
@@ -111,13 +114,70 @@ const App = (() => {
     setPreferredEnvironment(state.layoutMode === 'sp' ? 'pc' : 'sp');
   }
 
+  /** 右上ヘッダーの回答期限・受付ロック表示を描画する */
+  function renderDeadlineBadge() {
+    const slot = document.getElementById('headerDeadlineSlot');
+    if (!slot) return;
+
+    const dl = state.deadline;
+    const hasDl = Boolean(dl && dl.hasDeadline);
+    const isExpired = Boolean(hasDl && (dl.isExpired || (dl.deadlineMs && Date.now() > Number(dl.deadlineMs))));
+    if (isExpired && dl) {
+      dl.isExpired = true;
+      state.stopAccept = true;
+    }
+
+    const isLocked = Boolean(state.stopAccept || isExpired);
+
+    if (!hasDl && !isLocked) {
+      slot.style.display = 'none';
+      slot.innerHTML = '';
+      return;
+    }
+
+    slot.style.display = 'block';
+    if (isLocked) {
+      const subDate = hasDl ? `回答期限：${esc(dl.displayLabel)}` : '現在、新規ご応募の受付を停止しております';
+      slot.innerHTML = `
+        <div class="dl-badge-card is-locked" role="status">
+          <div class="dl-main-col">
+            <span class="dl-kicker">応募受付ステータス</span>
+            <span class="dl-date-text">${subDate}</span>
+          </div>
+          <span class="dl-remain-pill">🔒 受付終了</span>
+        </div>`;
+      return;
+    }
+
+    const urgentCls = dl.isUrgent ? 'is-urgent' : '';
+    slot.innerHTML = `
+      <div class="dl-badge-card ${urgentCls}" role="status">
+        <div class="dl-main-col">
+          <span class="dl-kicker">先行応募 回答期限（期限後は自動ロック）</span>
+          <span class="dl-date-text">${esc(dl.displayLabel)} まで</span>
+        </div>
+        <span class="dl-remain-pill">${esc(dl.remainText || '受付中')}</span>
+      </div>`;
+  }
+
   function updateBanner() {
+    renderDeadlineBadge();
     const b = document.getElementById('globalBanner');
     if (!b) return;
     if (!state.period) { b.style.display = 'none'; return; }
+
+    const dl = state.deadline;
+    const isExpired = Boolean(dl && dl.hasDeadline && dl.isExpired);
     const msgs = [];
-    if (!state.period.isOpen) msgs.push(`現在は先行応募の公開期間外です（対象：${state.period.periodLabel}）。`);
-    if (state.stopAccept) msgs.push('現在、新規応募の受付を一時停止しております。');
+    if (!state.period.isOpen) {
+      msgs.push(`現在は先行応募の公開期間外です（対象：${state.period.periodLabel}）。`);
+    }
+    if (isExpired) {
+      msgs.push(`回答期限（${dl.displayLabel}）を過ぎたため、新規応募の受付はロックされました（マイページから応募履歴のご確認は可能です）。`);
+    } else if (state.stopAccept) {
+      msgs.push('現在、新規応募の受付を停止（ロック）しております。');
+    }
+
     if (msgs.length > 0) {
       b.style.display = 'block';
       b.textContent = msgs.join(' ／ ');
@@ -153,9 +213,7 @@ const App = (() => {
       } else if (stepName === 'withdraw' && typeof WithdrawView !== 'undefined' && typeof WithdrawView.render === 'function') {
         WithdrawView.render();
       }
-    } catch (e) {
-      // 描画例外時も画面遷移自体は完了させる
-    }
+    } catch (e) {}
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -197,6 +255,8 @@ const App = (() => {
       throw new Error((res && res.message) || 'データの取得に失敗しました。');
     }
     state.period = res.period;
+    state.deadline = res.deadline || null;
+    state.manualStop = Boolean(res.manualStop);
     state.stopAccept = Boolean(res.stopAccept);
     state.monthlyLimit = Number(res.monthlyLimit) || 80;
     state.builtAt = res.builtAt || '';
@@ -229,6 +289,27 @@ const App = (() => {
     return '入力内容が失われます。';
   }
 
+  /** 画面を開いたまま回答期限時刻を跨いだ場合も自動でUIをロック状態に切り替える */
+  function startDeadlineWatcher() {
+    setInterval(() => {
+      const dl = state.deadline;
+      if (!dl || !dl.hasDeadline || state.stopAccept) return;
+      if (dl.deadlineMs && Date.now() > Number(dl.deadlineMs)) {
+        dl.isExpired = true;
+        state.stopAccept = true;
+        updateBanner();
+        if (typeof CartView !== 'undefined' && typeof CartView.renderFloatingCart === 'function') {
+          CartView.renderFloatingCart();
+        }
+        if (state.step === 'search' && typeof SearchCards !== 'undefined') {
+          SearchCards.render(false);
+        } else if (state.step === 'confirm' && typeof CartConfirm !== 'undefined') {
+          CartConfirm.render();
+        }
+      }
+    }, 20000);
+  }
+
   async function init() {
     state.clientToken = getOrCreateClientToken();
     const initialSp = window.innerWidth <= 760;
@@ -240,20 +321,21 @@ const App = (() => {
     }
 
     window.addEventListener('beforeunload', handleBeforeUnload);
+    startDeadlineWatcher();
 
     try {
       const boot = await callServer('api_getPublicBootstrap', [], '募集期間を確認しています...');
       if (boot && boot.ok && boot.period) {
         state.period = boot.period;
+        state.deadline = boot.deadline || null;
+        state.manualStop = Boolean(boot.manualStop);
         state.stopAccept = Boolean(boot.stopAccept);
         state.monthlyLimit = Number(boot.monthlyLimit) || 80;
         const periodEl = document.getElementById('headerPeriodText');
         if (periodEl) periodEl.textContent = boot.period.periodLabel;
         updateBanner();
       }
-    } catch (e) {
-      // 初期ブートストラップ失敗時もログイン画面を表示して続行
-    }
+    } catch (e) {}
     switchStep('auth');
   }
 
@@ -261,7 +343,8 @@ const App = (() => {
 
   return {
     state, esc, fmtYen, hasHourOverlapClient, callServer,
-    setPreferredEnvironment, switchStep, goBack, goHome, logout, refreshPortalData, toggleLayoutMode
+    setPreferredEnvironment, switchStep, goBack, goHome, logout, refreshPortalData, toggleLayoutMode,
+    renderDeadlineBadge
   };
 })();
 </script>

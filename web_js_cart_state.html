@@ -115,10 +115,13 @@ const CartState = (() => {
     CartProjection.clearDraft();
   }
 
-  // 読み込み順に依存しない遅延ラッパー
   function isFullTimeDoctor() { return CartGuard.isFullTimeDoctor(); }
   function isPartTimeDoctor() { return CartGuard.isPartTimeDoctor(); }
   function canShowWage() { return CartGuard.canShowWage(); }
+  function getOwnSlotsMap() { return CartGuard.getOwnSlotsByDate(); }
+  function getContractHoursForMonth(ym) { return CartGuard.getContractHoursForMonth(ym); }
+  function getMonthlySpotLimit(ym) { return CartGuard.getMonthlySpotLimit(ym); }
+  function calcOwnMonthlyStatsMap() { return CartGuard.calcOwnMonthlyStatsMap(); }
   function checkOptionBlocked(ymd, s, e, cardId, optId, baseKey) { return CartGuard.checkOptionBlocked(ymd, s, e, cardId, optId, baseKey); }
   function getDraftStorageKey() { return CartProjection.getDraftStorageKey(); }
   function calcMonthlyProjection() { return CartProjection.calcMonthlyProjection(); }
@@ -132,6 +135,12 @@ const CartState = (() => {
     isPartTimeDoctor,
     canShowWage,
     showWage: canShowWage,
+    shouldShowWage: canShowWage,
+    getOwnSlotsMap,
+    getOwnSlotsByDate: getOwnSlotsMap,
+    getContractHoursForMonth,
+    getMonthlySpotLimit,
+    calcOwnMonthlyStatsMap,
     isSelected,
     getSelectedOptionIds,
     findCardAndOption,
@@ -148,7 +157,8 @@ const CartState = (() => {
     saveDraftNow: saveDraft,
     clearDraft,
     clearSavedDraft: clearDraft,
-    restoreDraft
+    restoreDraft,
+    restoreDraftIfAvailable: restoreDraft
   };
 })();
 </script>

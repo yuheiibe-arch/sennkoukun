@@ -14,7 +14,9 @@
     };
   </script>
   <?!= includeHtml('web_css_base') ?>
+  <?!= includeHtml('web_css_deadline_badge') ?>
   <?!= includeHtml('web_css_search_and_sidebar') ?>
+  <?!= includeHtml('web_css_contract_schedule') ?>
   <?!= includeHtml('web_css_wage_popup_frame') ?>
   <?!= includeHtml('web_css_wage_popup') ?>
   <?!= includeHtml('web_css_finder_tabs') ?>
@@ -33,15 +35,19 @@
 
   <header class="app-header">
     <div class="header-inner">
-      <div class="brand-area" onclick="App.goHome()">
-        <span id="headerEditionLogoSlot"></span>
-        <img id="corporateLogoImg" class="corporate-logo" alt="キャップスクリニック ロゴ" style="display:none;">
-        <div>
-          <div class="brand-kicker">キャップスクリニック先行応募メニュー</div>
-          <div class="brand-title"><?= appTitle ?></div>
-          <div id="headerPeriodText" class="brand-sub">対象期間を確認中...</div>
+      <div class="header-top-row">
+        <div class="brand-area" onclick="App.goHome()">
+          <span id="headerEditionLogoSlot"></span>
+          <img id="corporateLogoImg" class="corporate-logo" alt="キャップスクリニック ロゴ" style="display:none;">
+          <div>
+            <div class="brand-kicker">キャップスクリニック先行応募メニュー</div>
+            <div class="brand-title"><?= appTitle ?></div>
+            <div id="headerPeriodText" class="brand-sub">対象期間を確認中...</div>
+          </div>
         </div>
+        <div id="headerDeadlineSlot" class="header-deadline-slot" style="display:none;"></div>
       </div>
+
       <div id="headerUserArea" class="header-user" style="display:none;">
         <span id="headerDoctorBadge" class="doctor-pill"></span>
         <button type="button" id="headerBackBtn" class="btn-ghost-sm" onclick="App.goBack()">
@@ -125,6 +131,7 @@
   <?!= includeHtml('web_js_auth') ?>
   <?!= includeHtml('web_js_overtime_policy') ?>
   <?!= includeHtml('web_js_overtime_consent_modal') ?>
+  <?!= includeHtml('web_js_contract_schedule') ?>
   <?!= includeHtml('web_js_search_calendar') ?>
   <?!= includeHtml('web_js_search_location_data') ?>
   <?!= includeHtml('web_js_search_location') ?>

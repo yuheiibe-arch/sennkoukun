@@ -1,0 +1,234 @@
+<!-- web_js_contract_schedule.html -->
+<script>
+const ContractScheduleView = (() => {
+  let collapsed = false;
+
+  function getProfile() {
+    return (typeof App !== 'undefined' && App.state && App.state.doctorWorkdayProfile) || null;
+  }
+
+  function hasContractInfo() {
+    const prof = getProfile();
+    if (!prof || !(App && App.state && App.state.doctor)) return false;
+    if (!prof.isFullTime && !prof.isPartTime) return false;
+    return Array.isArray(prof.contractBlocks) && prof.contractBlocks.length > 0;
+  }
+
+  function buildBlocksHtml(blocks) {
+    return (blocks || []).map(b => {
+      const linesHtml = (b.lines || []).map(l => {
+        const basePart = l.base ? `<span class="mcs-base">【${App.esc(l.base)}】</span> ` : '';
+        return `<div class="mcs-line">${basePart}${App.esc(l.detail || '')}</div>`;
+      }).join('');
+
+      const flags = [b.holidayText, b.yearEndText].filter(Boolean);
+      const flagsHtml = flags.length > 0
+        ? `<div class="mcs-flags">${flags.map(f => `<span class="mcs-flag-chip">${App.esc(f)}</span>`).join('')}</div>`
+        : '';
+
+      return `<div class="mcs-block">
+        ${b.periodText ? `<div class="mcs-period">${App.esc(b.periodText)}</div>` : ''}
+        ${linesHtml}
+        ${flagsHtml}
+      </div>`;
+    }).join('');
+  }
+
+  function renderHeaderButton() {
+    const userArea = document.getElementById('headerUserArea');
+    if (!userArea) return;
+    let btn = document.getElementById('headerContractBtn');
+    if (!hasContractInfo()) {
+      if (btn) btn.style.display = 'none';
+      return;
+    }
+    const prof = getProfile();
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.id = 'headerContractBtn';
+      btn.type = 'button';
+      btn.className = 'header-contract-btn';
+      btn.onclick = openModal;
+      const badge = document.getElementById('headerDoctorBadge');
+      if (badge && badge.nextSibling) {
+        userArea.insertBefore(btn, badge.nextSibling);
+      } else {
+        userArea.insertBefore(btn, userArea.firstChild);
+      }
+    }
+    btn.style.display = 'inline-flex';
+    btn.innerHTML = `<svg class="btn-ico" style="margin-right:3px;" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="3" width="12" height="14" rx="2"/><path d="M7 7h6M7 10.5h6M7 14h4" stroke-linecap="round"/></svg>ご契約シフト（${App.esc(prof.empType || '契約')}）`;
+  }
+
+  function renderSidebarCard() {
+    const sideCol = document.querySelector('#step-search .search-side-col');
+    if (!sideCol) return;
+
+    let cardEl = document.getElementById('sideContractCard');
+    if (!hasContractInfo()) {
+      if (cardEl) cardEl.style.display = 'none';
+      return;
+    }
+
+    if (!cardEl) {
+      cardEl = document.createElement('div');
+      cardEl.id = 'sideContractCard';
+      cardEl.className = 'my-contract-side-card';
+      sideCol.insertBefore(cardEl, sideCol.firstChild);
+    }
+
+    const prof = getProfile();
+    cardEl.style.display = 'block';
+    cardEl.innerHTML = `
+      <div class="mcs-head">
+        <div class="mcs-title-wrap">
+          <span class="mcs-title">ご契約中のシフト</span>
+          <span class="mcs-emp-badge">${App.esc(prof.empType || '')}</span>
+        </div>
+        <div class="mcs-actions">
+          <button type="button" class="mcs-pop-btn" onclick="ContractScheduleView.openModal()">詳細POP</button>
+          <button type="button" class="mcs-toggle-btn" onclick="ContractScheduleView.toggleCollapse()">${collapsed ? '開く ▾' : 'たたむ ▴'}</button>
+        </div>
+      </div>
+      ${collapsed ? '' : `<div class="mcs-body">${buildBlocksHtml(prof.contractBlocks)}</div>`}
+    `;
+  }
+
+  function ensureModal() {
+    let modal = document.getElementById('contractScheduleModal');
+    if (modal) return modal;
+    modal = document.createElement('div');
+    modal.id = 'contractScheduleModal';
+    modal.className = 'contract-pop-backdrop';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.onclick = function(ev) {
+      if (ev && ev.target === modal) closeModal();
+    };
+    modal.innerHTML = `
+      <div class="contract-pop-dialog" onclick="event.stopPropagation()">
+        <div class="contract-pop-head">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <strong style="font-size:15.5px;color:#1E1B4B;">ご契約シフトの確認</strong>
+            <span id="contractPopEmpBadge" class="mcs-emp-badge"></span>
+          </div>
+          <button type="button" class="btn-ghost-sm" onclick="ContractScheduleView.closeModal()">閉じる</button>
+        </div>
+        <div id="contractPopBody" class="contract-pop-body"></div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+    return modal;
+  }
+
+  function openModal() {
+    if (!hasContractInfo()) return;
+    const prof = getProfile();
+    const doc = (App && App.state && App.state.doctor) || {};
+    const period = (App && App.state && App.state.period) || {};
+    const modal = ensureModal();
+
+    const badge = document.getElementById('contractPopEmpBadge');
+    if (badge) badge.textContent = prof.empType || '';
+
+    let monthlyHtml = '';
+    const months = Array.isArray(period.months) ? period.months : [];
+    if (prof.isPartTime && months.length > 0 && prof.contractHoursByMonth) {
+      const cells = months.map(ym => {
+        const mNum = Number(String(ym).split('-')[1] || 0);
+        const cHrs = Number(prof.contractHoursByMonth[ym] || 0);
+        const sLim = prof.spotLimitByMonth && prof.spotLimitByMonth[ym] !== undefined
+          ? Number(prof.spotLimitByMonth[ym])
+          : Math.max(0, 80 - cHrs);
+        return `<div class="contract-month-cell">
+          <div style="font-weight:800;color:#0F172A;">${mNum}月</div>
+          <div style="color:#334155;margin-top:2px;">定期契約：<strong>${cHrs}h</strong></div>
+          <div style="color:#0F766E;font-weight:700;">通常スポット枠：${sLim}h</div>
+        </div>`;
+      }).join('');
+      monthlyHtml = `
+        <div style="background:#FFFFFF;border:1px solid #CBD5E1;border-radius:10px;padding:12px 14px;">
+          <div style="font-size:12.5px;font-weight:800;color:#0F172A;margin-bottom:8px;">月別の定期契約時間と先行応募上限（原則80h基準・休憩除く）</div>
+          <div class="contract-month-grid">${cells}</div>
+        </div>`;
+    }
+
+    const body = document.getElementById('contractPopBody');
+    if (body) {
+      body.innerHTML = `
+        <div style="font-size:12.5px;color:#334155;">
+          <strong>${App.esc(doc.name || '')} 先生</strong> ／ 対象期：${App.esc(period.periodLabel || '')}
+        </div>
+        <div style="background:#FFFFFF;border:1px solid #CBD5E1;border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;">
+          <div style="font-size:12.5px;font-weight:800;color:#1E1B4B;">登録されているご契約シフト</div>
+          ${buildBlocksHtml(prof.contractBlocks)}
+        </div>
+        ${monthlyHtml}
+        <div style="background:#EEF2FF;border:1px solid #C7D2FE;border-radius:9px;padding:10px 12px;font-size:11.5px;color:#312E81;line-height:1.6;">
+          <strong>カレンダー表示との連動について</strong><br>
+          ・<strong>斜線グレーの日</strong>：ご自身の終日勤務日のため自動的に選択ロックされています。<br>
+          ・<strong>紫枠の日</strong>：一部時間帯にご契約勤務がある日です（重ならない空き時間帯のみ応募可能です）。
+        </div>
+      `;
+    }
+    modal.classList.add('open');
+  }
+
+  function closeModal() {
+    const modal = document.getElementById('contractScheduleModal');
+    if (modal) modal.classList.remove('open');
+  }
+
+  function toggleCollapse() {
+    collapsed = !collapsed;
+    renderSidebarCard();
+  }
+
+  function syncAll() {
+    renderHeaderButton();
+    renderSidebarCard();
+    if (!hasContractInfo()) closeModal();
+  }
+
+  function installLifecycleHooks() {
+    if (typeof App !== 'undefined' && App) {
+      if (typeof App.switchStep === 'function' && !App.__contractStepHooked) {
+        const origSwitch = App.switchStep;
+        App.switchStep = function() {
+          const ret = origSwitch.apply(this, arguments);
+          setTimeout(syncAll, 0);
+          return ret;
+        };
+        App.__contractStepHooked = true;
+      }
+      if (typeof App.refreshPortalData === 'function' && !App.__contractRefreshHooked) {
+        const origRefresh = App.refreshPortalData;
+        App.refreshPortalData = async function() {
+          const ret = await origRefresh.apply(this, arguments);
+          syncAll();
+          if (typeof SearchCalendar !== 'undefined' && typeof SearchFilter !== 'undefined') {
+            SearchCalendar.render(SearchFilter.state);
+          }
+          return ret;
+        };
+        App.__contractRefreshHooked = true;
+      }
+    }
+    syncAll();
+  }
+
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', () => setTimeout(installLifecycleHooks, 0));
+  } else {
+    setTimeout(installLifecycleHooks, 0);
+  }
+
+  return {
+    hasContractInfo,
+    openModal,
+    closeModal,
+    toggleCollapse,
+    syncAll
+  };
+})();
+</script>

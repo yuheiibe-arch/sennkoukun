@@ -1,5 +1,5 @@
 /**
- * 役割: 応募送信・審査中枠取り下げのトランザクション制御（排他ロック・80h以内／指定月86h未満＆前後月80hロック検証・集計同期）
+ * 役割: 応募送信・審査中枠取り下げのトランザクション制御（排他ロック・回答期限自動ロック検証・80h以内／指定月86h未満検証・集計同期）
  * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_Entry.gs, 20_Domain_Overlap.gs, 25_Svc_EntryRules.gs, 30_Svc_Auth.gs, 30_Svc_Slots.gs
  */
 const SvcEntry = (() => {
@@ -29,6 +29,9 @@ const SvcEntry = (() => {
     try {
       const ctx = SvcSlots.getCurrentContext();
       if (!ctx.period.isOpen) throw new Error('現在は先行応募の公開期間外です。');
+      if (ctx.deadline && ctx.deadline.isExpired) {
+        throw new Error(`回答期限（${ctx.deadline.displayLabel}）を過ぎたため、応募の受付は終了いたしました。`);
+      }
       if (ctx.stopAccept) throw new Error('現在、新規応募の受付を停止しております。');
 
       const existingEntries = RepoEntry.getAllEntries(ctx.ss);

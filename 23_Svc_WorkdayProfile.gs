@@ -1,12 +1,11 @@
 /**
  * 役割: 医師ごとの契約レコード・勤務備考・勤怠シートを統合し、期間内の日別勤務スケジュール（ownSlotsByDate）、
- *       定期非常勤の月別契約時間（contractHoursByMonth）・スポット上限（spotLimitByMonth = 80 - 契約時間）を構築・キャッシュする
+ *       契約シフト表示情報（contractBlocks / contractText）、月別契約時間・スポット上限を構築・キャッシュする
  * 依存: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_Doctor.gs, 10_Repo_Master.gs,
- *       10_Repo_Calendar.gs, 20_Domain_NoteParser.gs, 22_Svc_WorkdayAttendance.gs, 30_Svc_Slots.gs
+ *       10_Repo_Calendar.gs, 20_Domain_NoteParser.gs, 22_Svc_WorkdayAttendance.gs, 24_Svc_ContractSummary.gs, 30_Svc_Slots.gs
  */
 const SvcWorkdayProfile = (() => {
-  const PROFILE_CACHE_PREFIX = 'DOC_WD_PROF_V8_';
-  const RECORDS_CACHE_PREFIX = 'DOC_SHIFT_RECS_V8_';
+  const PROFILE_CACHE_PREFIX = 'DOC_WD_PROF_V9_';
   const CACHE_TTL_SEC = 900;
 
   function normalizeMedId(val) {
@@ -33,28 +32,6 @@ const SvcWorkdayProfile = (() => {
     return diffDays >= 0 && (diffDays % 14 === 0);
   }
 
-  function loadDoctorRecordsCached(period, ss, srcSig) {
-    const cache = CacheService.getScriptCache();
-    const recKey = `${RECORDS_CACHE_PREFIX}${period.fiscalYear}_${period.term}_${srcSig}`;
-    try {
-      const hit = cache.get(recKey);
-      if (hit) {
-        const parsed = JSON.parse(hit);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (e) {}
-
-    const docRes = RepoDoctor.loadDoctorShiftRecords(period, ss);
-    const records = docRes.records || [];
-    try {
-      const json = JSON.stringify(records);
-      if (json.length < 95000) {
-        cache.put(recKey, json, CACHE_TTL_SEC);
-      }
-    } catch (e) {}
-    return records;
-  }
-
   function buildEmptyProfile(normLic) {
     return {
       licenseNo: normLic || '',
@@ -63,6 +40,8 @@ const SvcWorkdayProfile = (() => {
       isPartTime: false,
       isExistingWorker: false,
       showWage: true,
+      contractBlocks: [],
+      contractText: '',
       ownSlotsByDate: {},
       contractHoursByMonth: {},
       spotLimitByMonth: {}
@@ -102,13 +81,7 @@ const SvcWorkdayProfile = (() => {
       }
     } catch (e) {}
 
-    const allRecords = loadDoctorRecordsCached(period, ctx.ss, srcSig);
-    const matched = allRecords.filter(r => {
-      if (normalizeMedId(r.licenseNo) !== normLic) return false;
-      const joinOk = !r.joinDate || r.joinDate <= period.endYmd;
-      const leaveOk = !r.leaveDate || r.leaveDate >= period.startYmd;
-      return joinOk && leaveOk;
-    });
+    const matched = SvcContractSummary.resolveMatchedDoctorRecords(normLic, period, ctx.ss);
 
     if (matched.length === 0) {
       const spotProfile = buildEmptyProfile(normLic);
@@ -160,7 +133,8 @@ const SvcWorkdayProfile = (() => {
         if (!matchedEmpTypes.includes('定期非常勤')) matchedEmpTypes.push('定期非常勤');
       }
 
-      const parsed = NoteParser.parseDoctorRecord(rec, safeResolveBaseKey, baseInfo.baseByKey);
+      const recForParse = Object.assign({}, rec, { allowedArea: '' });
+      const parsed = NoteParser.parseDoctorRecord(recForParse, safeResolveBaseKey, baseInfo.baseByKey);
 
       dates.forEach(ymd => {
         const dm = UtilDate.getDayMeta(ymd);
@@ -240,6 +214,7 @@ const SvcWorkdayProfile = (() => {
       });
     }
 
+    const contractSummary = SvcContractSummary.buildContractBlocks(matched, period);
     const empType = isFullTime ? '常勤' : (isPartTime ? '定期非常勤' : '');
     const isExistingWorker = Boolean(isFullTime || isPartTime || Object.keys(ownSlotsByDate).length > 0);
     const profile = {
@@ -249,6 +224,8 @@ const SvcWorkdayProfile = (() => {
       isPartTime,
       isExistingWorker,
       showWage: !isFullTime,
+      contractBlocks: contractSummary.blocks,
+      contractText: contractSummary.rawText,
       ownSlotsByDate,
       contractHoursByMonth,
       spotLimitByMonth

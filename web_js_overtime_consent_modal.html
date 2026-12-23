@@ -1,3 +1,4 @@
+<!-- web_js_overtime_consent_modal.html -->
 <script>
 const OvertimeConsentModal = (() => {
   let pendingResolver = null;
@@ -8,37 +9,71 @@ const OvertimeConsentModal = (() => {
   function buildQaHtml() {
     return `
       <div class="ot-qa-intro">
-        <div style="font-weight:800;font-size:13.5px;color:#0F2942;margin-bottom:6px;">先行応募のご案内とお申し込み制限について</div>
-        先行応募は、日頃より患者さまやスタッフへ温かくご対応いただき、当法人の運営に多大なるご協力をいただいている、今後も末永くお付き合いさせていただきたい先生方へ特別に先行公開しているご案内です。<br><br>
-        なお、現行のご契約形態（社会保険の加入手続き等を伴わない範囲）のまま円滑にご勤務いただくため、システム上のお申し込みには以下の制限を設けております。
-        <ul class="ot-qa-summary-list">
-          <li>【1】当法人内での月間労働時間によるお申し込み制限</li>
-          <li>【2】同日重複および拠点間移動に関する制限</li>
-          <li>【3】連続勤務日数による制限</li>
-        </ul>
+        <div class="ot-qa-intro-title">先行応募のご案内趣旨とお申し込み制限について</div>
+        <div>
+          先行応募は、日頃より患者さまやスタッフへ温かくご対応いただき、当法人の運営にご協力くださっている先生方へ、今後も末永くお付き合いさせていただきたいという感謝を込めて特別に先行公開しているご案内です。
+        </div>
+        <div class="ot-qa-purpose-split">
+          一方で、現行のご契約形態（社会保険の加入手続き等を伴わない範囲）のまま円滑にご勤務いただくため、システム上のお申し込みには以下の<strong>3つの制限</strong>を設けております。
+        </div>
+        <div class="ot-qa-summary-chips">
+          <span class="ot-qa-sum-chip">【1】月間労働時間の制限</span>
+          <span class="ot-qa-sum-chip">【2】同日重複・移動の制限</span>
+          <span class="ot-qa-sum-chip">【3】連続勤務日数の制限</span>
+        </div>
       </div>
 
       <div class="ot-qa-section">
         <h4 class="ot-qa-sec-title">【1】当法人内での月間労働時間によるお申し込み制限</h4>
-        <div class="ot-qa-dl">
-          <div><span class="ot-qa-dt">制限の詳細：</span>原則 <strong>月80時間以内</strong> までお申し込み可能です（同意のうえご指定いただいた月に限り、半期2か月まで <strong>月86時間未満</strong> の範囲でお申し込みいただけます。対象月の前月・翌月は80時間以内となります）。</div>
-          <div><span class="ot-qa-dt">対象拠点：</span>同一法人内の全クリニック合算（他法人・他院での勤務時間は合算されません）</div>
-          <div><span class="ot-qa-dt">対象時間：</span>ご契約中の定期非常勤シフト ＋ 確定済みの追加勤務 ＋ 応募中の枠 ＋ 当月発生済みの残業時間（休憩時間は含まれません）</div>
-          <div><span class="ot-qa-dt">制限の理由：</span>社会保険の加入要件に関わる労働時間基準を超えない範囲でご勤務いただくため</div>
+        <div class="ot-qa-kv-list">
+          <div class="ot-qa-kv-row">
+            <span class="ot-qa-kv-key">制限の詳細</span>
+            <div class="ot-qa-kv-val">
+              ・原則：<strong>月80時間以内</strong> までお申し込み可能<br>
+              ・例外月：同意のうえご指定いただいた月に限り、半期2か月まで <strong>月86時間未満（最大85時間）</strong> の範囲でお申し込み可能（指定月の前月・翌月は80時間以内）
+            </div>
+          </div>
+          <div class="ot-qa-kv-row">
+            <span class="ot-qa-kv-key">対象拠点</span>
+            <div class="ot-qa-kv-val">同一法人内の全クリニック合算（他法人・他院での勤務時間は合算されません）</div>
+          </div>
+          <div class="ot-qa-kv-row">
+            <span class="ot-qa-kv-key">対象時間</span>
+            <div class="ot-qa-kv-val">ご契約中の定期非常勤シフト ＋ 確定済みの追加勤務 ＋ 応募中の枠 ＋ 当月発生済みの残業時間（<strong>休憩時間は含まれません</strong>）</div>
+          </div>
+          <div class="ot-qa-kv-row">
+            <span class="ot-qa-kv-key">制限の理由</span>
+            <div class="ot-qa-kv-val">
+              社会保険の加入要件に関わる労働時間基準を超えない範囲でご勤務いただくため<br>
+              <a class="ot-mhlw-ref-link" href="https://www.mhlw.go.jp/tekiyoukakudai/jugyouin/taisho/" target="_blank" rel="noopener noreferrer">
+                <span>参照：厚生労働省「社会保険適用拡大特設サイト（対象となる方）」</span>
+                <span aria-hidden="true">↗</span>
+              </a>
+            </div>
+          </div>
         </div>
+
         <div class="ot-qa-note">
-          <strong>【選考・承認に関する注意事項】</strong><br>
-          ・お申し込み時点では勤務は確定いたしません。<strong>最終的な採否および勤務時間数の判断は当法人にて行い</strong>、事務局からの承認通知をもって確定となります。<br>
-          ・<strong>月86時間未満の例外枠をご指定いただいた場合でも、必ず採用（確定）となるわけではございません。</strong>直近の勤務実績（残業等を含む）や前後の月の稼働状況、各拠点の編成状況等を踏まえて総合的に判断いたします。<br>
-          ・残業等により実際の勤務時間が増えた場合は、以降の追加応募をお控えいただくか、合意のうえで勤務日程の調整をご相談することがあります。
+          <strong style="color:#0F2942;">【選考・承認に関する注意事項】</strong>
+          <ul class="ot-qa-note-list">
+            <li>お申し込み時点では勤務は確定いたしません。<strong>最終的な採否および勤務時間数の判断は当法人にて行い</strong>、事務局からの承認通知をもって確定となります。</li>
+            <li><strong>月86時間未満の例外枠をご指定いただいた場合でも、必ず採用（確定）となるわけではございません。</strong>直近の勤務実績（残業等を含む）や前後の月の稼働状況、各拠点の編成状況等を踏まえて総合的に判断いたします。</li>
+            <li>残業等により実際の勤務時間が増えた場合は、以降の追加応募をお控えいただくか、合意のうえで勤務日程の調整をご相談することがあります。</li>
+          </ul>
         </div>
       </div>
 
       <div class="ot-qa-section">
-        <h4 class="ot-qa-sec-title">【2】同日重複・拠点間移動および【3】連続勤務の制限</h4>
-        <div class="ot-qa-dl">
-          <div><span class="ot-qa-dt">同日・移動制限：</span>すでに定期勤務または応募枠がある時間帯との重複、および18:00終了枠と別拠点の夜間枠の連続はお申し込みできません。</div>
-          <div><span class="ot-qa-dt">連続勤務制限：</span>健康管理および労務管理の観点より、12連勤以上となる日程はお申し込みできません。</div>
+        <h4 class="ot-qa-sec-title">【2】同日重複・拠点間移動 ／ 【3】連続勤務日数の制限</h4>
+        <div class="ot-qa-kv-list">
+          <div class="ot-qa-kv-row">
+            <span class="ot-qa-kv-key">【2】同日・移動</span>
+            <div class="ot-qa-kv-val">すでに定期勤務または応募枠がある時間帯との重複、および18:00終了枠と別拠点の夜間枠の連続はお申し込みできません。</div>
+          </div>
+          <div class="ot-qa-kv-row">
+            <span class="ot-qa-kv-key">【3】連続勤務</span>
+            <div class="ot-qa-kv-val">健康管理および労務管理の観点より、12連勤以上となる日程はお申し込みできません（最大11連勤まで）。</div>
+          </div>
         </div>
       </div>
 
@@ -63,7 +98,8 @@ const OvertimeConsentModal = (() => {
           <h3 id="otModalTitle" class="ot-title">お申し込み制限について</h3>
           <span class="ot-tag">原則80h以内 ／ 例外86h未満</span>
         </div>
-        <div class="ot-body">
+
+        <div class="ot-tabs-bar">
           <div class="ot-mode-tabs">
             <button type="button" id="otTabQaBtn" class="ot-mode-tab" onclick="OvertimeConsentModal.switchTab('qa')">
               お申し込み制限について（Q&amp;A）
@@ -72,12 +108,14 @@ const OvertimeConsentModal = (() => {
               例外枠（86時間未満）の月指定
             </button>
           </div>
+        </div>
 
-          <div id="otPaneQa" style="display:none;flex-direction:column;gap:11px;">
+        <div class="ot-body">
+          <div id="otPaneQa" style="display:none;flex-direction:column;gap:12px;">
             ${buildQaHtml()}
           </div>
 
-          <div id="otPaneRelease" style="display:none;flex-direction:column;gap:11px;">
+          <div id="otPaneRelease" style="display:none;flex-direction:column;gap:12px;">
             <div class="ot-card">
               <p class="ot-lead">
                 当法人内の実働時間合計（定期非常勤＋確定済追加＋応募中＋残業／休憩除く）は、原則 <strong>月80時間以内</strong> です。80時間を超えてお申し込みされる場合は以下をご確認ください。
@@ -92,8 +130,8 @@ const OvertimeConsentModal = (() => {
                   <span><strong>例外枠も必ず採用となるわけではありません。</strong>直近の働き方や稼働実績等を踏まえ、<strong>最終的な採否は当法人にて判断</strong>のうえ承認通知をもって確定します。</span>
                 </li>
                 <li>
-                  <span class="ot-point-badge">勤務調整</span>
-                  <span>残業等で勤務時間が増えた場合、追加応募の制限や合意のうえでの日程調整をご相談することがあります。</span>
+                  <span class="ot-point-badge">制度詳細</span>
+                  <span>制限の理由や社会保険適用基準の詳細は、上の「<a href="javascript:void(0)" onclick="OvertimeConsentModal.switchTab('qa')" style="color:#1D4ED8;font-weight:800;">お申し込み制限について（Q&amp;A）</a>」タブ（厚生労働省サイト案内あり）をご確認ください。</span>
                 </li>
               </ul>
             </div>

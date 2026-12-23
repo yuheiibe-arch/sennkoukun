@@ -30,6 +30,7 @@ const RepoDoctor = (() => {
     const records = [];
     const warnings = [];
     const prefix = allowedAreaLabel ? `[${allowedAreaLabel}] ` : '';
+    const visitedSheetIds = new Set();
 
     [
       { kind: 'DOCTOR_FULLTIME', label: '常勤' },
@@ -40,23 +41,34 @@ const RepoDoctor = (() => {
         warnings.push(`${prefix}${label}: ${res.reason}`);
         return;
       }
+      const shId = res.sheet.getSheetId();
+      if (visitedSheetIds.has(shId)) return;
+      visitedSheetIds.add(shId);
+
       const vals = res.sheet.getDataRange().getDisplayValues();
       const col = res.layout.colMap;
       const rawHeadersNorm = (res.layout.rawHeaders || []).map(normHeaderCell);
 
-      const breakNoteIdx = rawHeadersNorm.findIndex(h => h.includes('勤務備考') && h.includes('休憩あり'));
+      const breakNoteIdx = rawHeadersNorm.findIndex(h => h.includes('勤務備考') && h.includes('休憩'));
       const mainDutyIdx = rawHeadersNorm.findIndex(h => h === '主務' || h.includes('主務'));
       const holidayIdx = rawHeadersNorm.findIndex(h => h === '祝日' || h.includes('祝日'));
       const yearEndIdx = rawHeadersNorm.findIndex(h => h === '年末年始' || h.includes('年末年始'));
+      const empTypeIdx = rawHeadersNorm.findIndex(h => h.includes('雇用形態') || h === '区分');
 
       for (let r = res.layout.headerRowIndex + 1; r < vals.length; r++) {
         const row = vals[r];
         const name = UtilText.cleanText(row[col.name]);
         let note = UtilText.cleanText(row[col.note]);
-        if (!note && breakNoteIdx >= 0) {
-          note = UtilText.cleanText(row[breakNoteIdx]);
+        const noteWithBreak = breakNoteIdx >= 0 ? UtilText.cleanText(row[breakNoteIdx]) : '';
+        if (!note && noteWithBreak) {
+          note = noteWithBreak;
         }
         if (!name && !note) continue;
+
+        const rowEmpRaw = empTypeIdx >= 0 ? UtilText.cleanText(row[empTypeIdx]) : '';
+        const resolvedEmpType = (rowEmpRaw.includes('常勤') && !rowEmpRaw.includes('非常勤'))
+          ? '常勤'
+          : (rowEmpRaw.includes('非常勤') ? '定期非常勤' : label);
 
         const rawDept = UtilText.cleanText(row[col.dept]);
         const dept = rawDept.includes('内科') ? '内科' : '小児科';
@@ -70,7 +82,7 @@ const RepoDoctor = (() => {
         records.push({
           sourceSheet: allowedAreaLabel ? `${res.sheetName}(${allowedAreaLabel})` : res.sheetName,
           rowNumber: r + 1,
-          empType: label,
+          empType: resolvedEmpType,
           allowedArea: allowedAreaLabel || '',
           licenseNo,
           name: name || `(氏名空欄:${r + 1}行目)`,
@@ -80,7 +92,8 @@ const RepoDoctor = (() => {
           mainDuty,
           holidayRule,
           yearEndRule,
-          note
+          note,
+          displayNote: noteWithBreak || note
         });
       }
     });
@@ -88,11 +101,6 @@ const RepoDoctor = (() => {
     return { records, warnings };
   }
 
-  /**
-   * 対象年度の「常勤◯年度」「定期非常勤◯年度」シートから医師シフト元データを取得する
-   * ・optionsOpt.scopeArea ('関東' | '関西') 指定時はそのエリアのURLのみを読む
-   * ・全体取得時、関東と関西で異なるURLが登録されていれば両方から読み込み allowedArea で拠点エリア別に安全に分離適用する
-   */
   function loadDoctorShiftRecords(period, ssOpt, optionsOpt) {
     const opts = optionsOpt || {};
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();

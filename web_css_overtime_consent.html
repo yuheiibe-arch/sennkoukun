@@ -1,20 +1,26 @@
+<!-- web_css_overtime_consent.html -->
 <style>
-  /* モーダル内タブ切り替え（上限解放の選択 ／ お申し込み制限Q&A） */
+  /* モーダル内タブバー：スクロールしても常に上部に固定表示 */
+  .ot-tabs-bar {
+    padding: 10px 20px;
+    background: #F1F5F9;
+    border-bottom: 1px solid #E2E8F0;
+  }
   .ot-mode-tabs {
     display: flex;
     gap: 6px;
-    background: #E2E8F0;
+    background: #CBD5E1;
     padding: 4px;
     border-radius: 9px;
   }
   .ot-mode-tab {
     flex: 1;
     cursor: pointer;
-    padding: 7px 10px;
+    padding: 8px 10px;
     border: none;
     border-radius: 6px;
     background: transparent;
-    color: #475569;
+    color: #334155;
     font-size: 12.5px;
     font-weight: 800;
     text-align: center;
@@ -23,7 +29,7 @@
   .ot-mode-tab.active {
     background: #FFFFFF;
     color: #0F2942;
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14);
   }
 
   /* 上限解放する月の選択パネル */
@@ -121,57 +127,126 @@
     color: #64748B;
   }
 
-  /* タイミー形式：お申し込み制限について（Q&A） */
+  /* お申し込み制限について（Q&A）：2カラム整理で見やすく */
   .ot-qa-intro {
     background: #FFFFFF;
     border: 1px solid #CBD5E1;
     border-radius: 10px;
-    padding: 13px 15px;
+    padding: 14px 16px;
     font-size: 12.5px;
-    line-height: 1.7;
+    line-height: 1.75;
     color: #1E293B;
   }
-  .ot-qa-summary-list {
-    margin: 8px 0 0;
-    padding-left: 18px;
-    font-weight: 700;
+  .ot-qa-intro-title {
+    font-weight: 800;
+    font-size: 13.5px;
     color: #0F2942;
+    margin-bottom: 6px;
+  }
+  .ot-qa-purpose-split {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed #CBD5E1;
+    color: #334155;
+  }
+  .ot-qa-summary-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 9px;
+  }
+  .ot-qa-sum-chip {
+    display: inline-block;
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: #EFF6FF;
+    border: 1px solid #BFDBFE;
+    color: #1E3A8A;
+    font-size: 11.5px;
+    font-weight: 800;
   }
   .ot-qa-section {
     background: #FFFFFF;
     border: 1px solid #CBD5E1;
     border-left: 4px solid #1E40AF;
-    border-radius: 9px;
-    padding: 12px 14px;
+    border-radius: 10px;
+    padding: 14px 16px;
   }
   .ot-qa-sec-title {
-    margin: 0 0 8px;
+    margin: 0 0 10px;
+    padding-bottom: 7px;
+    border-bottom: 1px solid #F1F5F9;
     font-size: 13.5px;
     font-weight: 800;
     color: #0F2942;
   }
-  .ot-qa-dl {
-    margin: 0;
+  .ot-qa-kv-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ot-qa-kv-row {
+    display: grid;
+    grid-template-columns: 86px minmax(0, 1fr);
+    gap: 10px;
+    align-items: baseline;
+    font-size: 12.5px;
+    line-height: 1.65;
+    padding-bottom: 8px;
+    border-bottom: 1px dashed #E2E8F0;
+  }
+  .ot-qa-kv-row:last-child {
+    padding-bottom: 0;
+    border-bottom: none;
+  }
+  .ot-qa-kv-key {
+    display: inline-block;
+    text-align: center;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: #F1F5F9;
+    border: 1px solid #CBD5E1;
+    color: #0F172A;
+    font-size: 11px;
+    font-weight: 800;
+  }
+  .ot-qa-kv-val {
+    color: #1E293B;
+  }
+  .ot-mhlw-ref-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 6px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: #EFF6FF;
+    border: 1px solid #93C5FD;
+    color: #1D4ED8;
+    font-size: 11.5px;
+    font-weight: 800;
+    text-decoration: none;
+  }
+  .ot-mhlw-ref-link:hover {
+    background: #DBEAFE;
+    text-decoration: underline;
+  }
+  .ot-qa-note {
+    margin-top: 11px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #F8FAFC;
+    border: 1px solid #E2E8F0;
     font-size: 12px;
     line-height: 1.65;
     color: #334155;
   }
-  .ot-qa-dl div + div {
-    margin-top: 4px;
-  }
-  .ot-qa-dt {
-    font-weight: 800;
-    color: #0F172A;
-  }
-  .ot-qa-note {
-    margin-top: 8px;
-    padding: 8px 10px;
-    border-radius: 6px;
-    background: #F8FAFC;
-    border: 1px solid #E2E8F0;
-    font-size: 11.5px;
-    line-height: 1.6;
-    color: #475569;
+  .ot-qa-note-list {
+    margin: 6px 0 0;
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
   }
   .ot-qa-help-box {
     background: #EFF6FF;
@@ -181,5 +256,14 @@
     font-size: 12.5px;
     line-height: 1.65;
     color: #1E3A8A;
+  }
+  @media (max-width: 480px) {
+    .ot-qa-kv-row {
+      grid-template-columns: 1fr;
+      gap: 4px;
+    }
+    .ot-qa-kv-key {
+      justify-self: start;
+    }
   }
 </style>

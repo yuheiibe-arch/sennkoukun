@@ -1,3 +1,39 @@
+<!-- dlg_admin_modals.html -->
+<div id="deadlineConfigModal" class="pop-backdrop" onclick="if(event.target===this)AdminCore.closeDeadlineModal()">
+  <div class="pop-dialog" role="dialog" aria-modal="true" style="max-width:500px;">
+    <div class="pop-header">
+      <strong style="font-size:14px;">⏰ 回答期限・応募受付ロック設定</strong>
+      <button type="button" class="btn btn-light btn-xs" onclick="AdminCore.closeDeadlineModal()">✕ 閉じる</button>
+    </div>
+    <div class="pop-body" style="display:flex;flex-direction:column;gap:12px;">
+      <div style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;padding:12px;">
+        <label class="lbl-bold" for="admDeadlineDtInput" style="display:block;margin-bottom:6px;">
+          回答期限日時（この日時を過ぎると自動的に応募受付をロック）
+        </label>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <input id="admDeadlineDtInput" type="datetime-local"
+            style="flex:1;min-width:210px;padding:7px 10px;border:1.5px solid #64748B;border-radius:6px;font-size:13px;font-weight:700;">
+          <button type="button" class="btn btn-xs" onclick="AdminCore.setDeadlineTime2359()">23:59に揃える</button>
+          <button type="button" class="btn btn-xs" onclick="AdminCore.clearDeadlineInput()">クリア（期限なし）</button>
+        </div>
+        <div style="font-size:11.5px;color:#475569;margin-top:6px;line-height:1.5;">
+          ※設定すると医師応募画面の<strong>右上ヘッダー</strong>に回答期限と残り日数が表示されます。<br>
+          ※スプレッドシートの「設定」シート（<code>回答期限（日時を過ぎると自動ロック）</code>）と双方向で同期されます。
+        </div>
+      </div>
+
+      <label style="display:flex;align-items:center;gap:9px;padding:11px 12px;border-radius:8px;border:1.5px solid #FDA4AF;background:#FFF1F2;cursor:pointer;font-weight:800;color:#9F1239;">
+        <input id="admManualStopChk" type="checkbox" style="width:17px;height:17px;accent-color:#BE123C;">
+        <span>期限前でも今すぐ新規応募の受付を強制ロック（停止）する</span>
+      </label>
+    </div>
+    <div class="pop-footer" style="justify-content:flex-end;">
+      <button type="button" class="btn" onclick="AdminCore.closeDeadlineModal()">キャンセル</button>
+      <button type="button" class="btn btn-confirm" onclick="AdminCore.saveDeadlineAndLock()">保存して即時反映</button>
+    </div>
+  </div>
+</div>
+
 <div id="mailUnlockModal" class="pop-backdrop" onclick="if(event.target===this)AdminMailActions.closeUnlockPopup()">
   <div class="pop-dialog" role="dialog" aria-modal="true" style="max-width:440px;">
     <div class="pop-header">

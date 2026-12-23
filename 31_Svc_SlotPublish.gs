@@ -1,5 +1,5 @@
 /**
- * 役割: 管理画面「募集枠生成・公開除外設定」タブの初期設定取得・エリア別データソース保存・条件指定プレビュー算出・除外保存＆公開反映サービス
+ * 役割: 管理画面「募集枠生成・公開除外設定」および「回答期限・受付ロック設定」の保存・設定シート同期サービス
  * 依存: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 02_SheetResolver.gs, 10_Repo_*.gs,
  *       15_Repo_SlotExclusions.gs, 21_Domain_SlotPatternBuilder.gs, 30_Svc_Slots.gs
  */
@@ -44,6 +44,8 @@ const SvcSlotPublish = (() => {
     const currentPeriod = UtilDate.resolveTargetPeriod(new Date(), rawYear, rawTerm, cfg[K.FORCE_OPEN]);
     const autoPeriod = UtilDate.resolveTargetPeriod(new Date(), '', '自動', true);
     const savedExclusions = RepoSlotExclusions.loadExclusionRules(ss).filter(r => r.enabled);
+    const deadline = UtilDate.parseDeadlineInfo(cfg[K.ENTRY_DEADLINE], new Date());
+    const manualStop = Boolean(cfg[K.STOP_ACCEPT]);
 
     return {
       ok: true,
@@ -52,6 +54,9 @@ const SvcSlotPublish = (() => {
       currentPeriod,
       autoPeriod,
       publishScope,
+      deadline,
+      manualStop,
+      stopAccept: Boolean(manualStop || deadline.isExpired),
       doctorInfoUrl: urls.defaultUrl,
       kantoDoctorUrl: urls.kantoUrl,
       kansaiDoctorUrl: urls.kansaiUrl,
@@ -63,6 +68,63 @@ const SvcSlotPublish = (() => {
       migrationUrl: Config.DEFAULT_URLS.MIGRATION_2027,
       activeExclusionCount: savedExclusions.length
     };
+  }
+
+  /**
+   * 管理ワークベンチから回答期限と強制受付ロック（受付停止）を更新し、「設定」シートへ即時同期する
+   */
+  function updateEntryDeadlineAndLock(payload, ssOpt) {
+    const lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+    try {
+      const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
+      RepoSheetInit.ensureDeadlineSettingRow(ss);
+      const K = Config.SETTING_KEYS;
+
+      const rawInput = UtilText.cleanText(payload && payload.deadlineInput);
+      let formattedForSheet = '';
+      if (rawInput) {
+        const parsed = UtilDate.parseDeadlineInfo(rawInput, new Date());
+        if (!parsed.hasDeadline) {
+          throw new Error('回答期限の日時形式が正しくありません（例: 2027/01/20 23:59）。');
+        }
+        formattedForSheet = parsed.ymdHm;
+      }
+
+      const sh = ss.getSheetByName(Config.SHEETS.SETTINGS);
+      if (sh && sh.getLastRow() >= 2) {
+        const keys = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getDisplayValues().map(r => String(r[0] || '').trim());
+        const dlIdx = keys.indexOf(K.ENTRY_DEADLINE);
+        if (dlIdx !== -1) {
+          const cell = sh.getRange(dlIdx + 2, 2);
+          cell.clearDataValidations();
+          cell.setNumberFormat('@');
+          cell.setValue(formattedForSheet);
+        } else {
+          RepoSlotExclusions.setSettingValue(
+            ss, K.ENTRY_DEADLINE, formattedForSheet,
+            '例: 2027/01/20 23:59（日時を過ぎると新規応募を自動ロック。空欄で期限なし）'
+          );
+        }
+      }
+
+      if (payload && payload.manualStop !== undefined) {
+        RepoSlotExclusions.setSettingValue(
+          ss, K.STOP_ACCEPT, Boolean(payload.manualStop),
+          'ONにすると公開期間中でも新規応募送信を停止'
+        );
+      }
+
+      const ctx = SvcSlots.getCurrentContext(ss);
+      return {
+        ok: true,
+        deadline: ctx.deadline,
+        manualStop: ctx.manualStop,
+        stopAccept: ctx.stopAccept
+      };
+    } finally {
+      try { lock.releaseLock(); } catch (e) {}
+    }
   }
 
   function getSlotPublishPreview(scopeAreaRaw, ssOpt) {
@@ -154,11 +216,6 @@ const SvcSlotPublish = (() => {
     };
   }
 
-  /**
-   * 対象年度・対象期・エリア別参照データソースを更新してプレビューを返す
-   * ・previewScope が '関西' のときは関西用URLのみを更新し、関東用URL（例: 本番医師情報）は保護する
-   * ・previewScope が '関東' のときは関東用URLのみを更新し、関西用URL（例: 移行シート）は保護する
-   */
   function updatePeriodAndSourceSettings(payload, ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
     const K = Config.SETTING_KEYS;
@@ -177,7 +234,6 @@ const SvcSlotPublish = (() => {
       if (u) {
         const curUrls = RepoDoctor.getDoctorInfoUrlsByArea(ss);
         if (scope === '関西') {
-          // 関東用が未設定だった場合も既存のデフォルトURLで固定保護したうえで関西用のみ更新
           RepoSlotExclusions.setSettingValue(ss, K.URL_DOCTOR_INFO_KANTO, curUrls.kantoUrl, '関東エリアの医師情報参照元URL');
           RepoSlotExclusions.setSettingValue(ss, K.URL_DOCTOR_INFO_KANSAI, u, '関西エリアの医師情報参照元URL');
         } else if (scope === '関東') {
@@ -210,7 +266,6 @@ const SvcSlotPublish = (() => {
         ss, previewScope, (payload && payload.rules) || [], staffName
       );
 
-      // エリア別ソース（関東用URL＋関西用URL）を使って応募画面キャッシュを再構築
       const cacheRes = SvcSlots.rebuildSlotsCache({ refreshHolidays: false, refreshCoords: false });
       let boardRes = null;
       if (!payload || payload.updateBoard !== false) {
@@ -233,6 +288,7 @@ const SvcSlotPublish = (() => {
 
   return Object.freeze({
     getSlotPublishInitConfig,
+    updateEntryDeadlineAndLock,
     getSlotPublishPreview,
     updatePeriodAndSourceSettings,
     saveExclusionsAndPublish

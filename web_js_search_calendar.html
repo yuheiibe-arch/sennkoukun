@@ -43,12 +43,12 @@ const SearchCalendar = (() => {
     const map = {};
     const ownMap = (typeof CartState !== 'undefined' && typeof CartState.getOwnSlotsMap === 'function')
       ? CartState.getOwnSlotsMap()
-      : {};
+      : ((App.state.doctorWorkdayProfile && App.state.doctorWorkdayProfile.ownSlotsByDate) || {});
 
     Object.keys(ownMap).forEach(ymd => {
       const slots = ownMap[ymd];
       if (!Array.isArray(slots) || slots.length === 0) return;
-      const label = slots.map(sl => `${sl.displayName || '自院'} ${sl.startHour}:00-${sl.endHour}:00`).join('・');
+      const label = slots.map(sl => `${sl.displayName || '自院'} ${sl.startHour}:00〜${sl.endHour}:00`).join('・');
       const hasRemaining = selectableYmds.has(ymd);
       map[ymd] = {
         hasOwn: true,
@@ -111,6 +111,27 @@ const SearchCalendar = (() => {
     const partLeg = document.getElementById('ownLockLegendPartial');
     if (fullLeg) fullLeg.style.display = hasAnyFullLock ? 'inline-flex' : 'none';
     if (partLeg) partLeg.style.display = hasAnyPartial ? 'inline-flex' : 'none';
+
+    const legendBar = fullLeg ? fullLeg.parentElement : null;
+    if (legendBar) {
+      let linkBtn = document.getElementById('calLegendContractLink');
+      const showLink = (hasAnyFullLock || hasAnyPartial) && typeof ContractScheduleView !== 'undefined' && ContractScheduleView.hasContractInfo();
+      if (showLink) {
+        if (!linkBtn) {
+          linkBtn = document.createElement('button');
+          linkBtn.id = 'calLegendContractLink';
+          linkBtn.type = 'button';
+          linkBtn.className = 'link-reset';
+          linkBtn.style.cssText = 'color:#1E40AF;font-size:12px;';
+          linkBtn.textContent = 'ご契約シフトを確認';
+          linkBtn.onclick = function() { ContractScheduleView.openModal(); };
+          legendBar.appendChild(linkBtn);
+        }
+        linkBtn.style.display = 'inline-flex';
+      } else if (linkBtn) {
+        linkBtn.style.display = 'none';
+      }
+    }
 
     let html = '';
     if (isSingle) {
@@ -185,9 +206,9 @@ const SearchCalendar = (() => {
             let tip = ymd;
             if (holInfo) tip += `（${holInfo}）`;
             if (isFullLocked) {
-              tip += `【ご自身の勤務日ロック：${ownSt.label}】`;
+              tip += `【ご自身の定期勤務（終日ロック）：${ownSt.label}】`;
             } else if (isPartialOwn) {
-              tip += `【一部勤務：${ownSt.label} ／ 空き時間帯に応募可】`;
+              tip += `【一部時間帯ご勤務：${ownSt.label} ／ 空き時間帯に応募可】`;
             } else if (hasCommit) {
               tip += '（応募確定済み）';
             } else if (hasCart) {

@@ -89,6 +89,7 @@ const Config = Object.freeze({
     TARGET_TERM:            '対象期（自動／上期／下期）',
     PUBLISH_SCOPE:          '公開対象エリア（すべて／関西／関東）',
     FORCE_OPEN:             '期間外テスト公開（ONで公開期間外も閲覧可）',
+    ENTRY_DEADLINE:         '回答期限（日時を過ぎると自動ロック）',
     STOP_ACCEPT:            '受付停止（ONで新規送信を停止）',
     SHOW_OVERLAP:           '被り表示（ONで医師画面に希望者あり表示）',
     MONTHLY_LIMIT:          '月間上限時間',

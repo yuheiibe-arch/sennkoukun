@@ -1,23 +1,23 @@
 <style>
-  /* カレンダー凡例・ご自身の勤務日ロック／一部勤務可（黄色で高視認化） */
+  /* カレンダー凡例・ご自身の勤務日ロック（斜線グレー）／一部勤務可（インディゴ枠で選択済み黄色と明確に分離） */
   .legend-swatch.has-commit { background: #DCFCE7; border: 2px solid #15803D; }
   .legend-swatch.is-own-locked {
     background: repeating-linear-gradient(-45deg, #CBD5E1, #CBD5E1 3px, #E2E8F0 3px, #E2E8F0 6px);
-    border: 1.5px solid #94A3B8;
+    border: 1.5px solid #64748B;
   }
   .legend-swatch.has-own-partial {
-    background: #FEF08A;
-    border: 2px solid #CA8A04;
+    background: #EEF2FF;
+    border: 2px solid #4F46E5;
   }
 
   .cal-day-btn.has-commit { background: #DCFCE7; border: 2px solid #15803D; color: #14532D; font-weight: 700; }
-  .cal-day-btn.has-cart { background: #FDE68A; border: 2px solid #D97706; color: #78350F; font-weight: 700; }
   .cal-day-btn.has-own-partial {
-    background: #FEF08A;
-    border: 2px solid #CA8A04;
-    color: #713F12;
+    background: #EEF2FF;
+    border: 2px solid #4F46E5;
+    color: #312E81;
     font-weight: 800;
   }
+  .cal-day-btn.has-cart { background: #FEF3C7 !important; border: 2px solid #D97706 !important; color: #78350F !important; font-weight: 800; }
   .cal-day-btn.is-own-locked,
   .cal-day-btn.is-own-locked:disabled,
   .cal-day-btn.is-weekly-blocked,
@@ -27,14 +27,14 @@
     color: #64748B !important;
     text-decoration: line-through;
     cursor: not-allowed !important;
-    opacity: 0.85;
+    opacity: 0.88;
     box-shadow: none !important;
   }
   .cal-day-btn.selected {
     background: #D9044B !important;
     color: #FFFFFF !important;
     border: 2px solid #A80038 !important;
-    font-weight: 700;
+    font-weight: 800;
   }
 
   /* 専用モーダルポップアップ（物理的移動不可の案内） */

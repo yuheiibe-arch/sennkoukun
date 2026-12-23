@@ -1,0 +1,117 @@
+<!-- web_css_deadline_badge.html -->
+<style>
+  .header-top-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .header-deadline-slot {
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  /* 右上の回答期限ステータスカード（3状態：通常／締切間近／ロック中） */
+  .dl-badge-card {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 14px;
+    border-radius: 10px;
+    background: #F8FAFC;
+    border: 1.5px solid #CBD5E1;
+    border-left: 4.5px solid #0F5298;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+    line-height: 1.35;
+  }
+  .dl-badge-card.is-urgent {
+    background: #FFF8F9;
+    border-color: #FDA4AF;
+    border-left-color: #E11D48;
+  }
+  .dl-badge-card.is-locked {
+    background: #F1F5F9;
+    border-color: #94A3B8;
+    border-left-color: #475569;
+  }
+
+  .dl-main-col {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .dl-kicker {
+    font-size: 10.5px;
+    font-weight: 800;
+    color: #475569;
+    letter-spacing: 0.03em;
+  }
+  .dl-badge-card.is-urgent .dl-kicker {
+    color: #BE123C;
+  }
+  .dl-date-text {
+    font-size: 13.5px;
+    font-weight: 900;
+    color: #0F172A;
+    white-space: nowrap;
+  }
+  .dl-badge-card.is-locked .dl-date-text {
+    color: #334155;
+  }
+
+  .dl-remain-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 800;
+    background: #E0F2FE;
+    color: #0369A1;
+    border: 1px solid #BAE6FD;
+    white-space: nowrap;
+  }
+  .dl-badge-card.is-urgent .dl-remain-pill {
+    background: #E11D48;
+    color: #FFFFFF;
+    border-color: #BE123C;
+  }
+  .dl-badge-card.is-locked .dl-remain-pill {
+    background: #334155;
+    color: #FFFFFF;
+    border-color: #1E293B;
+  }
+
+  @media (max-width: 760px) {
+    .header-deadline-slot {
+      width: 100%;
+      margin-left: 0;
+    }
+    .dl-badge-card {
+      width: 100%;
+      justify-content: space-between;
+      padding: 6px 11px;
+    }
+    .dl-date-text {
+      font-size: 12px;
+    }
+    .dl-remain-pill {
+      font-size: 10.5px;
+      padding: 2px 8px;
+    }
+  }
+  body.force-sp .header-deadline-slot {
+    width: 100%;
+    margin-left: 0;
+  }
+  body.force-sp .dl-badge-card {
+    width: 100%;
+    justify-content: space-between;
+    padding: 6px 11px;
+  }
+  body.force-sp .dl-date-text {
+    font-size: 12px;
+  }
+</style>

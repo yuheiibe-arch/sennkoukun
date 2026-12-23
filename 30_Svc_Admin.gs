@@ -1,11 +1,10 @@
 /**
- * 役割: 管理者ワークベンチの統括（担当者連動、初期データ取得、一時保存、採否・担当者一括反映、アーカイブ実行）
+ * 役割: 管理者ワークベンチの統括（担当者連動、回答期限設定行補完、初期データ取得、一時保存、採否一括反映、アーカイブ実行）
  * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_*.gs, 20_Domain_*.gs, 30_Svc_Slots.gs, 30_Svc_Transfer.gs, 30_Svc_Mail.gs, 30_Svc_Admin_Board.gs
  */
 const SvcAdmin = (() => {
   const PROP_ADMIN_DRAFT = 'ADMIN_WORKBENCH_DRAFT_V1';
 
-  /** 「担当者」シートから担当者一覧を読み込む */
   function loadStaffList(ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
     const sheetName = (typeof Config !== 'undefined' && Config.SHEETS && Config.SHEETS.STAFF) || '担当者';
@@ -28,9 +27,12 @@ const SvcAdmin = (() => {
     return names;
   }
 
-  /** 管理者画面の初期データを一括取得する */
   function getWorkbenchPayload(selectedYmdOpt) {
-    const ctx = SvcSlots.getCurrentContext();
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    if (typeof RepoSheetInit !== 'undefined' && typeof RepoSheetInit.ensureDeadlineSettingRow === 'function') {
+      RepoSheetInit.ensureDeadlineSettingRow(ss);
+    }
+    const ctx = SvcSlots.getCurrentContext(ss);
     const invited = RepoEntry.getInvitedDoctors(ctx.ss);
     const evaluated = DomainOverlap.evaluateEntries(
       DomainOverlap.sortEntriesForReview(RepoEntry.getAllEntries(ctx.ss)),
@@ -64,6 +66,9 @@ const SvcAdmin = (() => {
 
     return {
       period: ctx.period,
+      deadline: ctx.deadline,
+      manualStop: ctx.manualStop,
+      stopAccept: ctx.stopAccept,
       monthlyLimit: ctx.monthlyLimit,
       selectedYmd: defaultYmd,
       staffList,
@@ -76,7 +81,6 @@ const SvcAdmin = (() => {
     };
   }
 
-  /** 管理者画面での一時保存（レビュー中のメール文面・選択担当・作業メモを保持） */
   function saveWorkbenchDraft(draftObj) {
     const payload = {
       savedAt: UtilDate.nowTimestamp(),
@@ -89,10 +93,6 @@ const SvcAdmin = (() => {
     return { ok: true, savedAt: payload.savedAt };
   }
 
-  /**
-   * 複数応募行のステータス（確定／見送り／未処理）と担当者を一括更新し、
-   * 希望集約・月間集計・募集枠一覧へ同時反映する（連続操作時のロック競合を抑制）
-   */
   function batchUpdateEntryStatuses(updates, transferMatrixAfter) {
     if (!Array.isArray(updates) || updates.length === 0) {
       throw new Error('更新対象の応募データが選択されていません。');
@@ -165,7 +165,6 @@ const SvcAdmin = (() => {
     }
   }
 
-  /** 現在の募集枠一覧を「2026年度下期先行応募」等の名称でアーカイブ保存する */
   function archivePeriodBoard() {
     const lock = LockService.getScriptLock();
     lock.waitLock(20000);

@@ -40,14 +40,10 @@ function admin_saveCustomExecUrl(rawUrl) {
   return AdminWeb.saveCustomExecUrl(rawUrl);
 }
 
-/**
- * スプレッドシート手動クリア後に、集計シート・6時間空き枠キャッシュ・医師ブラウザの自動ログイン状態をまとめてリセットする
- */
 function menu_resyncAfterManualSheetEdit() {
   const ui = SpreadsheetApp.getUi();
   const ss = SpreadsheetApp.getActiveSpreadsheet();
 
-  // 認証エポックを更新し、次回画面表示時にブラウザ側のログイン状態・一時保存カートをクリアして初回ログイン画面に戻す
   const newEpoch = String(Date.now());
   PropertiesService.getScriptProperties().setProperty('CAPS_AUTH_SESSION_EPOCH_V1', newEpoch);
 
@@ -197,6 +193,10 @@ function admin_archiveBoard(adminKey) {
 function admin_getSlotPublishInitConfig(adminKey) {
   AdminWeb.assertAdminAccess(adminKey);
   return SvcSlotPublish.getSlotPublishInitConfig();
+}
+function admin_updateEntryDeadlineAndLock(payload, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcSlotPublish.updateEntryDeadlineAndLock(payload);
 }
 function admin_getSlotPublishPreview(scopeArea, adminKey) {
   AdminWeb.assertAdminAccess(adminKey);
