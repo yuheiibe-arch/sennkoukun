@@ -1,0 +1,288 @@
+<script>
+const OvertimeConsentModal = (() => {
+  let pendingResolver = null;
+  let draftSelectedMonths = [];
+  let cachedProjRows = [];
+  let activeTab = 'release'; // 'release' | 'qa'
+
+  function buildQaHtml() {
+    return `
+      <div class="ot-qa-intro">
+        <div style="font-weight:800;font-size:13.5px;color:#0F2942;margin-bottom:6px;">先行応募のご案内とお申し込み制限について</div>
+        先行応募は、日頃より患者さまやスタッフへ温かくご対応いただき、当法人の運営に多大なるご協力をいただいている、今後も末永くお付き合いさせていただきたい先生方へ特別に先行公開しているご案内です。<br><br>
+        なお、現行のご契約形態（社会保険の加入手続き等を伴わない範囲）のまま円滑にご勤務いただくため、システム上のお申し込みには以下の制限を設けております。
+        <ul class="ot-qa-summary-list">
+          <li>【1】当法人内での月間労働時間によるお申し込み制限</li>
+          <li>【2】同日重複および拠点間移動に関する制限</li>
+          <li>【3】連続勤務日数による制限</li>
+        </ul>
+      </div>
+
+      <div class="ot-qa-section">
+        <h4 class="ot-qa-sec-title">【1】当法人内での月間労働時間によるお申し込み制限</h4>
+        <div class="ot-qa-dl">
+          <div><span class="ot-qa-dt">制限の詳細：</span>原則 <strong>月80時間以内</strong> までお申し込み可能です（同意のうえご指定いただいた月に限り、半期2か月まで <strong>月86時間未満</strong> の範囲でお申し込みいただけます。対象月の前月・翌月は80時間以内となります）。</div>
+          <div><span class="ot-qa-dt">対象拠点：</span>同一法人内の全クリニック合算（他法人・他院での勤務時間は合算されません）</div>
+          <div><span class="ot-qa-dt">対象時間：</span>ご契約中の定期非常勤シフト ＋ 確定済みの追加勤務 ＋ 応募中の枠 ＋ 当月発生済みの残業時間（休憩時間は含まれません）</div>
+          <div><span class="ot-qa-dt">制限の理由：</span>社会保険の加入要件に関わる労働時間基準を超えない範囲でご勤務いただくため</div>
+        </div>
+        <div class="ot-qa-note">
+          <strong>【選考・承認に関する注意事項】</strong><br>
+          ・お申し込み時点では勤務は確定いたしません。<strong>最終的な採否および勤務時間数の判断は当法人にて行い</strong>、事務局からの承認通知をもって確定となります。<br>
+          ・<strong>月86時間未満の例外枠をご指定いただいた場合でも、必ず採用（確定）となるわけではございません。</strong>直近の勤務実績（残業等を含む）や前後の月の稼働状況、各拠点の編成状況等を踏まえて総合的に判断いたします。<br>
+          ・残業等により実際の勤務時間が増えた場合は、以降の追加応募をお控えいただくか、合意のうえで勤務日程の調整をご相談することがあります。
+        </div>
+      </div>
+
+      <div class="ot-qa-section">
+        <h4 class="ot-qa-sec-title">【2】同日重複・拠点間移動および【3】連続勤務の制限</h4>
+        <div class="ot-qa-dl">
+          <div><span class="ot-qa-dt">同日・移動制限：</span>すでに定期勤務または応募枠がある時間帯との重複、および18:00終了枠と別拠点の夜間枠の連続はお申し込みできません。</div>
+          <div><span class="ot-qa-dt">連続勤務制限：</span>健康管理および労務管理の観点より、12連勤以上となる日程はお申し込みできません。</div>
+        </div>
+      </div>
+
+      <div class="ot-qa-help-box">
+        <strong>ご不明な点がある場合・上限を超えるご勤務のご相談</strong><br>
+        システムの上限を超えるお申し込みは本画面からは送信できません。ご不明な点や個別のご相談がある場合は、<strong>ドクターサイトよりお問い合わせください</strong>。
+      </div>
+    `;
+  }
+
+  function ensureModal() {
+    let el = document.getElementById('overtimeConsentModal');
+    if (el) return el;
+    el = document.createElement('div');
+    el.id = 'overtimeConsentModal';
+    el.className = 'ot-backdrop';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.innerHTML = `
+      <div class="ot-dialog" onclick="event.stopPropagation()">
+        <div class="ot-head">
+          <h3 id="otModalTitle" class="ot-title">お申し込み制限について</h3>
+          <span class="ot-tag">原則80h以内 ／ 例外86h未満</span>
+        </div>
+        <div class="ot-body">
+          <div class="ot-mode-tabs">
+            <button type="button" id="otTabQaBtn" class="ot-mode-tab" onclick="OvertimeConsentModal.switchTab('qa')">
+              お申し込み制限について（Q&amp;A）
+            </button>
+            <button type="button" id="otTabReleaseBtn" class="ot-mode-tab" onclick="OvertimeConsentModal.switchTab('release')">
+              例外枠（86時間未満）の月指定
+            </button>
+          </div>
+
+          <div id="otPaneQa" style="display:none;flex-direction:column;gap:11px;">
+            ${buildQaHtml()}
+          </div>
+
+          <div id="otPaneRelease" style="display:none;flex-direction:column;gap:11px;">
+            <div class="ot-card">
+              <p class="ot-lead">
+                当法人内の実働時間合計（定期非常勤＋確定済追加＋応募中＋残業／休憩除く）は、原則 <strong>月80時間以内</strong> です。80時間を超えてお申し込みされる場合は以下をご確認ください。
+              </p>
+              <ul class="ot-points">
+                <li>
+                  <span class="ot-point-badge">例外上限</span>
+                  <span>ご指定の月は <strong>月86時間未満（最大85時間）</strong> まで応募可能です（半期2か月まで・前後の月は80時間以内ロック）。</span>
+                </li>
+                <li>
+                  <span class="ot-point-badge">採否判断</span>
+                  <span><strong>例外枠も必ず採用となるわけではありません。</strong>直近の働き方や稼働実績等を踏まえ、<strong>最終的な採否は当法人にて判断</strong>のうえ承認通知をもって確定します。</span>
+                </li>
+                <li>
+                  <span class="ot-point-badge">勤務調整</span>
+                  <span>残業等で勤務時間が増えた場合、追加応募の制限や合意のうえでの日程調整をご相談することがあります。</span>
+                </li>
+              </ul>
+            </div>
+
+            <div class="ot-picker-box">
+              <div class="ot-picker-head">
+                <span class="ot-picker-title">1. 例外枠（86時間未満）を希望する月を選択</span>
+                <span id="otSelectedCountBadge" class="ot-tag">選択中：0 / 2か月</span>
+              </div>
+              <div class="ot-picker-sub">
+                対象月をクリックして指定してください。86時間以上となっている月は送信できないため、確認画面で日程を調整してください。
+              </div>
+              <div id="otMonthSelectorGrid" class="ot-month-grid"></div>
+            </div>
+
+            <label class="ot-check-row">
+              <input id="otAgreeCheckbox" type="checkbox" onchange="OvertimeConsentModal.syncButton()">
+              <span>2. 上記のお申し込み条件（直近の稼働状況等により不採用となる場合があること）を確認し、同意します</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="ot-foot">
+          <button type="button" class="ot-btn-choose" onclick="OvertimeConsentModal.finish(false, 'manual_select')">
+            日程を自分で選んで調整する
+          </button>
+          <div class="ot-foot-right">
+            <button type="button" class="ot-btn-sub" onclick="OvertimeConsentModal.finish(false, 'cancel')">閉じる</button>
+            <button id="otAgreeSubmitBtn" type="button" class="ot-btn-ok" disabled onclick="OvertimeConsentModal.finish(true, 'agree')">
+              選択した月を例外指定する
+            </button>
+          </div>
+        </div>
+      </div>`;
+    document.body.appendChild(el);
+    return el;
+  }
+
+  function switchTab(tabName) {
+    activeTab = tabName === 'qa' ? 'qa' : 'release';
+    const qaPane = document.getElementById('otPaneQa');
+    const relPane = document.getElementById('otPaneRelease');
+    const qaBtn = document.getElementById('otTabQaBtn');
+    const relBtn = document.getElementById('otTabReleaseBtn');
+    const okBtn = document.getElementById('otAgreeSubmitBtn');
+    const titleEl = document.getElementById('otModalTitle');
+
+    if (qaPane) qaPane.style.display = activeTab === 'qa' ? 'flex' : 'none';
+    if (relPane) relPane.style.display = activeTab === 'release' ? 'flex' : 'none';
+    if (qaBtn) qaBtn.classList.toggle('active', activeTab === 'qa');
+    if (relBtn) relBtn.classList.toggle('active', activeTab === 'release');
+    if (okBtn) okBtn.style.display = activeTab === 'qa' ? 'none' : '';
+    if (titleEl) {
+      titleEl.textContent = activeTab === 'qa'
+        ? 'お申し込み制限について（Q&A）'
+        : '例外枠（月86時間未満）の指定と同意';
+    }
+  }
+
+  function toggleDraftMonth(ym) {
+    if (draftSelectedMonths.includes(ym)) {
+      draftSelectedMonths = draftSelectedMonths.filter(x => x !== ym);
+    } else {
+      const chk = OvertimePolicy.canSelectMonthForRelease(ym, draftSelectedMonths);
+      if (!chk.ok) return;
+      draftSelectedMonths = OvertimePolicy.sanitizeSelectedMonths(draftSelectedMonths.concat([ym]));
+    }
+    renderMonthSelector();
+    syncButton();
+  }
+
+  function renderMonthSelector() {
+    const grid = document.getElementById('otMonthSelectorGrid');
+    const badge = document.getElementById('otSelectedCountBadge');
+    if (badge) {
+      badge.textContent = `選択中：${draftSelectedMonths.length} / ${OvertimePolicy.MAX_EXCEPTION_MONTHS}か月`;
+    }
+    if (!grid) return;
+
+    grid.innerHTML = cachedProjRows.map(r => {
+      const isSelected = draftSelectedMonths.includes(r.ym);
+      const adjacentYm = !isSelected
+        ? draftSelectedMonths.find(sel => OvertimePolicy.areMonthsAdjacent(sel, r.ym))
+        : '';
+      const isMaxReached = !isSelected && !adjacentYm && draftSelectedMonths.length >= OvertimePolicy.MAX_EXCEPTION_MONTHS;
+      const isLocked = Boolean(adjacentYm || isMaxReached);
+
+      let tagHtml = '<span class="ot-m-tag" style="background:#F1F5F9;color:#475569;">選択可</span>';
+      if (isSelected) {
+        tagHtml = '<span class="ot-m-tag">✓ 86h未満</span>';
+      } else if (adjacentYm) {
+        tagHtml = '<span class="ot-m-tag">🔒 前後80h</span>';
+      } else if (isMaxReached) {
+        tagHtml = '<span class="ot-m-tag">2か月到達</span>';
+      }
+
+      const spotCapAfter = isSelected
+        ? OvertimePolicy.calcMaxAllowedSpotForLt86(r.contractHours)
+        : Math.max(0, OvertimePolicy.BASE_LIMIT - Number(r.contractHours || 0));
+      const overAfter = isSelected ? (r.total >= OvertimePolicy.EXCEPTION_LESS_THAN) : (r.total > OvertimePolicy.BASE_LIMIT);
+      const statColor = overAfter ? 'color:#B45309;' : '';
+
+      return `<button type="button" class="ot-m-btn ${isSelected ? 'is-selected' : ''} ${isLocked ? 'is-locked' : ''}"
+        ${isLocked ? 'disabled' : ''}
+        onclick="OvertimeConsentModal.toggleDraftMonth('${App.esc(r.ym)}')">
+        <div class="ot-m-top">
+          <span>${App.esc(r.label)}</span>
+          ${tagHtml}
+        </div>
+        <div class="ot-m-stat" style="${statColor}">
+          現在 総計${r.total}h（スポット${r.spotTotal}h / 上限${spotCapAfter}h）
+        </div>
+      </button>`;
+    }).join('');
+  }
+
+  function syncButton() {
+    const chk = document.getElementById('otAgreeCheckbox');
+    const btn = document.getElementById('otAgreeSubmitBtn');
+    const cur = OvertimePolicy.getConsentState();
+    if (!btn) return;
+    if (draftSelectedMonths.length === 0) {
+      btn.disabled = !cur.consented;
+      btn.textContent = cur.consented ? '例外枠の指定を解除する' : '希望する月を選んでください';
+    } else {
+      btn.disabled = !(chk && chk.checked);
+      btn.textContent = `選択した${draftSelectedMonths.length}か月に例外枠を適用`;
+    }
+  }
+
+  function openForEvaluation(evalRes, openQaDefault, preferredYm) {
+    if (!OvertimePolicy.isEligibleDoctor()) {
+      return Promise.resolve({ agreed: true, action: 'agree', selectedMonths: [] });
+    }
+    const modal = ensureModal();
+    const cur = OvertimePolicy.getConsentState();
+    cachedProjRows = (evalRes && Array.isArray(evalRes.rows)) ? evalRes.rows : [];
+
+    draftSelectedMonths = cur.selectedMonths.slice();
+    if (draftSelectedMonths.length === 0 && preferredYm && !openQaDefault) {
+      const targetRow = cachedProjRows.find(r => r.ym === preferredYm && r.isOver80);
+      if (targetRow) {
+        draftSelectedMonths = [preferredYm];
+      }
+    }
+
+    const chk = document.getElementById('otAgreeCheckbox');
+    if (chk) chk.checked = Boolean(cur.consented);
+
+    renderMonthSelector();
+    syncButton();
+    switchTab(openQaDefault ? 'qa' : 'release');
+    modal.classList.add('open');
+
+    return new Promise(resolve => {
+      pendingResolver = resolve;
+    });
+  }
+
+  function finish(agreed, action) {
+    const modal = document.getElementById('overtimeConsentModal');
+    if (modal) modal.classList.remove('open');
+
+    if (action === 'agree' && agreed) {
+      if (draftSelectedMonths.length === 0) {
+        OvertimePolicy.setConsentSelection(false, []);
+      } else {
+        OvertimePolicy.setConsentSelection(true, draftSelectedMonths);
+      }
+    }
+
+    const saved = OvertimePolicy.getConsentState();
+    const resolve = pendingResolver;
+    pendingResolver = null;
+    if (resolve) {
+      resolve({
+        agreed: Boolean(saved.consented),
+        action,
+        selectedMonths: saved.selectedMonths
+      });
+    }
+  }
+
+  return {
+    switchTab,
+    toggleDraftMonth,
+    syncButton,
+    openForEvaluation,
+    finish
+  };
+})();
+</script>

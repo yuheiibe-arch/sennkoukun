@@ -1,0 +1,156 @@
+<script>
+const CartDraftSync = (() => {
+  function purgeOrSyncAllCartDraftKeysNow() {
+    try {
+      const appObj = (typeof window !== 'undefined' && window.App) ? window.App : (typeof App !== 'undefined' ? App : null);
+      const cartArr = (appObj && appObj.state && Array.isArray(appObj.state.cart))
+        ? appObj.state.cart
+        : [];
+      const isEmpty = cartArr.length === 0;
+
+      [window.localStorage, window.sessionStorage].forEach(store => {
+        if (!store) return;
+        const matchedKeys = [];
+        for (let i = 0; i < store.length; i++) {
+          const k = store.key(i);
+          if (!k) continue;
+          if (/epoch|session|token|auth|overtime/i.test(k)) continue;
+          if (/cart|draft/i.test(k)) {
+            matchedKeys.push(k);
+          }
+        }
+        matchedKeys.forEach(k => {
+          if (isEmpty) {
+            store.removeItem(k);
+          } else {
+            try {
+              const prevRaw = store.getItem(k);
+              const prevParsed = prevRaw ? JSON.parse(prevRaw) : null;
+              if (Array.isArray(prevParsed)) {
+                store.setItem(k, JSON.stringify(cartArr));
+              } else if (prevParsed && typeof prevParsed === 'object' && Array.isArray(prevParsed.cart)) {
+                prevParsed.cart = cartArr;
+                prevParsed.updatedAt = Date.now();
+                store.setItem(k, JSON.stringify(prevParsed));
+              } else if (prevParsed && typeof prevParsed === 'object' && Array.isArray(prevParsed.items)) {
+                prevParsed.items = cartArr;
+                prevParsed.updatedAt = Date.now();
+                store.setItem(k, JSON.stringify(prevParsed));
+              }
+            } catch (e) {}
+          }
+        });
+      });
+
+      if (isEmpty && typeof OvertimePolicy !== 'undefined' && typeof OvertimePolicy.setConsentSelection === 'function') {
+        OvertimePolicy.setConsentSelection(false, []);
+      }
+    } catch (e) {}
+  }
+
+  function enrichProjectionWithPolicy(proj, fullTime) {
+    const list = Array.isArray(proj) ? proj : [];
+    if (fullTime || typeof OvertimePolicy === 'undefined' || !OvertimePolicy.isEligibleDoctor()) {
+      return list.map(m => Object.assign({}, m, {
+        effectiveLimit: Number(m.limit || 0),
+        isReleasedMonth: false,
+        lockedByAdjacent: false
+      }));
+    }
+    const evalRes = OvertimePolicy.evaluateMonths(list);
+    return list.map(m => {
+      const r = evalRes.rowByYm[m.ym];
+      return Object.assign({}, m, {
+        effectiveLimit: r ? Number(r.allowedSpotLimit) : Number(m.limit || 0),
+        isReleasedMonth: Boolean(r && r.isReleasedMonth),
+        lockedByAdjacent: Boolean(r && r.lockedByAdjacent)
+      });
+    });
+  }
+
+  function installHooksOnceReady() {
+    const EPOCH_KEY = 'CAPS_AUTH_EPOCH_SEEN_V1';
+    function checkAndResetIfEpochChanged(serverEpoch) {
+      if (!serverEpoch) return;
+      try {
+        const seen = localStorage.getItem(EPOCH_KEY) || '';
+        if (seen !== String(serverEpoch)) {
+          localStorage.setItem(EPOCH_KEY, String(serverEpoch));
+          const keysToRemove = [];
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k !== EPOCH_KEY && /caps|session|token|cart|draft|doctor|overtime/i.test(k)) {
+              keysToRemove.push(k);
+            }
+          }
+          keysToRemove.forEach(k => localStorage.removeItem(k));
+          sessionStorage.clear();
+          if (typeof App !== 'undefined' && App && App.state) {
+            App.state.sessionToken = '';
+            App.state.doctor = null;
+            App.state.cart = [];
+            if (typeof App.logout === 'function' && seen !== '') {
+              App.logout();
+            } else if (typeof App.switchStep === 'function') {
+              App.switchStep('auth');
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
+    if (typeof App !== 'undefined' && App && !App.__epochHooked) {
+      const origCall = App.callServer;
+      if (typeof origCall === 'function') {
+        App.callServer = async function() {
+          const res = await origCall.apply(this, arguments);
+          if (res && res.authEpoch) {
+            checkAndResetIfEpochChanged(res.authEpoch);
+          }
+          return res;
+        };
+        App.__epochHooked = true;
+      }
+    }
+
+    const targets = [];
+    if (typeof CartView !== 'undefined' && CartView) targets.push(CartView);
+    if (typeof CartState !== 'undefined' && CartState) targets.push(CartState);
+
+    targets.forEach(target => {
+      if (target.__draftSyncHooked) return;
+      ['saveDraftNow', 'clearAll', 'removeAt', 'clearSavedDraft', 'toggleOption'].forEach(fn => {
+        if (typeof target[fn] === 'function') {
+          const orig = target[fn];
+          target[fn] = function() {
+            const ret = orig.apply(this, arguments);
+            purgeOrSyncAllCartDraftKeysNow();
+            if (typeof SearchWeeklyState !== 'undefined' && typeof SearchWeeklyState.syncOvertimeBanner === 'function') {
+              SearchWeeklyState.syncOvertimeBanner();
+            }
+            return ret;
+          };
+        }
+      });
+      target.__draftSyncHooked = true;
+    });
+  }
+
+  window.addEventListener('load', () => {
+    setTimeout(installHooksOnceReady, 0);
+  });
+
+  window.addEventListener('beforeunload', () => {
+    if (typeof CartView !== 'undefined' && CartView && typeof CartView.saveDraftNow === 'function') {
+      try { CartView.saveDraftNow(); } catch (e) {}
+    }
+    purgeOrSyncAllCartDraftKeysNow();
+  });
+
+  return {
+    purgeOrSyncAllCartDraftKeysNow,
+    enrichProjectionWithPolicy,
+    installHooksOnceReady
+  };
+})();
+</script>

@@ -1,0 +1,168 @@
+<style>
+  .ot-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 41, 66, 0.52);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 9999;
+  }
+  .ot-backdrop.open {
+    display: flex;
+  }
+  .ot-dialog {
+    width: 100%;
+    max-width: 600px;
+    background: #F8FAFC;
+    border: 1px solid #CBD5E1;
+    border-top: 5px solid #0F2942;
+    border-radius: 14px;
+    box-shadow: 0 24px 48px rgba(15, 41, 66, 0.24);
+    overflow: hidden;
+    color: #0F2942;
+  }
+  .ot-head {
+    padding: 15px 20px;
+    background: #FFFFFF;
+    border-bottom: 1px solid #E2E8F0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+  .ot-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 800;
+    color: #0F2942;
+  }
+  .ot-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 800;
+    background: #F0FDFA;
+    color: #0F766E;
+    border: 1px solid #99F6E4;
+    white-space: nowrap;
+  }
+  .ot-body {
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-height: 76vh;
+    overflow-y: auto;
+  }
+  .ot-card {
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .ot-lead {
+    margin: 0 0 10px;
+    font-size: 12.5px;
+    color: #334155;
+    line-height: 1.65;
+  }
+  .ot-points {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .ot-points li {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: #1E293B;
+  }
+  .ot-point-badge {
+    flex-shrink: 0;
+    display: inline-block;
+    min-width: 58px;
+    text-align: center;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: #EFF6FF;
+    color: #1E40AF;
+    font-size: 11px;
+    font-weight: 800;
+  }
+  .ot-check-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 14px;
+    border-radius: 10px;
+    background: #FFFFFF;
+    border: 1.5px solid #94A3B8;
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .ot-check-row input {
+    width: 18px;
+    height: 18px;
+    accent-color: #0F766E;
+    cursor: pointer;
+  }
+  .ot-foot {
+    padding: 13px 20px;
+    background: #FFFFFF;
+    border-top: 1px solid #E2E8F0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .ot-foot-right {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .ot-btn-choose {
+    cursor: pointer;
+    padding: 8px 14px;
+    border-radius: 8px;
+    border: 1px solid #1D4ED8;
+    background: #EFF6FF;
+    color: #1E40AF;
+    font-size: 12.5px;
+    font-weight: 800;
+  }
+  .ot-btn-sub {
+    cursor: pointer;
+    padding: 8px 14px;
+    border-radius: 8px;
+    border: 1px solid #CBD5E1;
+    background: #FFFFFF;
+    color: #334155;
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+  .ot-btn-ok {
+    cursor: pointer;
+    padding: 8px 16px;
+    border-radius: 8px;
+    border: 1px solid #0F766E;
+    background: linear-gradient(180deg, #0D9488 0%, #0F766E 100%);
+    color: #FFFFFF;
+    font-size: 12.5px;
+    font-weight: 800;
+  }
+  .ot-btn-ok:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+</style>

@@ -1,0 +1,244 @@
+<script>
+const CartConfirmSummaryView = (() => {
+  function formatMonthShort(ym) {
+    const m = Number(String(ym || '').split('-')[1] || 0);
+    return m ? `${m}月` : ym;
+  }
+
+  function resolveMonthVisualState(m, fullTime) {
+    if (fullTime) return 'ok';
+    const tot = (m.confirmed || 0) + (m.pending || 0) + (m.cart || 0);
+    const cap = Number(m.effectiveLimit !== undefined ? m.effectiveLimit : (m.limit || 0));
+    if (tot > cap) return 'ng';
+    if (m.isReleasedMonth) return 'ex';
+    if (m.lockedByAdjacent) return 'lock';
+    return 'ok';
+  }
+
+  function buildOverBannerHtml(overMonths, policyEval) {
+    const eligible = policyEval && policyEval.eligible;
+    const selList = (policyEval && policyEval.selectedMonths) || [];
+    const hasRelease = eligible && selList.length > 0;
+
+    if ((!overMonths || overMonths.length === 0) && !hasRelease) return '';
+
+    const selLabel = selList.length > 0 ? selList.map(formatMonthShort).join('・') : 'なし';
+
+    if (!overMonths || overMonths.length === 0) {
+      return `
+        <div class="cf-top-banner is-all-clear">
+          <div>
+            <div class="cf-banner-head">
+              <span class="cf-banner-badge-ex">★ 例外枠 適用完了</span>
+              <span class="cf-over-title" style="color:#1E1B4B;">
+                すべての月がお申し込み制限内に収まっています（このまま送信可能）
+              </span>
+            </div>
+            <div class="cf-over-sub">
+              例外枠（86時間未満・最大85h）指定月：<strong>${App.esc(selLabel)}</strong> ／ 指定月の前月・翌月は80時間以内に自動ロックされています。
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="cf-action-ex-btn" onclick="CartConfirm.openOvertimeConsentModal(false, '')">
+              例外月を変更・解除
+            </button>
+            <button type="button" class="btn-outline-sm" onclick="CartConfirm.openOvertimeConsentModal(true, '')">
+              制限ルール（Q&amp;A）
+            </button>
+          </div>
+        </div>`;
+    }
+
+    const ngSummary = overMonths.map(m => {
+      const tot = (m.confirmed || 0) + (m.pending || 0) + (m.cart || 0);
+      const cap = Number(m.effectiveLimit !== undefined ? m.effectiveLimit : (m.limit || 0));
+      return `${m.label}（あと${tot - cap}h削減）`;
+    }).join('・');
+
+    const actionBtnsHtml = eligible
+      ? `<button type="button" class="cf-action-ex-btn" onclick="CartConfirm.openOvertimeConsentModal(false, '${App.esc(overMonths[0].ym)}')">
+          ★ 例外枠（85h迄）の月を指定（現在 ${selList.length}/2）
+        </button>
+        <button type="button" onclick="CartConfirm.openOvertimeConsentModal(true, '')"
+          style="cursor:pointer;padding:7px 12px;border-radius:7px;border:1px solid #CBD5E1;background:#FFFFFF;color:#334155;font-size:12px;font-weight:700;white-space:nowrap;">
+          お申し込み制限（Q&amp;A）
+        </button>`
+      : '';
+
+    return `
+      <div class="cf-top-banner">
+        <div>
+          <div class="cf-banner-head">
+            <span class="cf-banner-badge-ng">送信不可・要調整</span>
+            <span class="cf-over-title">
+              上限を超過している月が <span class="cf-over-count">${overMonths.length}ヶ月</span> あります
+            </span>
+          </div>
+          <div class="cf-over-sub">
+            <strong>対象：${App.esc(ngSummary)}</strong><br>
+            赤いタブの月を選び、下の日程リストからチェックを外して削ってください（半期2か月までは「★例外枠」で最大85hまで拡張可）。
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          ${actionBtnsHtml}
+          <button type="button" class="cf-trim-all-btn" onclick="CartConfirm.focusSelectionList()">
+            日程リストへ移動 ↓
+          </button>
+        </div>
+      </div>`;
+  }
+
+  function buildLegendHtml(fullTime) {
+    if (fullTime) return '';
+    return `
+      <div class="cf-legend-bar">
+        <span class="cf-legend-item"><span class="cf-dot" style="background:#0D9488;"></span>通常OK（80h以内）</span>
+        <span class="cf-legend-item"><span class="cf-dot" style="background:#4F46E5;"></span>★例外枠OK（85h以内・最大2か月）</span>
+        <span class="cf-legend-item"><span class="cf-dot" style="background:#64748B;"></span>🔒前後ロック（80h以内固定）</span>
+        <span class="cf-legend-item"><span class="cf-dot" style="background:#E11D48;"></span>上限超過（送信不可・要削減）</span>
+      </div>`;
+  }
+
+  function buildMonthTabsHtml(monthsWithCart, activeYm, fullTime) {
+    if (!monthsWithCart || monthsWithCart.length === 0) return '';
+    const btns = monthsWithCart.map(m => {
+      const tot = (m.confirmed || 0) + (m.pending || 0) + (m.cart || 0);
+      const cap = Number(m.effectiveLimit !== undefined ? m.effectiveLimit : (m.limit || 0));
+      const excess = tot - cap;
+      const active = m.ym === activeYm;
+      const st = resolveMonthVisualState(m, fullTime);
+
+      const cls = ['cf-month-tab', `st-${st}`];
+      if (active) cls.push('is-active');
+
+      let badgeText = `${m.cart}h OK`;
+      if (fullTime) {
+        badgeText = `${m.cart}h`;
+      } else if (st === 'ng') {
+        badgeText = `要-${excess}h`;
+      } else if (st === 'ex') {
+        badgeText = '★例外OK';
+      } else if (st === 'lock') {
+        badgeText = '🔒80h内';
+      }
+
+      return `<button type="button" class="${cls.join(' ')}" onclick="CartConfirm.selectConfirmMonth('${App.esc(m.ym)}')">
+        <span>${App.esc(m.label)}</span>
+        <span class="cf-tab-badge">${App.esc(badgeText)}</span>
+      </button>`;
+    }).join('');
+
+    return buildLegendHtml(fullTime) + `<div class="cf-month-tabs">${btns}</div>`;
+  }
+
+  function buildMonthDetailCardHtml(m, fullTime, partTime) {
+    const extraTotal = (m.confirmed || 0) + (m.pending || 0) + (m.cart || 0);
+
+    if (fullTime) {
+      const ownH = Number(m.ownHours || 0);
+      const ownD = Number(m.ownDays || 0);
+      const grandTotal = ownH + extraTotal;
+      return `<div class="cf-summary-card is-fulltime">
+        <div class="cf-summary-title" style="margin-bottom:4px;">${App.esc(m.label)} の稼働見込（所定休出）</div>
+        <div style="font-size:12.5px;color:#334155;">通常勤務：${ownH}時間（${ownD}日） ／ 所定休出：今回 ${m.cart}時間（確定済 ${m.confirmed || 0}時間・審査中 ${m.pending || 0}時間）</div>
+        <div style="font-size:13px;font-weight:800;color:#1E40AF;margin-top:5px;">当月合計稼働見込：${grandTotal}時間（うち所定休出 ${extraTotal}時間）</div>
+      </div>`;
+    }
+
+    const st = resolveMonthVisualState(m, false);
+    const limitNum = Number(m.effectiveLimit !== undefined ? m.effectiveLimit : (m.limit || 0));
+    const isCurOver = st === 'ng';
+    const excessHours = Math.max(0, extraTotal - limitNum);
+    const remainHours = Math.max(0, limitNum - extraTotal);
+    const ratioPct = limitNum > 0 ? Math.min(100, Math.round((extraTotal / limitNum) * 100)) : 100;
+
+    let modeBadgeHtml = '<span class="cf-pill-ok">通常枠（総計80h以内）</span>';
+    let totalCapLabel = '原則80h';
+    if (m.isReleasedMonth) {
+      modeBadgeHtml = '<span class="cf-pill-ex">★ 例外枠 指定中（総計86h未満＝最大85h）</span>';
+      totalCapLabel = '例外最大85h';
+    } else if (m.lockedByAdjacent) {
+      modeBadgeHtml = '<span class="cf-pill-lock">🔒 前後月ロック（総計80h以内固定）</span>';
+      totalCapLabel = '前後ロック80h';
+    }
+
+    const contractLine = (partTime && Number(m.contractHours || 0) > 0)
+      ? `定期契約 ${m.contractHours}h（${totalCapLabel} − 契約${m.contractHours}h ＝ 当月スポット上限 <strong style="color:#0F172A;">${limitNum}時間</strong>）`
+      : `当月スポット上限（${totalCapLabel}）：<strong style="color:#0F172A;">${limitNum}時間</strong>`;
+
+    const wageText = m.hasWage ? `${App.fmtYen(m.cartWage)}円` : '別途ご案内';
+
+    const totalIfChecked = Number(m.contractHours || 0) + extraTotal;
+    const canSolveByException = isCurOver && !m.isReleasedMonth && !m.lockedByAdjacent && totalIfChecked < 86;
+
+    let rightActionBtnHtml = '';
+    if (m.isReleasedMonth) {
+      rightActionBtnHtml = `<button type="button" class="cf-action-ex-btn" onclick="CartConfirm.openOvertimeConsentModal(false, '${App.esc(m.ym)}')">★ 例外月の指定を変更・解除</button>`;
+    } else if (canSolveByException) {
+      rightActionBtnHtml = `<button type="button" class="cf-action-ex-btn" onclick="CartConfirm.openOvertimeConsentModal(false, '${App.esc(m.ym)}')">★ この月を例外枠（85h迄）にしてクリアする</button>`;
+    } else if (!m.lockedByAdjacent && isCurOver) {
+      rightActionBtnHtml = `<button type="button" class="cf-action-ex-btn" onclick="CartConfirm.openOvertimeConsentModal(false, '${App.esc(m.ym)}')">★ この月を例外枠（85h迄）に指定（＋残りを削減）</button>`;
+    }
+
+    const lockNoticeHtml = m.lockedByAdjacent
+      ? `<div style="font-size:11.5px;color:#475569;font-weight:700;margin-top:3px;">🔒 ${App.esc(m.lockedReason)}（例外枠への変更はできません）</div>`
+      : (isCurOver && m.isReleasedMonth
+          ? '<div style="font-size:11.5px;color:#BE123C;font-weight:700;margin-top:3px;">※すでに例外枠（最大85h）を適用中ですが上限を超えています。日程を外して調整してください。</div>'
+          : '');
+
+    const statusStripHtml = isCurOver
+      ? `<div class="cf-status-strip">
+          <div style="line-height:1.55;">
+            <div style="display:flex;align-items:center;gap:8px;font-size:13px;color:#9F1239;font-weight:800;flex-wrap:wrap;">
+              <span class="cf-pill-ng">上限超過・送信不可</span>
+              <span>下のリストから、あと <strong style="color:#E11D48;font-size:15px;text-decoration:underline;">${excessHours}時間</strong> 外してください（現在 ${extraTotal}h ／ 上限 ${limitNum}h）</span>
+            </div>
+            ${lockNoticeHtml}
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            ${rightActionBtnHtml}
+          </div>
+        </div>`
+      : `<div class="cf-status-strip">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:800;color:${m.isReleasedMonth ? '#3730A3' : '#0F766E'};">
+              <span class="${m.isReleasedMonth ? 'cf-pill-ex' : 'cf-pill-ok'}">${m.isReleasedMonth ? '★ 例外枠でクリア' : '✓ 制限内クリア'}</span>
+              <span>現在 スポット${extraTotal}h ／ 上限 ${limitNum}h（法人内総計 ${totalIfChecked}h ・ 残り ${remainHours}h 応募可）</span>
+            </div>
+            ${lockNoticeHtml}
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            ${rightActionBtnHtml}
+            <button type="button" style="background:none;border:none;font-size:11.5px;color:#475569;text-decoration:underline;cursor:pointer;" onclick="CartConfirm.openOvertimeConsentModal(true, '')">
+              制限ルール（Q&amp;A）
+            </button>
+          </div>
+        </div>`;
+
+    return `<div class="cf-summary-card st-${st}">
+      <div class="cf-summary-head">
+        <div class="cf-summary-title">
+          <span>${App.esc(m.label)} の選択内訳</span>
+          ${modeBadgeHtml}
+        </div>
+        <span class="cf-wage-pill">目安月給（今回選択分）：${App.esc(wageText)}</span>
+      </div>
+      <div class="cf-summary-meta">
+        <span>${contractLine}</span>
+        <span>今回選択：<strong style="color:#0F172A;">${m.cart}時間</strong>（既存応募 ${(m.confirmed || 0) + (m.pending || 0)}h ／ 休憩除く）</span>
+      </div>
+      <div class="cf-meter-track">
+        <div class="cf-meter-fill st-${st}" style="width:${ratioPct}%;"></div>
+      </div>
+      ${statusStripHtml}
+    </div>`;
+  }
+
+  return {
+    resolveMonthVisualState,
+    buildOverBannerHtml,
+    buildMonthTabsHtml,
+    buildMonthDetailCardHtml
+  };
+})();
+</script>

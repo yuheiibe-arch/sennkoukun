@@ -1,13 +1,15 @@
 /**
- * 役割: 管理者画面向けの日別シフト配置構築（1診・2診・キャッシュ高速化）および医師別統計・月間平均算出
- * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 10_Repo_*.gs, 30_Svc_Slots.gs
+ * 役割: 管理者画面向けの日別シフト配置構築（1診・2診・エリア別データソース対応）および医師別統計・月間平均算出
+ * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 10_Repo_*.gs, 20_Domain_NoteParser.gs, 30_Svc_Slots.gs
  */
 const SvcAdminBoard = (() => {
-  const BOARD_STATIC_CACHE_PREFIX = 'ADMIN_BOARD_STATIC_V1_';
+  const BOARD_STATIC_CACHE_PREFIX = 'ADMIN_BOARD_STATIC_V2_';
   const BOARD_STATIC_TTL_SEC = 600;
 
   function getStaticContextCached(ctx) {
-    const cacheKey = `${BOARD_STATIC_CACHE_PREFIX}${ctx.period.matrixSheetName}`;
+    const urls = RepoDoctor.getDoctorInfoUrlsByArea(ctx.ss);
+    const sig = `${(UtilText.parseSpreadsheetUrl(urls.kantoUrl).spreadsheetId || '').slice(0, 6)}_${(UtilText.parseSpreadsheetUrl(urls.kansaiUrl).spreadsheetId || '').slice(0, 6)}`;
+    const cacheKey = `${BOARD_STATIC_CACHE_PREFIX}${ctx.period.matrixSheetName}_${sig}`;
     const cache = CacheService.getScriptCache();
 
     try {
@@ -25,7 +27,7 @@ const SvcAdminBoard = (() => {
     const docShift = RepoDoctor.loadDoctorShiftRecords(ctx.period, ctx.ss);
 
     const parsedDoctors = (docShift.records || []).map(rec => {
-      const { blocks } = NoteParser.parseDoctorRecord(rec, baseInfo.resolveBaseKey);
+      const { blocks } = NoteParser.parseDoctorRecord(rec, baseInfo.resolveBaseKey, baseInfo.baseByKey);
       return {
         name: rec.name,
         empType: rec.empType,
@@ -49,7 +51,6 @@ const SvcAdminBoard = (() => {
     return staticObj;
   }
 
-  /** 指定日・対象期の常勤／定期非常勤シフトから1診目・2診目の時間配置を算出する */
   function buildDayTimetable(ymd, period, baseInfo, doctorRecords, holidayMap, entries) {
     const dm = UtilDate.getDayMeta(ymd);
     if (!dm) return [];
@@ -64,7 +65,7 @@ const SvcAdminBoard = (() => {
     const doctorList = (doctorRecords && doctorRecords.length > 0 && doctorRecords[0].blocks)
       ? doctorRecords
       : (doctorRecords || []).map(rec => {
-          const { blocks } = NoteParser.parseDoctorRecord(rec, baseInfo.resolveBaseKey);
+          const { blocks } = NoteParser.parseDoctorRecord(rec, baseInfo.resolveBaseKey, baseInfo.baseByKey);
           return { name: rec.name, empType: rec.empType, blocks };
         });
 
@@ -131,7 +132,6 @@ const SvcAdminBoard = (() => {
       });
   }
 
-  /** 指定日のみのシフト配置を高速取得する（キャッシュ活用＋該当日の応募のみ抽出） */
   function getDayTimetableOnly(ymdOpt) {
     const ctx = SvcSlots.getCurrentContext();
     const ymd = UtilDate.toYmd(ymdOpt) || ctx.period.startYmd;
@@ -143,7 +143,6 @@ const SvcAdminBoard = (() => {
     return { ymd, timetable };
   }
 
-  /** 医師ごとの先行応募時間合計・確定時間合計・月間平均・採用率を算出する */
   function computeDoctorStatistics(entries, invitedDoctors, period) {
     const monthCount = Math.max(1, (period && period.months && period.months.length) || 6);
     const statsMap = {};

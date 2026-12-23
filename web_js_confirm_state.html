@@ -1,0 +1,135 @@
+<script>
+const CartConfirmState = (() => {
+  let activeConfirmMonth = '';
+
+  function getActiveMonth() {
+    return activeConfirmMonth;
+  }
+
+  function setActiveMonth(ym) {
+    activeConfirmMonth = ym || '';
+  }
+
+  function isFullTime() {
+    if (typeof CartState !== 'undefined' && typeof CartState.isFullTimeDoctor === 'function') {
+      return CartState.isFullTimeDoctor();
+    }
+    return Boolean(App.state && App.state.doctor && App.state.doctor.isFullTime);
+  }
+
+  function isPartTime() {
+    if (typeof CartState !== 'undefined' && typeof CartState.isPartTimeDoctor === 'function') {
+      return CartState.isPartTimeDoctor();
+    }
+    return false;
+  }
+
+  function getProjections() {
+    const raw = (typeof CartView !== 'undefined' && typeof CartView.calcMonthlyProjection === 'function')
+      ? (CartView.calcMonthlyProjection() || [])
+      : [];
+
+    if (isFullTime() || typeof OvertimePolicy === 'undefined' || !OvertimePolicy.isEligibleDoctor()) {
+      return raw.map(m => Object.assign({}, m, {
+        baseSpotLimit: Number(m.limit || 0),
+        effectiveLimit: Number(m.limit || 0),
+        isReleasedMonth: false,
+        lockedByAdjacent: false,
+        lockedReason: '',
+        policyStatus: 'ok',
+        shortNote: ''
+      }));
+    }
+
+    const evalRes = OvertimePolicy.evaluateMonths(raw);
+    return raw.map(m => {
+      const r = evalRes.rowByYm[m.ym];
+      const baseSpot = Number(m.limit || 0);
+      const effSpot = r ? Number(r.allowedSpotLimit) : baseSpot;
+      return Object.assign({}, m, {
+        baseSpotLimit: baseSpot,
+        effectiveLimit: effSpot,
+        limit: effSpot,
+        isReleasedMonth: Boolean(r && r.isReleasedMonth),
+        lockedByAdjacent: Boolean(r && r.lockedByAdjacent),
+        lockedReason: (r && r.lockedReason) || '',
+        totalWithContract: r ? r.total : (Number(m.contractHours || 0) + Number(m.confirmed || 0) + Number(m.pending || 0) + Number(m.cart || 0)),
+        policyStatus: r ? r.status : 'ok',
+        shortNote: r ? r.shortNote : ''
+      });
+    });
+  }
+
+  function getPolicyEvaluation() {
+    const raw = (typeof CartView !== 'undefined' && typeof CartView.calcMonthlyProjection === 'function')
+      ? (CartView.calcMonthlyProjection() || [])
+      : [];
+    if (typeof OvertimePolicy === 'undefined') {
+      return { eligible: false, consented: false, selectedMonths: [], rows: [], exceptionMonths: [], over86Months: [], violations: [], hasAnyOver80: false, rowByYm: {} };
+    }
+    return OvertimePolicy.evaluateMonths(raw);
+  }
+
+  function getOverLimitMonths(projList, fullTimeFlag) {
+    if (fullTimeFlag) return [];
+    return (projList || []).filter(m => {
+      const spotTotal = (m.confirmed || 0) + (m.pending || 0) + (m.cart || 0);
+      const cap = m.effectiveLimit !== undefined ? Number(m.effectiveLimit) : Number(m.limit || 0);
+      return (m.cart || 0) > 0 && spotTotal > cap;
+    });
+  }
+
+  function ensureValidActiveMonth(monthsWithCart, overMonths) {
+    if (monthsWithCart.length === 0) return '';
+    if (!monthsWithCart.some(m => m.ym === activeConfirmMonth)) {
+      activeConfirmMonth = overMonths.length > 0 ? overMonths[0].ym : monthsWithCart[0].ym;
+    }
+    return activeConfirmMonth;
+  }
+
+  function focusFirstOverMonth() {
+    const fullTime = isFullTime();
+    const allProj = getProjections();
+    const overMonths = getOverLimitMonths(allProj, fullTime);
+    if (overMonths.length > 0) {
+      activeConfirmMonth = overMonths[0].ym;
+    }
+  }
+
+  function syncCartPersistence() {
+    if (typeof CartView !== 'undefined') {
+      if (typeof CartView.saveDraftNow === 'function') CartView.saveDraftNow();
+      if (typeof CartView.renderFloatingCart === 'function') CartView.renderFloatingCart();
+    }
+    if (typeof SearchWeeklyState !== 'undefined' && typeof SearchWeeklyState.syncOvertimeBanner === 'function') {
+      SearchWeeklyState.syncOvertimeBanner();
+    }
+  }
+
+  function toggleCartItem(cardId, optionId, checked) {
+    if (checked) {
+      if (typeof CartView !== 'undefined' && typeof CartView.addOptionSilent === 'function') {
+        CartView.addOptionSilent(cardId, optionId);
+      }
+    } else {
+      App.state.cart = (App.state.cart || []).filter(
+        it => !(it.cardId === cardId && it.optionId === optionId)
+      );
+    }
+    syncCartPersistence();
+  }
+
+  return {
+    getActiveMonth,
+    setActiveMonth,
+    isFullTime,
+    isPartTime,
+    getProjections,
+    getPolicyEvaluation,
+    getOverLimitMonths,
+    ensureValidActiveMonth,
+    focusFirstOverMonth,
+    toggleCartItem
+  };
+})();
+</script>

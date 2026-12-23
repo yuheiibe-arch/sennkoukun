@@ -1,0 +1,230 @@
+<style>
+  /* 赤い風船風：キャップスクリニック × 先行応募 × 関西版/関東版 一体型エンブレム */
+  .caps-edition-emblem {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: #FFFFFF;
+    border: 1.5px solid #E2E8F0;
+    border-radius: 10px;
+    padding: 5px 11px 4px;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.07);
+    line-height: 1;
+    user-select: none;
+    flex-shrink: 0;
+  }
+
+  /* 1段目：クリニックロゴ＋名称 */
+  .caps-ed-top {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 3px;
+  }
+  .caps-ed-cross {
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+  }
+  .caps-ed-org {
+    font-size: 9.5px;
+    font-weight: 800;
+    color: #0F3D82;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+
+  /* 2段目：赤い角丸ボックス（赤い風船モチーフの白抜きタイトル＋アクセント弧線） */
+  .caps-ed-pill {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(180deg, #E60039 0%, #C80032 100%);
+    color: #FFFFFF;
+    border-radius: 6px;
+    padding: 4px 13px 5px;
+    min-width: 92px;
+    overflow: hidden;
+    box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.15);
+  }
+  .caps-ed-pill-text {
+    position: relative;
+    z-index: 2;
+    font-size: 13px;
+    font-weight: 900;
+    letter-spacing: 0.1em;
+    color: #FFFFFF;
+    white-space: nowrap;
+    text-shadow: 0 1px 1px rgba(0, 0, 0, 0.15);
+  }
+  .caps-ed-swish {
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    bottom: 1px;
+    height: 6px;
+    z-index: 1;
+    opacity: 0.92;
+    pointer-events: none;
+  }
+
+  /* 3段目：太字ゴシック「関西版」「関東版」 */
+  .caps-ed-region {
+    margin-top: 3px;
+    font-size: 16.5px;
+    font-weight: 900;
+    letter-spacing: 0.12em;
+    padding-left: 0.12em;
+    color: #0A387D;
+    white-space: nowrap;
+    line-height: 1.05;
+  }
+  .caps-edition-emblem.is-kanto .caps-ed-region {
+    color: #0B4F6C;
+  }
+  .caps-edition-emblem.is-all .caps-ed-region {
+    font-size: 13.5px;
+    letter-spacing: 0.06em;
+    padding-left: 0.06em;
+    color: #1E3A8A;
+  }
+
+  /* 検索バー（濃紺背景）内でのコンパクト表示調整 */
+  .caps-edition-emblem.in-dark-bar {
+    padding: 4px 10px 3px;
+    border-color: rgba(255, 255, 255, 0.9);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+  }
+  .caps-edition-emblem.in-dark-bar .caps-ed-pill {
+    padding: 3px 11px 4px;
+    min-width: 84px;
+  }
+  .caps-edition-emblem.in-dark-bar .caps-ed-pill-text {
+    font-size: 12px;
+  }
+  .caps-edition-emblem.in-dark-bar .caps-ed-region {
+    font-size: 15px;
+  }
+
+  /* スマホ表示時のサイズ最適化 */
+  @media (max-width: 760px) {
+    .caps-edition-emblem { padding: 4px 8px 3px; border-radius: 8px; }
+    .caps-ed-org { font-size: 8.5px; }
+    .caps-ed-pill { padding: 3px 9px 4px; min-width: 76px; }
+    .caps-ed-pill-text { font-size: 11.5px; }
+    .caps-ed-region { font-size: 14px; }
+  }
+  body.force-sp .caps-edition-emblem { padding: 4px 8px 3px; border-radius: 8px; }
+  body.force-sp .caps-ed-org { font-size: 8.5px; }
+  body.force-sp .caps-ed-pill { padding: 3px 9px 4px; min-width: 76px; }
+  body.force-sp .caps-ed-pill-text { font-size: 11.5px; }
+  body.force-sp .caps-ed-region { font-size: 14px; }
+</style>
+
+<script>
+const EditionLogo = (() => {
+  /**
+   * 現在のログイン医師エリア → 空き枠カードのエリア → 公開設定(publishScope) の優先順で
+   * 「関西版」「関東版」「全国版」を自動判定する
+   */
+  function detectEdition() {
+    const st = (typeof App !== 'undefined' && App.state) ? App.state : {};
+
+    // 1. ログイン済み医師のエリアが明確な場合（最優先）
+    const docArea = String((st.doctor && st.doctor.area) || '').trim();
+    if (docArea === '関西') return { key: 'kansai', regionLabel: '関西版', cls: 'is-kansai' };
+    if (docArea === '関東') return { key: 'kanto',  regionLabel: '関東版', cls: 'is-kanto' };
+
+    // 2. 配信されている空き枠カードが片方のエリアのみの場合
+    if (Array.isArray(st.cards) && st.cards.length > 0) {
+      const allKansai = st.cards.every(c => c && c.area === '関西');
+      const allKanto  = st.cards.every(c => c && c.area === '関東');
+      if (allKansai) return { key: 'kansai', regionLabel: '関西版', cls: 'is-kansai' };
+      if (allKanto)  return { key: 'kanto',  regionLabel: '関東版', cls: 'is-kanto' };
+    }
+
+    // 3. 公開設定スコープ（関西プレリリース中ならログイン画面も「関西版」にする）
+    const pubScope = String(st.publishScope || '').trim();
+    if (pubScope === '関西') return { key: 'kansai', regionLabel: '関西版', cls: 'is-kansai' };
+    if (pubScope === '関東') return { key: 'kanto',  regionLabel: '関東版', cls: 'is-kanto' };
+
+    return { key: 'all', regionLabel: '医師専用', cls: 'is-all' };
+  }
+
+  function buildEmblemHtml(edition, extraCls) {
+    const cls = ['caps-edition-emblem', edition.cls, extraCls || ''].filter(Boolean).join(' ');
+    return `
+      <div class="${cls}" role="img" aria-label="キャップスクリニック 先行応募 ${edition.regionLabel}">
+        <div class="caps-ed-top">
+          <svg class="caps-ed-cross" viewBox="0 0 24 24" aria-hidden="true">
+            <rect width="24" height="24" rx="5" fill="#FFF1F5" stroke="#FBCFE8" stroke-width="1"/>
+            <path d="M9.5 4.5h5v5h5v5h-5v5h-5v-5h-5v-5h5v-5z" fill="#E60039"/>
+          </svg>
+          <span class="caps-ed-org">キャップスクリニック</span>
+        </div>
+        <div class="caps-ed-pill">
+          <span class="caps-ed-pill-text">先行応募</span>
+          <svg class="caps-ed-swish" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M4 8 Q 32 1, 58 6 T 96 3" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div class="caps-ed-region">${edition.regionLabel}</div>
+      </div>
+    `;
+  }
+
+  function renderAll() {
+    const ed = detectEdition();
+    const targets = [
+      { id: 'headerEditionLogoSlot', extraCls: '' },
+      { id: 'authEditionLogoSlot',   extraCls: '' },
+      { id: 'searchBarEditionLogoSlot', extraCls: 'in-dark-bar' }
+    ];
+    targets.forEach(t => {
+      const el = document.getElementById(t.id);
+      if (el) el.innerHTML = buildEmblemHtml(ed, t.extraCls);
+    });
+  }
+
+  function hookAppLifecycle() {
+    renderAll();
+    if (typeof App === 'undefined' || !App) return;
+
+    // 初期ブートストラップ(publishScope)取得・ポータルデータ取得・ステップ遷移のタイミングで自動更新
+    if (typeof App.callServer === 'function' && !App.__editionCallHooked) {
+      const origCall = App.callServer;
+      App.callServer = async function(fnName, args, loadingMsg) {
+        const res = await origCall.apply(this, arguments);
+        if (res && res.ok) {
+          if (res.publishScope && App.state) App.state.publishScope = res.publishScope;
+          if (fnName === 'api_getPublicBootstrap' || fnName === 'api_login' || fnName === 'api_getDoctorPortalData') {
+            setTimeout(renderAll, 0);
+          }
+        }
+        return res;
+      };
+      App.__editionCallHooked = true;
+    }
+
+    if (typeof App.switchStep === 'function' && !App.__editionStepHooked) {
+      const origSwitch = App.switchStep;
+      App.switchStep = function(stepName) {
+        const r = origSwitch.apply(this, arguments);
+        renderAll();
+        return r;
+      };
+      App.__editionStepHooked = true;
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', hookAppLifecycle);
+  } else {
+    setTimeout(hookAppLifecycle, 0);
+  }
+
+  return { detectEdition, renderAll };
+})();
+</script>

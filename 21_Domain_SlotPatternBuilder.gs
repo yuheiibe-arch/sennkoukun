@@ -34,7 +34,7 @@ const DomainSlotPatternBuilder = (() => {
     const parseErrors = [];
 
     (doctorRecords || []).forEach(rec => {
-      const parsed = NoteParser.parseDoctorRecord(rec, baseInfo.resolveBaseKey);
+      const parsed = NoteParser.parseDoctorRecord(rec, baseInfo.resolveBaseKey, baseInfo.baseByKey);
       (parsed.errors || []).forEach(err => parseErrors.push(err));
 
       (parsed.blocks || []).forEach(blk => {

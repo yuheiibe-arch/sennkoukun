@@ -1,5 +1,5 @@
 /**
- * 役割: 応募送信・審査中枠取り下げのトランザクション制御（排他ロック・シート更新・集計同期・ログ記録）
+ * 役割: 応募送信・審査中枠取り下げのトランザクション制御（排他ロック・80h以内／指定月86h未満＆前後月80hロック検証・集計同期）
  * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_Entry.gs, 20_Domain_Overlap.gs, 25_Svc_EntryRules.gs, 30_Svc_Auth.gs, 30_Svc_Slots.gs
  */
 const SvcEntry = (() => {
@@ -18,7 +18,7 @@ const SvcEntry = (() => {
     }
   }
 
-  function submitCartEntries(sessionToken, clientToken, cartItems) {
+  function submitCartEntries(sessionToken, clientToken, cartItems, overtimeConsentedOpt, selectedExceptionMonthsOpt) {
     const doctor = SvcAuth.verifySession(sessionToken, clientToken);
     if (!Array.isArray(cartItems) || cartItems.length === 0) {
       throw new Error('選択中の応募枠がありません。');
@@ -41,12 +41,32 @@ const SvcEntry = (() => {
         e => e.licenseNo === doctor.licenseNo && (e.status === '未処理' || e.status === '確定')
       );
 
-      const { acceptedItems, skippedItems } = SvcEntryRules.validateCartSubmission(
+      const overtimeConsented = Boolean(overtimeConsentedOpt);
+      const selectedExceptionMonths = Array.isArray(selectedExceptionMonthsOpt) ? selectedExceptionMonthsOpt : [];
+
+      const { acceptedItems, skippedItems, overLimitErrors, requiresConsent, exceptionMonths, releasedMonths } = SvcEntryRules.validateCartSubmission(
         cartItems,
         slotData.cards,
         myActive,
-        profile
+        profile,
+        ctx.monthlyLimit,
+        {
+          overtimeConsented,
+          selectedExceptionMonths,
+          periodMonths: (slotData.period && slotData.period.months) || []
+        }
       );
+
+      if (overLimitErrors && overLimitErrors.length > 0) {
+        return {
+          ok: false,
+          overLimit: true,
+          requiresConsent: Boolean(requiresConsent),
+          exceptionMonths: exceptionMonths || [],
+          acceptedCount: 0,
+          message: `お申し込み制限を超えている月があるため送信できません（${overLimitErrors.join(' ／ ')}）。確認画面で日程を調整いただくか、ご不明な点はドクターサイトよりお問い合わせください。`
+        };
+      }
 
       if (acceptedItems.length === 0) {
         RepoEntry.appendAccessLog(clientToken, doctor.licenseNo, '応募送信', '全件除外', skippedItems.join(' / '), ctx.ss);
@@ -92,9 +112,10 @@ const SvcEntry = (() => {
       RepoEntry.appendEntries(newEntries, ctx.ss);
       syncEvaluatedEntriesAndCache(ctx, RepoEntry.getAllEntries(ctx.ss));
 
+      const relNote = (releasedMonths && releasedMonths.length > 0) ? ` 86h未満例外指定月:${releasedMonths.join(',')}` : '';
       RepoEntry.appendAccessLog(
         clientToken, doctor.licenseNo, '応募送信', '成功',
-        `受付ID:${receiptId} 登録:${newEntries.length}件 除外:${skippedItems.length}件`, ctx.ss
+        `受付ID:${receiptId} 登録:${newEntries.length}件 除外:${skippedItems.length}件${relNote}`, ctx.ss
       );
 
       return {
@@ -102,6 +123,7 @@ const SvcEntry = (() => {
         receiptId,
         acceptedCount: newEntries.length,
         skippedItems,
+        exceptionMonths: releasedMonths || [],
         myPage: buildMyPageData(doctor, ctx.ss, profile)
       };
     } finally {
@@ -109,7 +131,6 @@ const SvcEntry = (() => {
     }
   }
 
-  /** マイページからの審査中枠の一括取り下げ（複数選択・コメント対応） */
   function withdrawEntries(sessionToken, clientToken, entryIdsInput, commentInput) {
     const doctor = SvcAuth.verifySession(sessionToken, clientToken);
     const rawIds = Array.isArray(entryIdsInput) ? entryIdsInput : [entryIdsInput];

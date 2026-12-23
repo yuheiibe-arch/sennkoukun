@@ -1,0 +1,176 @@
+<style>
+  /* 上部ステータスバナー：白背景ベースで左ラインとバッジのみ色分け */
+  .cf-top-banner {
+    margin-bottom: 16px;
+    padding: 14px 18px;
+    border-radius: 10px;
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-left: 5px solid #E11D48;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+  }
+  .cf-top-banner.is-all-clear {
+    border-color: #C7D2FE;
+    border-left-color: #4F46E5;
+    background: linear-gradient(90deg, #EEF2FF 0%, #FFFFFF 65%);
+  }
+  .cf-banner-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .cf-banner-badge-ng {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: #FFE4E6;
+    color: #BE123C;
+    border: 1px solid #FDA4AF;
+    font-size: 11px;
+    font-weight: 800;
+  }
+  .cf-banner-badge-ex {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: #E0E7FF;
+    color: #3730A3;
+    border: 1px solid #A5B4FC;
+    font-size: 11px;
+    font-weight: 800;
+  }
+  .cf-over-title {
+    font-size: 14px;
+    font-weight: 800;
+    color: #0F172A;
+  }
+  .cf-over-count {
+    color: #E11D48;
+    text-decoration: underline;
+  }
+  .cf-over-sub {
+    font-size: 12px;
+    color: #475569;
+    margin-top: 4px;
+    line-height: 1.55;
+  }
+  .cf-trim-all-btn {
+    cursor: pointer;
+    padding: 8px 15px;
+    border-radius: 8px;
+    border: 1px solid #0F172A;
+    background: #0F172A;
+    color: #FFFFFF;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .cf-trim-all-btn:hover {
+    background: #1E293B;
+  }
+
+  /* 状態凡例バー（4状態ガイド） */
+  .cf-legend-bar {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+    font-size: 11.5px;
+    color: #475569;
+  }
+  .cf-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 700;
+  }
+  .cf-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
+    display: inline-block;
+  }
+
+  /* 月切り替えタブ：4状態（通常OK / 例外OK / 前後ロック / 超過NG） */
+  .cf-month-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .cf-month-tab {
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 13px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 800;
+    background: #FFFFFF;
+    border: 1.5px solid #CBD5E1;
+    color: #1E293B;
+    transition: all 0.15s ease;
+  }
+  .cf-month-tab.st-ex {
+    border-color: #818CF8;
+    background: #F5F7FF;
+    color: #312E81;
+  }
+  .cf-month-tab.st-ng {
+    border-color: #FDA4AF;
+    background: #FFF1F2;
+    color: #9F1239;
+  }
+  .cf-month-tab.is-active {
+    background: #0F2942;
+    border-color: #0F2942;
+    color: #FFFFFF;
+    box-shadow: 0 3px 8px rgba(15, 41, 66, 0.22);
+  }
+  .cf-month-tab.is-active.st-ex {
+    background: #4338CA;
+    border-color: #3730A3;
+  }
+  .cf-month-tab.is-active.st-ng {
+    background: #BE123C;
+    border-color: #9F1239;
+  }
+  .cf-tab-badge {
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+    background: #CCFBF1;
+    color: #0F766E;
+  }
+  .cf-month-tab.st-ex .cf-tab-badge {
+    background: #E0E7FF;
+    color: #3730A3;
+  }
+  .cf-month-tab.st-lock .cf-tab-badge {
+    background: #E2E8F0;
+    color: #334155;
+  }
+  .cf-month-tab.st-ng .cf-tab-badge {
+    background: #E11D48;
+    color: #FFFFFF;
+  }
+  .cf-month-tab.is-active .cf-tab-badge {
+    background: rgba(255, 255, 255, 0.22);
+    color: #FFFFFF;
+  }
+  .cf-month-tab.is-active.st-ng .cf-tab-badge {
+    background: #FFFFFF;
+    color: #BE123C;
+  }
+</style>

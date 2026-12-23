@@ -1,11 +1,13 @@
 /**
  * 役割: 常勤・定期非常勤の「勤務備考」を解析し、期間ブロック・曜日・第N週・隔週・丸め時刻・祝日/年末年始設定に構造化する
- *       （医師情報ブック「共通ヘルパー関数.gs」の最強パーサー仕様と完全互換）
+ *       （院外勤務・MQC等の実在しない拠点、産休等の休業行を自動除外、エリア別ソース分離対応）
  * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs
  */
 const NoteParser = (() => {
   const DOW_MAP = { '日': 0, '月': 1, '火': 2, '水': 3, '木': 4, '金': 5, '土': 6 };
   const RANGE_CHARS = '[～~〜\\-－−ーｰ\\u2010-\\u2015\\u2212]';
+  const NON_CLINIC_RE = /MQC|院外勤務|院外|外部勤務|本部|事務局|研修|面談|会議/i;
+  const LEAVE_LINE_RE = /^(?:休日|勤務なし|休み|シフトなし|シフト表による|産休|育休|産前産後休業|育児休業|休職|介護休業|有給|有休|欠勤|病休|退職|未定|調整中|ー|-)(?:[（(※\s].*)?$/;
 
   function roundStartHour(hh, mm) {
     return Number(mm) > 0 ? Number(hh) + 1 : Number(hh);
@@ -15,7 +17,18 @@ const NoteParser = (() => {
     return Number(hh);
   }
 
-  /** 拠点名の長音（センター北・ららぽーと等）を壊さず、全角数字と日付・時刻間の波線・ハイフンのみ正規化する */
+  function isExcludedBaseOrLine(rawBaseName, fullLine) {
+    const cleanBase = UtilText.cleanText(rawBaseName);
+    const cleanLine = UtilText.cleanText(fullLine);
+    const excluded = (Config && Config.RULES && Config.RULES.EXCLUDED_BASES) || ['MQC', '院外勤務', '院外'];
+    if (cleanBase && excluded.some(ex => cleanBase.toUpperCase().includes(String(ex).toUpperCase()))) {
+      return true;
+    }
+    if (cleanBase && NON_CLINIC_RE.test(cleanBase)) return true;
+    if (cleanLine && /※\s*MQC|MQC業務|院外勤務/i.test(cleanLine)) return true;
+    return false;
+  }
+
   function standardizeLine(rawLine) {
     if (!rawLine) return '';
     let s = String(rawLine).normalize('NFKC').trim();
@@ -86,10 +99,6 @@ const NoteParser = (() => {
     return null;
   }
 
-  /**
-   * 拠点と時刻を除いた文字列から「第N週／隔週／奇数・偶数週／アンカー日」と「曜日」を抽出する
-   * （医師情報「共通ヘルパー関数.gs」の数字全抽出ロジック＋隔週拡張）
-   */
   function parseFreqAndDowsRobust(freqSpec, blockStartYmd) {
     let s = String(freqSpec || '').normalize('NFKC').trim();
     if (!s) return null;
@@ -137,7 +146,6 @@ const NoteParser = (() => {
         isBiweeklyUnspecified = true;
       }
     } else {
-      // 「毎週」「第N」「隔週」の記載が省略された曜日指定（例：【拠点】火曜日：9:00～18:00）も毎週として扱う
       weeks = [1, 2, 3, 4, 5];
     }
 
@@ -151,12 +159,21 @@ const NoteParser = (() => {
     return UtilDate.toYmd(dt) || '2099-12-31';
   }
 
-  /** 医師1名分の勤務備考テキストを解析し、{ blocks, errors, hasIrregular } を返す */
-  function parseDoctorRecord(rec, resolveBaseKeyFn) {
+  /**
+   * 医師1名分の勤務備考テキストを解析し、{ blocks, errors, hasIrregular } を返す
+   * ・rec.allowedArea ('関東' | '関西') と baseByKeyOpt が渡された場合、該当エリアの拠点シフトのみ採用する（別ソース共存時の二重計上・干渉防止）
+   */
+  function parseDoctorRecord(rec, resolveBaseKeyFn, baseByKeyOpt) {
     const errors = [];
     let hasIrregular = false;
     const rawNote = UtilText.cleanText(rec.note);
     if (!rawNote) return { blocks: [], errors, hasIrregular: false };
+
+    const allowedArea = rec.allowedArea || '';
+    const isBaseAllowedForRecord = baseKey => {
+      if (!allowedArea || !baseByKeyOpt || !baseByKeyOpt[baseKey]) return true;
+      return baseByKeyOpt[baseKey].area === allowedArea;
+    };
 
     const sheetHolFlag = parseRuleFlag(rec.holidayRule);
     const sheetYeFlag = parseRuleFlag(rec.yearEndRule);
@@ -179,7 +196,8 @@ const NoteParser = (() => {
         return;
       }
       if (!current) {
-        current = { startYmd: '2000-01-01', endYmd: '2099-12-31', openEnded: true, lines: [], missingPeriod: true };
+        // 年度別シート内で先頭の期間行が省略されている場合は通年ブロックとして扱う
+        current = { startYmd: '2000-01-01', endYmd: '2099-12-31', openEnded: true, lines: [] };
       }
       current.lines.push(line);
     });
@@ -197,16 +215,10 @@ const NoteParser = (() => {
 
     rawBlocks.forEach((b, bIdx) => {
       const targetLabel = `${rec.name}（${rec.rowNumber}行目・ブロック${bIdx + 1}）`;
-      if (b.missingPeriod || !b.startYmd) {
-        errors.push({
-          category: '期間記載不備', sourceSheet: rec.sourceSheet, target: targetLabel,
-          message: '期間指定（YYYY/MM/DD～YYYY/MM/DD）が見つかりません', snippet: b.lines.join(' / ').slice(0, 120)
-        });
-      }
-
       let holidayWork = null;
       let yearEndWork = null;
       const shifts = [];
+      let skippedLineCount = 0;
 
       b.lines.forEach(line => {
         const holMatch = line.match(/祝日\s*[:：]\s*([^\s／/）)]+)/);
@@ -221,14 +233,32 @@ const NoteParser = (() => {
         }
 
         if (/^[（(].*(?:祝日|年末年始).*[）)]$/.test(line)) return;
-        if (/^(?:休日|勤務なし|休み|ー|-)$/.test(line)) return;
+        if (LEAVE_LINE_RE.test(line)) {
+          skippedLineCount++;
+          return;
+        }
 
         if (line.includes('変則')) {
           hasIrregular = true;
           return;
         }
 
-        const lineNoBreak = line.replace(/[（(]\s*休憩[^）)]*[）)]/g, ' ').trim();
+        const lineNoBreak = line
+          .replace(/※.*$/g, ' ')
+          .replace(/[（(]\s*(?:休憩|\d+\s*時間休憩)[^）)]*[）)]/g, ' ')
+          .trim();
+
+        const bracketMatches = Array.from(lineNoBreak.matchAll(/【([^】]+)】/g)).map(m => m[1]);
+        const rawBaseName = bracketMatches.length > 0
+          ? bracketMatches[bracketMatches.length - 1]
+          : (rec.mainDuty || '');
+
+        // MQC・院外勤務などの実在しないクリニック外業務はエラーにせず自動除外
+        if (isExcludedBaseOrLine(rawBaseName, line)) {
+          skippedLineCount++;
+          return;
+        }
+
         const timeInfo = extractTimeFromLine(lineNoBreak);
         if (!timeInfo) {
           errors.push({
@@ -237,11 +267,6 @@ const NoteParser = (() => {
           });
           return;
         }
-
-        const bracketMatches = Array.from(lineNoBreak.matchAll(/【([^】]+)】/g)).map(m => m[1]);
-        const rawBaseName = bracketMatches.length > 0
-          ? bracketMatches[bracketMatches.length - 1]
-          : (rec.mainDuty || '');
 
         const freqSpec = lineNoBreak
           .replace(/【[^】]+】/g, ' ')
@@ -266,34 +291,27 @@ const NoteParser = (() => {
         const endH = timeInfo.endH;
         if (endH <= startH) return;
 
-        // 午前/午後で拠点が異なる併記（例：【拠点A/拠点B】9:00～18:00）にも対応
         const slashParts = String(rawBaseName || '').split(/[\/／]/).map(s => UtilText.cleanText(s)).filter(Boolean);
         if (slashParts.length === 2 && startH < 13 && endH > 15) {
-          const keyAm = resolveBaseKeyFn(slashParts[0], rec.dept);
-          const keyPm = resolveBaseKeyFn(slashParts[1], rec.dept);
-          if (keyAm) {
+          const excl0 = isExcludedBaseOrLine(slashParts[0], line);
+          const excl1 = isExcludedBaseOrLine(slashParts[1], line);
+          const keyAm = excl0 ? null : resolveBaseKeyFn(slashParts[0], rec.dept);
+          const keyPm = excl1 ? null : resolveBaseKeyFn(slashParts[1], rec.dept);
+          if (keyAm && isBaseAllowedForRecord(keyAm)) {
             shifts.push({
-              baseKey: keyAm,
-              weeks: parsedFreq.weeks,
-              dows: parsedFreq.dows,
-              startHour: startH,
-              endHour: 13,
-              isBiweeklyUnspecified: parsedFreq.isBiweeklyUnspecified,
-              biweeklyAnchorYmd: parsedFreq.biweeklyAnchorYmd
+              baseKey: keyAm, weeks: parsedFreq.weeks, dows: parsedFreq.dows,
+              startHour: startH, endHour: 13,
+              isBiweeklyUnspecified: parsedFreq.isBiweeklyUnspecified, biweeklyAnchorYmd: parsedFreq.biweeklyAnchorYmd
             });
           }
-          if (keyPm) {
+          if (keyPm && isBaseAllowedForRecord(keyPm)) {
             shifts.push({
-              baseKey: keyPm,
-              weeks: parsedFreq.weeks,
-              dows: parsedFreq.dows,
-              startHour: 15,
-              endHour: endH,
-              isBiweeklyUnspecified: parsedFreq.isBiweeklyUnspecified,
-              biweeklyAnchorYmd: parsedFreq.biweeklyAnchorYmd
+              baseKey: keyPm, weeks: parsedFreq.weeks, dows: parsedFreq.dows,
+              startHour: 15, endHour: endH,
+              isBiweeklyUnspecified: parsedFreq.isBiweeklyUnspecified, biweeklyAnchorYmd: parsedFreq.biweeklyAnchorYmd
             });
           }
-          if (!keyAm && !keyPm) {
+          if (!keyAm && !keyPm && !excl0 && !excl1) {
             errors.push({
               category: '拠点名未登録', sourceSheet: rec.sourceSheet, target: targetLabel,
               message: `拠点マスタに「【${rawBaseName}】(${rec.dept})」が見つかりません`, snippet: line
@@ -308,6 +326,11 @@ const NoteParser = (() => {
             category: '拠点名未登録', sourceSheet: rec.sourceSheet, target: targetLabel,
             message: `拠点マスタの表記揺れに「【${rawBaseName}】(${rec.dept})」が見つかりません`, snippet: line
           });
+          return;
+        }
+
+        if (!isBaseAllowedForRecord(baseKey)) {
+          skippedLineCount++;
           return;
         }
 
@@ -333,15 +356,17 @@ const NoteParser = (() => {
         });
       }
 
-      blocks.push({
-        startYmd: b.startYmd || '2000-01-01',
-        endYmd: b.endYmd || '2099-12-31',
-        joinDate: rec.joinDate || '',
-        leaveDate: rec.leaveDate || '',
-        holidayWork: holidayWork === null ? true : holidayWork,
-        yearEndWork: yearEndWork === null ? true : yearEndWork,
-        shifts
-      });
+      if (shifts.length > 0 || skippedLineCount === 0) {
+        blocks.push({
+          startYmd: b.startYmd || '2000-01-01',
+          endYmd: b.endYmd || '2099-12-31',
+          joinDate: rec.joinDate || '',
+          leaveDate: rec.leaveDate || '',
+          holidayWork: holidayWork === null ? true : holidayWork,
+          yearEndWork: yearEndWork === null ? true : yearEndWork,
+          shifts
+        });
+      }
     });
 
     return { blocks, errors, hasIrregular };
@@ -350,6 +375,7 @@ const NoteParser = (() => {
   return Object.freeze({
     roundStartHour,
     roundEndHour,
+    isExcludedBaseOrLine,
     parseDoctorRecord
   });
 })();

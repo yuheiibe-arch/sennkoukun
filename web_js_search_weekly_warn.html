@@ -1,0 +1,70 @@
+<script>
+const SearchWeeklyWarn = (() => {
+  function getBannerEl() {
+    let el = document.getElementById('weeklyOvertimeWarnBanner');
+    if (el) return el;
+    const container = document.getElementById('slotCardsContainer');
+    if (!container || !container.parentNode) return null;
+    el = document.createElement('div');
+    el.id = 'weeklyOvertimeWarnBanner';
+    el.style.cssText = 'display:none;margin-bottom:12px;padding:12px 16px;border:1px solid #FCD34D;border-left:4px solid #D97706;border-radius:10px;background:#FFFBEB;color:#78350F;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;';
+    container.parentNode.insertBefore(el, container);
+    return el;
+  }
+
+  function syncAfterWeeklyAction() {
+    const el = getBannerEl();
+    if (!el) return;
+    if (typeof OvertimePolicy === 'undefined' || !OvertimePolicy.isEligibleDoctor()) {
+      el.style.display = 'none';
+      return;
+    }
+    const proj = (typeof CartView !== 'undefined' && typeof CartView.calcMonthlyProjection === 'function')
+      ? CartView.calcMonthlyProjection()
+      : [];
+    const evalRes = OvertimePolicy.evaluateMonths(proj);
+    if (!evalRes.hasAnyOver80) {
+      el.style.display = 'none';
+      return;
+    }
+
+    el.style.display = 'flex';
+    el.innerHTML = `
+      <div style="font-size:12.5px;line-height:1.6;">
+        <strong>各月で申し込み制限（原則：月80時間以内）を超える可能性があります。のちほど確認画面で時間調整が必要となります。</strong><br>
+        <span style="color:#57534E;">※例外月の指定（半期2か月まで月86時間未満）や制限の詳細は右のボタンからご確認いただけます。</span>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <button type="button" class="btn-outline-sm" onclick="SearchWeeklyWarn.openQaModal()">お申し込み制限について</button>
+        <button type="button" class="btn-primary sm-btn" onclick="App.switchStep('confirm')">確認画面で調整する</button>
+      </div>`;
+  }
+
+  async function openQaModal() {
+    const proj = (typeof CartView !== 'undefined' && typeof CartView.calcMonthlyProjection === 'function')
+      ? CartView.calcMonthlyProjection()
+      : [];
+    const evalRes = (typeof OvertimePolicy !== 'undefined')
+      ? OvertimePolicy.evaluateMonths(proj)
+      : { rows: [], exceptionMonths: [], violations: [] };
+
+    if (typeof OvertimeConsentModal !== 'undefined') {
+      const res = await OvertimeConsentModal.openForEvaluation(evalRes, true, '');
+      if (typeof CartView !== 'undefined' && typeof CartView.renderFloatingCart === 'function') {
+        CartView.renderFloatingCart();
+      }
+      if (res && res.action === 'manual_select') {
+        App.switchStep('confirm');
+        if (typeof CartConfirm !== 'undefined' && typeof CartConfirm.focusSelectionList === 'function') {
+          setTimeout(() => CartConfirm.focusSelectionList(), 60);
+        }
+        return;
+      }
+      if (typeof SearchCards !== 'undefined') SearchCards.render(false);
+      syncAfterWeeklyAction();
+    }
+  }
+
+  return { syncAfterWeeklyAction, openQaModal };
+})();
+</script>

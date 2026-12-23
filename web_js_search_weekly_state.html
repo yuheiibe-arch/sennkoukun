@@ -1,0 +1,134 @@
+<script>
+const SearchWeeklyState = (() => {
+  const DOW_JA = ['日', '月', '火', '水', '木', '金', '土'];
+  const rangeByGroup = {};
+  const openDrawers = new Set();
+
+  function formatYmJa(ym) {
+    if (!ym || ym.indexOf('-') === -1) return ym || '';
+    const [y, m] = ym.split('-');
+    return `${y}年${Number(m)}月`;
+  }
+
+  function getScopedPeriodMonths() {
+    return SearchCalendar.getScopedMonths(SearchFilter.state);
+  }
+
+  function resolveGroupRange(groupKey, availMonths) {
+    const months = (availMonths && availMonths.length > 0) ? availMonths : getScopedPeriodMonths();
+    const first = months[0] || '';
+    const last = months[months.length - 1] || '';
+    const saved = rangeByGroup[groupKey];
+    if (!saved) return { startYm: first, endYm: last };
+
+    const s = months.includes(saved.startYm) ? saved.startYm : first;
+    const e = months.includes(saved.endYm) ? saved.endYm : last;
+    return s <= e ? { startYm: s, endYm: e } : { startYm: s, endYm: s };
+  }
+
+  function setGroupRange(groupKey, which, val) {
+    const months = getScopedPeriodMonths();
+    const cur = resolveGroupRange(groupKey, months);
+    if (which === 'start') {
+      cur.startYm = val;
+      if (cur.endYm < cur.startYm) cur.endYm = cur.startYm;
+    } else {
+      cur.endYm = val;
+      if (cur.startYm > cur.endYm) cur.startYm = cur.endYm;
+    }
+    rangeByGroup[groupKey] = cur;
+  }
+
+  function isDrawerOpen(drawerKey) {
+    return openDrawers.has(drawerKey);
+  }
+
+  function toggleDrawer(drawerKey) {
+    if (openDrawers.has(drawerKey)) openDrawers.delete(drawerKey);
+    else openDrawers.add(drawerKey);
+  }
+
+  function buildWeeklyGroups(filteredRows) {
+    const map = new Map();
+    (filteredRows || []).forEach(({ card, visibleOpts }) => {
+      const gKey = `${card.baseKey}__${card.dow}`;
+      if (!map.has(gKey)) {
+        map.set(gKey, {
+          groupKey: gKey,
+          baseKey: card.baseKey,
+          displayName: card.displayName,
+          canonical: card.canonical,
+          pref: card.pref || card.area || '',
+          area: card.area || '',
+          dept: card.dept || '',
+          accessUrl: card.accessUrl || '',
+          isNewOpen: Boolean(card.isNewOpen),
+          dow: Number(card.dow),
+          dowJa: card.dowJa || DOW_JA[Number(card.dow)] || '',
+          dayItems: []
+        });
+      }
+      map.get(gKey).dayItems.push({ card, visibleOpts });
+    });
+
+    const groups = Array.from(map.values());
+    groups.forEach(g => g.dayItems.sort((a, b) => a.card.ymd.localeCompare(b.card.ymd)));
+    return groups;
+  }
+
+  function syncOvertimeBanner() {
+    if (typeof SearchWeeklyWarn !== 'undefined' && typeof SearchWeeklyWarn.syncAfterWeeklyAction === 'function') {
+      SearchWeeklyWarn.syncAfterWeeklyAction();
+    }
+  }
+
+  function applyBulkToggle(groupKey, optId) {
+    const filtered = SearchFilter.queryFilteredSorted();
+    const grp = buildWeeklyGroups(filtered).find(g => g.groupKey === groupKey);
+    if (!grp) return;
+
+    const rng = resolveGroupRange(groupKey, getScopedPeriodMonths());
+    const inRangeDays = grp.dayItems.filter(d => d.card.ym >= rng.startYm && d.card.ym <= rng.endYm);
+
+    const targetPairs = [];
+    inRangeDays.forEach(({ card, visibleOpts }) => {
+      const opt = (visibleOpts || []).find(o => o.id === optId) ||
+                  (card.options || []).find(o => o.id === optId && o.available !== false);
+      if (opt) targetPairs.push({ card, opt });
+    });
+
+    const selectablePairs = targetPairs.filter(({ card, opt }) => {
+      if (CartView.isSelected(card.cardId, opt.id)) return true;
+      return !CartView.isOptionBlocked(card.ymd, opt.startHour, opt.endHour, card.cardId, opt.id, card.baseKey).blocked;
+    });
+    if (selectablePairs.length === 0) return;
+
+    const allSelected = selectablePairs.every(({ card, opt }) => CartView.isSelected(card.cardId, opt.id));
+    if (allSelected) {
+      const removeSet = new Set(selectablePairs.map(({ card, opt }) => `${card.cardId}__${opt.id}`));
+      App.state.cart = (App.state.cart || []).filter(it => !removeSet.has(`${it.cardId}__${it.optionId}`));
+    } else {
+      selectablePairs.forEach(({ card, opt }) => {
+        if (!CartView.isSelected(card.cardId, opt.id)) {
+          CartView.addOptionSilent(card.cardId, opt.id);
+        }
+      });
+    }
+    CartView.saveDraftNow();
+    CartView.renderFloatingCart();
+    syncOvertimeBanner();
+  }
+
+  return {
+    formatYmJa,
+    getScopedPeriodMonths,
+    resolveGroupRange,
+    setGroupRange,
+    isDrawerOpen,
+    toggleDrawer,
+    buildWeeklyGroups,
+    syncOvertimeBanner,
+    applyBulkToggle
+  };
+})();
+</script>

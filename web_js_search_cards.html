@@ -1,6 +1,6 @@
 <script>
 const SearchCards = (() => {
-  const MAX_CONSECUTIVE_DAYS = 11; // 11連勤以下OK、12連勤以上ロック
+  const MAX_CONSECUTIVE_DAYS = 11;
   const DOW_JA = ['日', '月', '火', '水', '木', '金', '土'];
 
   function resolveDowJa(card) {
@@ -78,15 +78,21 @@ const SearchCards = (() => {
     return calcMaxConsecutiveDays(simDays) > MAX_CONSECUTIVE_DAYS;
   }
 
+  function getCheckedBandValues() {
+    return Array.from(document.querySelectorAll('#step-search input[type="checkbox"][value]:checked'))
+      .map(cb => cb.value)
+      .filter(v => v === 'am' || v === 'pm' || v === 'night');
+  }
+
   function hasAnySearchCriteria() {
     const sf = SearchFilter.state;
     if (sf.finderMode === 'available') return true;
 
+    // 毎週モードでは曜日または勤務地・時間帯のいずれか、特に曜日選択を明確に案内
     const hasDate = (sf.finderMode === 'cal' && sf.selectedDates.size > 0) ||
                     (sf.finderMode === 'weekly' && sf.selectedDows.size > 0);
     const hasLocation = sf.selectedPrefs.size > 0 || sf.selectedBaseKeys.size > 0;
-    const selectedBands = Array.from(document.querySelectorAll('#step-search input[type="checkbox"][value]'))
-      .filter(cb => cb.checked);
+    const selectedBands = getCheckedBandValues();
     const newOpen = document.getElementById('toggleNewOpen') && document.getElementById('toggleNewOpen').checked;
     const fullDay = document.getElementById('toggleFullDay') && document.getElementById('toggleFullDay').checked;
     const highWage = document.getElementById('toggleHighWage') && document.getElementById('toggleHighWage').checked;
@@ -136,17 +142,34 @@ const SearchCards = (() => {
     sf.syncYearEndVisibility();
     if (resetLimit) sf.state.renderedLimit = sf.PAGE_SIZE;
 
+    if (typeof SearchWeekly !== 'undefined' && typeof SearchWeekly.syncWeeklySideAndStickyUI === 'function') {
+      SearchWeekly.syncWeeklySideAndStickyUI(sf.state);
+    }
+
     const container = document.getElementById('slotCardsContainer');
     const loadMoreBtn = document.getElementById('loadMoreBtn');
     const cacheTimeEl = document.getElementById('cacheTimeLabel');
     if (cacheTimeEl) cacheTimeEl.textContent = App.state.builtAt ? `集計：${App.state.builtAt}` : '';
 
     if (!sf.state.searchExecuted) {
-      document.getElementById('resultCountLabel').textContent = '曜日・日付・勤務地などを選んで「この条件で検索する」を押してください';
+      const leadText = sf.state.finderMode === 'weekly'
+        ? '希望する曜日と勤務地（拠点）を選んで「この条件で検索する」を押してください'
+        : '曜日・日付・勤務地などを選んで「この条件で検索する」を押してください';
+      document.getElementById('resultCountLabel').textContent = leadText;
       container.innerHTML =
         '<div class="card-panel" style="grid-column: 1 / -1;">' +
-        '<strong>日付（または曜日）と勤務地（都道府県）などを選び、「この条件で検索する」を押してください。</strong><br>' +
-        '<span class="helper-inline">※勤務地未選択時は関西エリアは表示されません。関西の枠を探す場合は該当府県にチェックを入れてください。</span>' +
+        `<strong>${App.esc(leadText)}。</strong><br>` +
+        '<span class="helper-inline">※毎週モードでは拠点・曜日ごとに期間（開始月〜終了月）を指定して一括で選択できます。</span>' +
+        '</div>';
+      if (loadMoreBtn) loadMoreBtn.style.display = 'none';
+      return;
+    }
+
+    if (sf.state.finderMode === 'weekly' && sf.state.selectedDows.size === 0) {
+      document.getElementById('resultCountLabel').textContent = '毎週入りたい「曜日」に1つ以上チェックを入れて検索してください';
+      container.innerHTML =
+        '<div class="card-panel" style="grid-column: 1 / -1;">' +
+        '<strong>「毎週の曜日・除外」からご希望の曜日（日曜・月曜など）を1つ以上選んで「この条件で検索する」を押してください。</strong>' +
         '</div>';
       if (loadMoreBtn) loadMoreBtn.style.display = 'none';
       return;
@@ -169,24 +192,30 @@ const SearchCards = (() => {
       ? CartState.shouldShowWage()
       : true;
     const wageLabel = (showWage && sum.hasWage) ? ` ／ 目安総額 ${App.fmtYen(sum.totalWage)}円` : '';
-    document.getElementById('resultCountLabel').textContent =
-      `該当 ${filtered.length.toLocaleString()} 件（選択中 ${sum.workDays}日・${sum.totalHours}h${wageLabel}）`;
-
-    const weeklyBatchHtml = (sf.state.finderMode === 'weekly' && typeof SearchWeekly !== 'undefined' && typeof SearchWeekly.renderBatchHeader === 'function')
-      ? (SearchWeekly.renderBatchHeader(sf.state) || '')
-      : '';
 
     if (filtered.length === 0) {
+      document.getElementById('resultCountLabel').textContent = `該当 0 件（選択中 ${sum.workDays}日・${sum.totalHours}h${wageLabel}）`;
       const hasExcl = (sf.state.finderMode === 'weekly' || sf.state.finderMode === 'available') && sf.state.excludedDates.size > 0;
       const resetExclBtn = hasExcl
         ? '<br><button type="button" class="btn-outline-sm" style="margin-top:8px;" onclick="SearchFilter.clearExcludedDates()">除外した日付をすべて解除する</button>'
         : '';
-      container.innerHTML =
-        (weeklyBatchHtml ? `<div style="grid-column: 1 / -1;">${weeklyBatchHtml}</div>` : '') +
-        `<div class="card-panel" style="grid-column: 1 / -1;">選択された条件に該当する空き枠がありません。別の条件をお試しください。${resetExclBtn}</div>`;
+      container.innerHTML = `<div class="card-panel" style="grid-column: 1 / -1;">選択された条件に該当する空き枠がありません。別の条件をお試しください。${resetExclBtn}</div>`;
       if (loadMoreBtn) loadMoreBtn.style.display = 'none';
       return;
     }
+
+    // ★「毎週から探す」モードは、日別カードではなく「拠点×曜日」単位の期間一括選択カードで表示する
+    if (sf.state.finderMode === 'weekly' && typeof SearchWeeklyCards !== 'undefined') {
+      const groups = SearchWeeklyCards.buildWeeklyGroups(filtered);
+      document.getElementById('resultCountLabel').textContent =
+        `毎週パターン ${groups.length} 件（全${filtered.length}日分 ／ 選択中 ${sum.workDays}日・${sum.totalHours}h${wageLabel}）`;
+      container.innerHTML = SearchWeeklyCards.renderGroupsHtml(filtered, showWage);
+      if (loadMoreBtn) loadMoreBtn.style.display = 'none';
+      return;
+    }
+
+    document.getElementById('resultCountLabel').textContent =
+      `該当 ${filtered.length.toLocaleString()} 件（選択中 ${sum.workDays}日・${sum.totalHours}h${wageLabel}）`;
 
     const slice = filtered.slice(0, sf.state.renderedLimit);
     const ownSlotsMap = (typeof CartState !== 'undefined' && typeof CartState.getOwnSlotsMap === 'function')
@@ -275,7 +304,7 @@ const SearchCards = (() => {
         ? `<a href="${App.esc(card.accessUrl)}" target="_blank" rel="noopener noreferrer" class="access-link">拠点アクセス・注意事項</a>`
         : `<span class="access-muted">アクセス情報準備中</span>`;
 
-      const weeklySkipBtn = (sf.state.finderMode === 'weekly' || sf.state.finderMode === 'available')
+      const availSkipBtn = (sf.state.finderMode === 'available')
         ? `<button type="button" class="btn-ghost-sm danger" onclick="SearchFilter.excludeSpecificDate('${App.esc(card.ymd)}')">この日を外す</button>`
         : '';
 
@@ -308,7 +337,7 @@ const SearchCards = (() => {
                 ${ownPartialNote}${newBadge}${distBadge}${provBadge}
               </div>
             </div>
-            ${weeklySkipBtn}
+            ${availSkipBtn}
           </div>
           ${summaryBlockHtml}
           <div class="time-btn-grid" style="margin-top:12px;">${btnsHtml}</div>
@@ -320,9 +349,7 @@ const SearchCards = (() => {
       </article>`;
     }).join('');
 
-    container.innerHTML =
-      (weeklyBatchHtml ? `<div style="grid-column: 1 / -1;">${weeklyBatchHtml}</div>` : '') +
-      cardsHtml;
+    container.innerHTML = cardsHtml;
 
     if (loadMoreBtn) {
       loadMoreBtn.style.display = filtered.length > sf.state.renderedLimit ? 'inline-block' : 'none';

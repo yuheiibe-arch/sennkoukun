@@ -22,7 +22,7 @@ const SearchSummary = (() => {
     } else {
       if (sfState.selectedDows.size > 0) {
         const dNames = Array.from(sfState.selectedDows).sort().map(d => SearchCalendar.DOW_LABELS[d] + '曜');
-        parts.push(`毎週：${dNames.join('・')}`);
+        parts.push(`${sfState.finderMode === 'weekly' ? '毎週' : '曜日'}：${dNames.join('・')}`);
       }
       if (document.getElementById('excludeHolidayChk') && document.getElementById('excludeHolidayChk').checked) {
         parts.push('祝日除外');
@@ -31,15 +31,15 @@ const SearchSummary = (() => {
         parts.push('年末年始除外');
       }
       if (sfState.excludedDates.size > 0) {
-        parts.push(`休み希望等で除外 ${sfState.excludedDates.size}日（${Array.from(sfState.excludedDates).sort().join(', ')}）`);
+        parts.push(`除外 ${sfState.excludedDates.size}日`);
       }
     }
 
     if (sfState.selectedPrefs.size > 0) parts.push(`勤務地：${Array.from(sfState.selectedPrefs).join('・')}`);
     if (sfState.selectedBaseKeys.size > 0) parts.push(`拠点 ${sfState.selectedBaseKeys.size}件`);
 
-    const bands = Array.from(document.querySelectorAll('#step-search input[type="checkbox"][value]'))
-      .filter(cb => cb.checked)
+    const bands = Array.from(document.querySelectorAll('#step-search input[type="checkbox"][value]:checked'))
+      .filter(cb => cb.value === 'am' || cb.value === 'pm' || cb.value === 'night')
       .map(cb => cb.parentElement ? cb.parentElement.textContent.trim() : cb.value);
     if (bands.length > 0) parts.push(`時間帯：${bands.join('・')}`);
 

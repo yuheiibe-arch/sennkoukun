@@ -1,0 +1,239 @@
+<script>
+const OvertimePolicy = (() => {
+  const BASE_LIMIT = 80;
+  const EXCEPTION_LESS_THAN = 86; // 「86時間未満」
+  const EXCEPTION_MAX_HOURS = 85; // 整数時間換算での実質上限（total < 86）
+  const MAX_EXCEPTION_MONTHS = 2;
+  const CONSENT_STORAGE_KEY = 'CAPS_OVERTIME_LT86_CONSENT_V5';
+
+  function isEligibleDoctor() {
+    const doc = (typeof App !== 'undefined' && App.state && App.state.doctor) || {};
+    const prof = (typeof App !== 'undefined' && App.state && App.state.doctorWorkdayProfile) || {};
+    if (doc.isFullTime || prof.isFullTime || prof.isActiveFullTime) return false;
+    return true;
+  }
+
+  function getContractHoursForMonth(ym, projRow) {
+    if (projRow && projRow.contractHours !== undefined && projRow.contractHours !== null) {
+      return Number(projRow.contractHours || 0);
+    }
+    const prof = (typeof App !== 'undefined' && App.state && App.state.doctorWorkdayProfile) || {};
+    if (prof.contractHoursByMonth && prof.contractHoursByMonth[ym] !== undefined) {
+      return Number(prof.contractHoursByMonth[ym] || 0);
+    }
+    return 0;
+  }
+
+  function calcMaxAllowedSpotForLt86(contractHours) {
+    // contractHours + spot < 86 を満たす最大の時間（0.5h刻み等の端数契約にも対応）
+    const rawDiff = EXCEPTION_LESS_THAN - Number(contractHours || 0);
+    if (rawDiff <= 0) return 0;
+    return Number.isInteger(rawDiff) ? Math.max(0, rawDiff - 1) : Math.max(0, Math.floor(rawDiff));
+  }
+
+  function areMonthsAdjacent(ymA, ymB) {
+    if (!ymA || !ymB) return false;
+    const pA = String(ymA).split('-').map(Number);
+    const pB = String(ymB).split('-').map(Number);
+    if (pA.length !== 2 || pB.length !== 2) return false;
+    return Math.abs((pA[0] * 12 + pA[1]) - (pB[0] * 12 + pB[1])) === 1;
+  }
+
+  function sanitizeSelectedMonths(rawList) {
+    const sorted = Array.from(new Set((rawList || []).filter(Boolean))).sort();
+    const valid = [];
+    for (let i = 0; i < sorted.length; i++) {
+      const ym = sorted[i];
+      if (valid.length >= MAX_EXCEPTION_MONTHS) break;
+      if (valid.some(v => areMonthsAdjacent(v, ym))) continue;
+      valid.push(ym);
+    }
+    return valid;
+  }
+
+  function getConsentState() {
+    if (!isEligibleDoctor()) return { consented: false, selectedMonths: [] };
+    try {
+      const periodKey = (typeof App !== 'undefined' && App.state && App.state.period && App.state.period.matrixSheetName) || 'default';
+      const raw = localStorage.getItem(CONSENT_STORAGE_KEY);
+      if (!raw) return { consented: false, selectedMonths: [] };
+      const obj = JSON.parse(raw);
+      if (!obj || obj.periodKey !== periodKey) return { consented: false, selectedMonths: [] };
+      const selectedMonths = sanitizeSelectedMonths(obj.selectedMonths);
+      return {
+        consented: Boolean(obj.consented && selectedMonths.length > 0),
+        selectedMonths
+      };
+    } catch (e) {
+      return { consented: false, selectedMonths: [] };
+    }
+  }
+
+  function hasConsented() {
+    return getConsentState().consented;
+  }
+
+  function setConsentSelection(consentedFlag, selectedMonthsInput) {
+    if (!isEligibleDoctor()) return;
+    try {
+      const periodKey = (typeof App !== 'undefined' && App.state && App.state.period && App.state.period.matrixSheetName) || 'default';
+      const cleanMonths = sanitizeSelectedMonths(selectedMonthsInput);
+      if (!consentedFlag || cleanMonths.length === 0) {
+        localStorage.removeItem(CONSENT_STORAGE_KEY);
+        return;
+      }
+      localStorage.setItem(CONSENT_STORAGE_KEY, JSON.stringify({
+        consented: true,
+        selectedMonths: cleanMonths,
+        periodKey,
+        agreedAt: new Date().toISOString()
+      }));
+    } catch (e) {}
+  }
+
+  function canSelectMonthForRelease(ym, currentSelectedList) {
+    const clean = sanitizeSelectedMonths(currentSelectedList);
+    if (clean.includes(ym)) return { ok: true, reason: '' };
+    if (clean.some(sel => areMonthsAdjacent(sel, ym))) {
+      return { ok: false, reason: '前後の月が上限解放中のため80時間以内にロックされています' };
+    }
+    if (clean.length >= MAX_EXCEPTION_MONTHS) {
+      return { ok: false, reason: `上限解放は半期で最大${MAX_EXCEPTION_MONTHS}か月までです` };
+    }
+    return { ok: true, reason: '' };
+  }
+
+  function evaluateMonths(projList, options) {
+    const opts = options || {};
+    const eligible = isEligibleDoctor();
+    const state = getConsentState();
+    const consented = opts.consented !== undefined ? Boolean(opts.consented) : state.consented;
+    const selectedMonths = sanitizeSelectedMonths(
+      opts.selectedMonths !== undefined ? opts.selectedMonths : state.selectedMonths
+    );
+    const selectedSet = new Set(consented ? selectedMonths : []);
+
+    const rows = (projList || []).map(m => {
+      const contractH = getContractHoursForMonth(m.ym, m);
+      const spotTotal = Number(m.confirmed || 0) + Number(m.pending || 0) + Number(m.cart || 0);
+      const total = contractH + spotTotal;
+      return {
+        ym: m.ym,
+        label: m.label,
+        contractHours: contractH,
+        spotTotal,
+        cartHours: Number(m.cart || 0),
+        total,
+        isOver80: total > BASE_LIMIT,
+        isAtOrOver86: total >= EXCEPTION_LESS_THAN, // 86時間以上は例外枠でも不可
+        isReleasedMonth: selectedSet.has(m.ym),
+        lockedByAdjacent: false,
+        lockedReason: '',
+        allowedTotalLimit: BASE_LIMIT,
+        allowedSpotLimit: Math.max(0, BASE_LIMIT - contractH),
+        status: 'ok',
+        shortNote: ''
+      };
+    });
+
+    if (!eligible) {
+      return {
+        eligible: false,
+        consented: false,
+        selectedMonths: [],
+        rows,
+        rowByYm: {},
+        over80Months: [],
+        exceptionMonths: [],
+        over86Months: [],
+        violations: [],
+        hasAnyOver80: false
+      };
+    }
+
+    rows.forEach(r => {
+      if (r.isReleasedMonth) return;
+      const adj = Array.from(selectedSet).find(selYm => areMonthsAdjacent(selYm, r.ym));
+      if (adj) {
+        const adjMonthNum = Number(String(adj).split('-')[1] || 0);
+        r.lockedByAdjacent = true;
+        r.lockedReason = `${adjMonthNum}月が上限解放中のため当月は80時間以内ロック`;
+      }
+    });
+
+    const over80Months = rows.filter(r => r.isOver80).map(r => r.ym);
+    const over86Months = rows.filter(r => r.isAtOrOver86).map(r => r.ym);
+    const violations = [];
+
+    rows.forEach(r => {
+      if (r.isReleasedMonth) {
+        r.allowedTotalLimit = EXCEPTION_MAX_HOURS;
+        r.allowedSpotLimit = calcMaxAllowedSpotForLt86(r.contractHours);
+        if (r.isAtOrOver86) {
+          r.status = 'over_86';
+          r.shortNote = `上限（86時間未満＝最大${EXCEPTION_MAX_HOURS}h）を超過（現在 総計${r.total}h）`;
+          violations.push(`${r.label}：上限の86時間未満を超過しています（現在${r.total}h）`);
+        } else {
+          r.status = 'exception_ok';
+          r.shortNote = '86時間未満の例外枠を適用中';
+        }
+      } else {
+        r.allowedTotalLimit = BASE_LIMIT;
+        r.allowedSpotLimit = Math.max(0, BASE_LIMIT - r.contractHours);
+        if (r.isOver80) {
+          if (r.lockedByAdjacent) {
+            r.status = 'adjacent_lock';
+            r.shortNote = r.lockedReason;
+            violations.push(`${r.label}：${r.lockedReason}（現在${r.total}h）`);
+          } else if (selectedSet.size >= MAX_EXCEPTION_MONTHS) {
+            r.status = 'over_max_exception_months';
+            r.shortNote = `例外枠（${MAX_EXCEPTION_MONTHS}か月）使用済のため80時間以内`;
+            violations.push(`${r.label}：他月で例外枠を使用済のため80時間以内（現在${r.total}h）`);
+          } else {
+            r.status = 'needs_release_select';
+            r.shortNote = '日程を減らすか、86時間未満の例外枠に指定してください';
+            violations.push(`${r.label}：80時間超（現在${r.total}h）`);
+          }
+        } else {
+          r.status = 'ok';
+          if (r.lockedByAdjacent) {
+            r.shortNote = r.lockedReason;
+          }
+        }
+      }
+    });
+
+    const rowByYm = {};
+    rows.forEach(r => { rowByYm[r.ym] = r; });
+
+    return {
+      eligible: true,
+      consented,
+      selectedMonths: Array.from(selectedSet),
+      rows,
+      rowByYm,
+      over80Months,
+      exceptionMonths: Array.from(selectedSet),
+      over86Months,
+      violations,
+      hasAnyOver80: over80Months.length > 0
+    };
+  }
+
+  return {
+    BASE_LIMIT,
+    EXCEPTION_LESS_THAN,
+    EXCEPTION_MAX_HOURS,
+    MAX_EXCEPTION_MONTHS,
+    calcMaxAllowedSpotForLt86,
+    isEligibleDoctor,
+    areMonthsAdjacent,
+    sanitizeSelectedMonths,
+    canSelectMonthForRelease,
+    getConsentState,
+    hasConsented,
+    setConsentSelection,
+    evaluateMonths
+  };
+})();
+</script>

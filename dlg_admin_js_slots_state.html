@@ -1,17 +1,22 @@
 <script>
 const AdminSlotsState = (() => {
   const state = {
-    loadedOnce: false,
+    initLoaded: false,
+    previewLoaded: false,
+    initConfig: null,
     previewData: null,
-    currentPreviewScope: '関西',
+    currentPreviewScope: 'すべて',
     copyMode: 'withNth',
-    patternMap: {},   // ruleId -> { excluded, memo }
-    dateRuleMap: {},  // dateRuleId -> { excluded, ruleId, area, baseKey, baseName, dept, ymd, startHour, endHour, memo }
+    patternMap: {},
+    dateRuleMap: {},
     manualRules: [],
     expandedIds: new Set()
   };
 
   function countActiveExclusions() {
+    if (!state.previewLoaded && state.initConfig) {
+      return Number(state.initConfig.activeExclusionCount || 0);
+    }
     let cnt = 0;
     Object.values(state.patternMap).forEach(v => { if (v && v.excluded) cnt++; });
     Object.values(state.dateRuleMap).forEach(v => { if (v && v.excluded) cnt++; });
@@ -23,15 +28,16 @@ const AdminSlotsState = (() => {
     const badge = document.getElementById('badgeSlotsScope');
     if (!badge) return;
     const pubSel = document.getElementById('slotsPublishScopeSel');
-    const scope = publishScopeOpt || (pubSel ? pubSel.value : 'すべて');
+    const scope = publishScopeOpt || (pubSel ? pubSel.value : ((state.initConfig && state.initConfig.publishScope) || 'すべて'));
     const exclCount = countActiveExclusions();
-    const scLabel = scope === '関西' ? '関西公開' : (scope === '関東' ? '関東公開' : '全公開');
+    const scLabel = scope === '関西' ? '関西公開' : (scope === '関東' ? '関東公開' : '全国公開');
     badge.textContent = exclCount > 0 ? `${scLabel}・除外${exclCount}` : scLabel;
     badge.className = scope !== 'すべて' ? 'tab-cnt warn' : 'tab-cnt';
   }
 
   function hydrate(res) {
     state.previewData = res;
+    state.previewLoaded = true;
     state.patternMap = {};
     state.dateRuleMap = {};
     state.manualRules = (res.extraSavedRules || []).map(r => Object.assign({}, r, { enabled: true }));

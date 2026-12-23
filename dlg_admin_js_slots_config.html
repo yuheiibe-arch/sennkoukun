@@ -3,70 +3,88 @@ const AdminSlotsConfig = (() => {
   const { runServer, setLoading, showNotice } = AdminCore;
   const { state, updateTabBadge, hydrate, collectRulesPayload } = AdminSlotsState;
 
-  async function reloadPreview(scopeOpt) {
-    if (scopeOpt) state.currentPreviewScope = scopeOpt;
-    setLoading(true, `${state.currentPreviewScope}エリアの移行シートから空き枠を計算しています...`);
+  async function onTabOpened() {
+    if (state.initLoaded) return;
     try {
-      const res = await runServer('admin_getSlotPublishPreview', [state.currentPreviewScope], false);
-      state.loadedOnce = true;
-      hydrate(res);
-      AdminSlotsRender.syncTopControls();
-      updateTabBadge(res.publishScope);
-      AdminSlotsRender.renderTable();
-    } finally {
-      setLoading(false);
+      const cfg = await runServer('admin_getSlotPublishInitConfig', [], true);
+      state.initConfig = cfg;
+      state.initLoaded = true;
+      AdminSlotsRender.applyInitControls(cfg);
+      updateTabBadge(cfg.publishScope);
+    } catch (e) {}
+  }
+
+  function onCalcScopeChanged(scopeVal) {
+    AdminSlotsRender.syncSourceInputsForScope(scopeVal);
+  }
+
+  function onSourceModeChanged(mode) {
+    const cfg = state.initConfig || state.previewData || {};
+    const urlInp = document.getElementById('slotsDoctorUrlInp');
+    if (!urlInp) return;
+
+    if (mode === 'production') {
+      urlInp.value = cfg.productionUrl || 'https://docs.google.com/spreadsheets/d/1aEjphEv_63SeWQmwiOy9sx7IrMfawU01sHbKd_Ki4iA/edit';
+      urlInp.readOnly = true;
+      urlInp.style.background = '#F1F5F9';
+    } else if (mode === 'migration') {
+      urlInp.value = cfg.migrationUrl || 'https://docs.google.com/spreadsheets/d/13PlAElj8SODdBNME28TIDpifxG0oxS3wAnKIsFTa53k/edit';
+      urlInp.readOnly = true;
+      urlInp.style.background = '#F1F5F9';
+      const yrSel = document.getElementById('slotsTargetYearSel');
+      const tmSel = document.getElementById('slotsTargetTermSel');
+      if (yrSel && yrSel.value === '2026') yrSel.value = '';
+      if (tmSel && tmSel.value === '下期') tmSel.value = '自動';
+    } else {
+      urlInp.readOnly = false;
+      urlInp.style.background = '#FFFFFF';
+      urlInp.focus();
     }
   }
 
-  function onTabOpened() {
-    if (!state.loadedOnce) reloadPreview(state.currentPreviewScope);
-    else AdminSlotsRender.renderTable();
-  }
+  async function runPreviewCalculation() {
+    const targetYear = document.getElementById('slotsTargetYearSel').value;
+    const targetTerm = document.getElementById('slotsTargetTermSel').value;
+    const calcScope = document.getElementById('slotsCalcScopeSel').value || 'すべて';
+    const srcMode = document.getElementById('slotsSourceModeSel').value;
+    const doctorInfoUrl = (document.getElementById('slotsDoctorUrlInp').value || '').trim();
 
-  function switchPreviewScope(sc) {
-    if (state.currentPreviewScope === sc && state.loadedOnce) return;
-    reloadPreview(sc);
+    if (!doctorInfoUrl) {
+      showNotice('参照先スプレッドシートのURLを入力してください。');
+      return;
+    }
+
+    state.currentPreviewScope = calcScope;
+    const srcLabel = srcMode === 'migration' ? '移行シート' : (srcMode === 'production' ? '医師情報シート' : '指定シート');
+    const scopeLabel = calcScope === 'すべて' ? '全エリア' : `${calcScope}エリア`;
+
+    setLoading(true, `${scopeLabel}の空き枠を${srcLabel}から計算しています...`);
+    try {
+      const res = await runServer('admin_updatePeriodAndSourceSettings', [{
+        targetYear,
+        targetTerm,
+        doctorInfoUrl,
+        previewScope: calcScope
+      }], false);
+
+      hydrate(res);
+      AdminSlotsRender.syncAfterPreview();
+      updateTabBadge(res.publishScope);
+      AdminSlotsRender.renderTable();
+
+      if (res.period && res.period.periodLabel) {
+        const topLbl = document.getElementById('wbPeriodLabel');
+        if (topLbl) {
+          topLbl.textContent = `対象期間：${res.period.periodLabel} ／ 月間上限：${AdminCore.data.monthlyLimit}時間 ／ CC: ${AdminCore.CC_ADDRESS}`;
+        }
+      }
+    } finally {
+      setLoading(false);
+    }
   }
 
   function onPublishScopeSelectChanged(val) {
     updateTabBadge(val);
-  }
-
-  function applyPresetDoctorUrl(which) {
-    const inp = document.getElementById('slotsDoctorUrlInp');
-    if (!inp) return;
-    const res = state.previewData || {};
-    if (which === 'migration2027') {
-      inp.value = res.migration2027Url || 'https://docs.google.com/spreadsheets/d/13PlAElj8SODdBNME28TIDpifxG0oxS3wAnKIsFTa53k/edit';
-      const yr = document.getElementById('slotsTargetYearInp');
-      const tm = document.getElementById('slotsTargetTermSel');
-      if (yr) yr.value = '2027';
-      if (tm) tm.value = '上期';
-    } else {
-      inp.value = res.defaultDoctorInfoUrl || 'https://docs.google.com/spreadsheets/d/1aEjphEv_63SeWQmwiOy9sx7IrMfawU01sHbKd_Ki4iA/edit';
-    }
-    showNotice('URLを入力欄にセットしました。「参照設定を適用して再計算」を押すと設定シートへ保存・再計算されます。');
-  }
-
-  async function saveSourceSettingsAndReload() {
-    const targetYear = (document.getElementById('slotsTargetYearInp').value || '').trim();
-    const targetTerm = document.getElementById('slotsTargetTermSel').value;
-    const doctorInfoUrl = (document.getElementById('slotsDoctorUrlInp').value || '').trim();
-
-    setLoading(true, '参照設定を更新して空き枠を再計算しています...');
-    try {
-      const res = await runServer('admin_updatePeriodAndSourceSettings', [{
-        targetYear, targetTerm, doctorInfoUrl, previewScope: state.currentPreviewScope
-      }], false);
-      state.loadedOnce = true;
-      hydrate(res);
-      AdminSlotsRender.syncTopControls();
-      updateTabBadge(res.publishScope);
-      AdminSlotsRender.renderTable();
-      showNotice('対象期間・医師情報シート設定を更新し、最新の空き枠を再計算しました。');
-    } finally {
-      setLoading(false);
-    }
   }
 
   function togglePatternExclusion(ruleId, checked) {
@@ -155,7 +173,6 @@ const AdminSlotsConfig = (() => {
     document.getElementById('manualExclMemoInp').value = '';
     updateTabBadge();
     AdminSlotsRender.renderTable();
-    showNotice('除外リストに追加しました。「💾 除外設定・公開範囲を保存して反映」を押すと確定保存されます。');
   }
 
   function removeManualRule(idx) {
@@ -169,7 +186,7 @@ const AdminSlotsConfig = (() => {
     const publishScope = document.getElementById('slotsPublishScopeSel').value;
     const rules = collectRulesPayload();
 
-    setLoading(true, `除外設定（${rules.length}件）・公開範囲（${publishScope}）を保存し、応募画面キャッシュと募集枠一覧シートへ反映しています...`);
+    setLoading(true, `除外設定（${rules.length}件）・公開範囲（${publishScope}）を保存し、募集枠一覧シートと応募画面へ反映しています...`);
     try {
       const res = await runServer('admin_saveSlotExclusionsAndPublish', [{
         previewScope: state.currentPreviewScope,
@@ -181,10 +198,10 @@ const AdminSlotsConfig = (() => {
 
       updateTabBadge(res.publishScope);
       const boardInfo = res.boardRes
-        ? ` ／ 募集枠一覧シート：計${res.boardRes.slotCount}枠（確定済・他エリア保護 ${res.boardRes.preservedCount}枠）`
+        ? ` ／ 募集枠一覧シート：計${res.boardRes.slotCount}枠（保護 ${res.boardRes.preservedCount}枠）`
         : '';
-      showNotice(`✅ 反映完了：公開エリア「${res.publishScope}」・有効除外ルール ${res.activeExclusionCount}件・配信カード ${res.totalCards}件${boardInfo}`);
-      await reloadPreview(state.currentPreviewScope);
+      showNotice(`✅ 反映完了：公開範囲「${res.publishScope}」・除外ルール ${res.activeExclusionCount}件・配信カード ${res.totalCards}件${boardInfo}`);
+      await runPreviewCalculation();
     } finally {
       setLoading(false);
     }
@@ -218,13 +235,25 @@ const AdminSlotsConfig = (() => {
   }
 
   return {
-    onTabOpened, reloadPreview, switchPreviewScope, onPublishScopeSelectChanged,
-    applyPresetDoctorUrl, saveSourceSettingsAndReload,
-    togglePatternExclusion, onPatternMemoInput, toggleExpandDates, toggleSingleDateExclusion,
-    toggleManualAddBox, syncManualTypeInputs, addManualRule, removeManualRule,
+    onTabOpened,
+    onCalcScopeChanged,
+    onSourceModeChanged,
+    runPreviewCalculation,
+    onPublishScopeSelectChanged,
+    togglePatternExclusion,
+    onPatternMemoInput,
+    toggleExpandDates,
+    toggleSingleDateExclusion,
+    toggleManualAddBox,
+    syncManualTypeInputs,
+    addManualRule,
+    removeManualRule,
     renderTable: () => AdminSlotsRender.renderTable(),
     renderCopyText: m => AdminSlotsRender.renderCopyText(m),
-    saveAndPublish, openCopyTextModal, closeCopyTextModal, copyTextareaToClipboard
+    saveAndPublish,
+    openCopyTextModal,
+    closeCopyTextModal,
+    copyTextareaToClipboard
   };
 })();
 </script>

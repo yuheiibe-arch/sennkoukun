@@ -4,29 +4,108 @@ const AdminSlotsRender = (() => {
   const { state } = AdminSlotsState;
   const DOW_JA_LIST = ['日', '月', '火', '水', '木', '金', '土'];
 
+  function modeToJa(m) {
+    return m === 'migration' ? '移行シート' : (m === 'production' ? '本番医師情報' : '指定URL');
+  }
+
+  function formatAreaSourceText(obj) {
+    if (!obj) return '';
+    if (obj.sameSource) return `参照：${modeToJa(obj.kantoSourceMode || obj.sourceMode)}`;
+    return `参照［関東：${modeToJa(obj.kantoSourceMode)} ／ 関西：${modeToJa(obj.kansaiSourceMode)}］`;
+  }
+
   function getCategoryBadgeHtml(cat) {
-    if (cat === 'WEEKLY') return '<span class="st-pill" style="background:#DBEAFE;color:#1E40AF;border:1px solid #93C5FD;">毎週枠</span>';
-    if (cat === 'NTH_WEEK') return '<span class="st-pill" style="background:#F3E8FF;color:#6B21A8;border:1px solid #D8B4FE;">第N週枠</span>';
+    if (cat === 'WEEKLY') return '<span class="st-pill" style="background:#DBEAFE;color:#1E40AF;border:1px solid #93C5FD;">毎週</span>';
+    if (cat === 'NTH_WEEK') return '<span class="st-pill" style="background:#F3E8FF;color:#6B21A8;border:1px solid #D8B4FE;">第N週</span>';
     if (cat === 'PARTIAL_MONTH') return '<span class="st-pill" style="background:#FEF3C7;color:#92400E;border:1px solid #F59E0B;">期間限定</span>';
     return '<span class="st-pill" style="background:#FFEDD5;color:#9A3412;border:1px solid #FDBA74;">祝日のみ</span>';
   }
 
-  function syncTopControls() {
+  function applyInitControls(cfg) {
+    if (!cfg) return;
+    const autoLabel = (cfg.autoPeriod && cfg.autoPeriod.periodLabel)
+      ? `自動判定（次期：${cfg.autoPeriod.fiscalYear}年度${cfg.autoPeriod.term}）`
+      : '自動判定（次期）';
+
+    const yrSel = document.getElementById('slotsTargetYearSel');
+    if (yrSel) {
+      yrSel.options[0].textContent = autoLabel;
+      const rawYr = String(cfg.rawTargetYear || '').trim();
+      if (rawYr && !Array.from(yrSel.options).some(o => o.value === rawYr)) {
+        const opt = document.createElement('option');
+        opt.value = rawYr;
+        opt.textContent = `${rawYr}年度`;
+        yrSel.appendChild(opt);
+      }
+      yrSel.value = rawYr;
+    }
+
+    const tmSel = document.getElementById('slotsTargetTermSel');
+    if (tmSel) tmSel.value = cfg.rawTargetTerm || '自動';
+
+    const scopeSel = document.getElementById('slotsCalcScopeSel');
+    const curScope = scopeSel ? scopeSel.value : 'すべて';
+    syncSourceInputsForScope(curScope, cfg);
+
+    const pubSel = document.getElementById('slotsPublishScopeSel');
+    if (pubSel && cfg.publishScope) pubSel.value = cfg.publishScope;
+
+    const badge = document.getElementById('slotsCurrentConfigBadge');
+    if (badge && cfg.currentPeriod) {
+      badge.textContent = `${cfg.currentPeriod.periodLabel} ／ ${formatAreaSourceText(cfg)} ／ 公開：${cfg.publishScope}`;
+    }
+  }
+
+  function syncSourceInputsForScope(scopeVal, cfgOpt) {
+    const srcObj = cfgOpt || state.previewData || state.initConfig || {};
+    const srcSel = document.getElementById('slotsSourceModeSel');
+    const urlInp = document.getElementById('slotsDoctorUrlInp');
+    if (!srcSel || !urlInp) return;
+
+    let mode = srcObj.sourceMode || 'production';
+    let url = srcObj.doctorInfoUrl || srcObj.productionUrl || '';
+    if (scopeVal === '関西') {
+      mode = srcObj.kansaiSourceMode || mode;
+      url = srcObj.kansaiDoctorUrl || url;
+    } else if (scopeVal === '関東') {
+      mode = srcObj.kantoSourceMode || mode;
+      url = srcObj.kantoDoctorUrl || url;
+    }
+
+    srcSel.value = mode;
+    urlInp.value = url;
+    const isCustom = (mode === 'custom');
+    urlInp.readOnly = !isCustom;
+    urlInp.style.background = isCustom ? '#FFFFFF' : '#F1F5F9';
+  }
+
+  function syncAfterPreview() {
     const res = state.previewData;
     if (!res) return;
 
-    const yrInp = document.getElementById('slotsTargetYearInp');
-    const tmSel = document.getElementById('slotsTargetTermSel');
-    const urlInp = document.getElementById('slotsDoctorUrlInp');
+    // 最新エリア別URL設定をinitConfigにも反映しておく
+    state.initConfig = Object.assign({}, state.initConfig || {}, {
+      kantoDoctorUrl: res.kantoDoctorUrl,
+      kansaiDoctorUrl: res.kansaiDoctorUrl,
+      kantoSourceMode: res.kantoSourceMode,
+      kansaiSourceMode: res.kansaiSourceMode,
+      sameSource: res.sameSource
+    });
+
+    const ws = document.getElementById('slotsResultWorkspace');
+    if (ws) ws.style.display = 'block';
+
     const pubSel = document.getElementById('slotsPublishScopeSel');
-    if (yrInp && res.period) yrInp.value = res.period.fiscalYear || '';
-    if (tmSel && res.period) tmSel.value = res.period.term || '上期';
-    if (urlInp) urlInp.value = res.doctorInfoUrl || '';
     if (pubSel && res.publishScope) pubSel.value = res.publishScope;
+
+    const badge = document.getElementById('slotsCurrentConfigBadge');
+    if (badge && res.period) {
+      badge.textContent = `${res.period.periodLabel} ／ ${formatAreaSourceText(res)} ／ 公開：${res.publishScope}`;
+    }
 
     const sheetsLbl = document.getElementById('slotsResolvedSheetsLabel');
     if (sheetsLbl && res.resolvedSheets) {
-      sheetsLbl.textContent = `対象期：${(res.period && res.period.periodLabel) || ''} ／ 常勤：${res.resolvedSheets.DOCTOR_FULLTIME} ／ 定期非常勤：${res.resolvedSheets.DOCTOR_PARTTIME}`;
+      sheetsLbl.textContent = `読込シート ⇒ 常勤：「${res.resolvedSheets.DOCTOR_FULLTIME}」 ／ 定期非常勤：「${res.resolvedSheets.DOCTOR_PARTTIME}」`;
     }
 
     const statusBox = document.getElementById('slotsParseStatusBox');
@@ -34,12 +113,12 @@ const AdminSlotsRender = (() => {
       const warns = res.warnings || [];
       const errs = res.parseErrors || [];
       if (warns.length === 0 && errs.length === 0) {
-        statusBox.style.color = '#115E59';
-        statusBox.textContent = '✅ シート書式・シフト備考の解析警告 0件（正常に読み取れています）';
+        statusBox.style.color = '#0F766E';
+        statusBox.textContent = '✅ シフト備考・拠点名の解析エラー 0件（院外勤務・MQC・休業行は自動除外済）';
       } else {
         statusBox.style.color = '#B45309';
         const sample = warns.concat(errs.slice(0, 3).map(e => `${e.target}: ${e.message}`));
-        statusBox.textContent = `⚠️ 注意・解析通知 ${warns.length + errs.length}件：${sample.join(' ／ ')}`;
+        statusBox.textContent = `⚠️ 確認事項 ${warns.length + errs.length}件：${sample.join(' ／ ')}`;
       }
     }
 
@@ -47,18 +126,13 @@ const AdminSlotsRender = (() => {
     const baseSel = document.getElementById('slotsBaseFilterSel');
     if (baseSel) {
       const prev = baseSel.value;
-      baseSel.innerHTML = '<option value="">すべての拠点</option>' +
-        bases.map(b => `<option value="${esc(b.baseKey)}" ${b.baseKey === prev ? 'selected' : ''}>${esc(b.displayName)}</option>`).join('');
+      baseSel.innerHTML = `<option value="">すべての拠点（${bases.length}拠点）</option>` +
+        bases.map(b => `<option value="${esc(b.baseKey)}" ${b.baseKey === prev ? 'selected' : ''}>${esc(b.displayName)}（${esc(b.area)}）</option>`).join('');
     }
     const manBaseSel = document.getElementById('manualExclBaseSel');
     if (manBaseSel) {
       manBaseSel.innerHTML = bases.map(b => `<option value="${esc(b.baseKey)}">${esc(b.displayName)}（${esc(b.area)}）</option>`).join('');
     }
-
-    ['関西', '関東', 'すべて'].forEach(sc => {
-      const btn = document.getElementById('slotScopeBtn-' + sc);
-      if (btn) btn.className = (state.currentPreviewScope === sc) ? 'btn btn-confirm btn-xs' : 'btn btn-xs';
-    });
   }
 
   function buildDatesDrawerHtml(p, isExcl) {
@@ -96,8 +170,8 @@ const AdminSlotsRender = (() => {
 
     if (summaryEl) {
       summaryEl.innerHTML =
-        `定常・期間枠：公開 <strong>${regPatterns.length - regExclCnt}</strong> パターン ／ ` +
-        `<span style="color:#BE123C;">除外中 ${regExclCnt} パターン${dateExclCnt > 0 ? `（＋個別日除外 ${dateExclCnt}日）` : ''}</span>`;
+        `公開予定：<strong style="color:#0F766E;">${regPatterns.length - regExclCnt} 枠</strong> ／ ` +
+        `非公開（除外）：<strong style="color:#BE123C;">${regExclCnt} 枠</strong>${dateExclCnt > 0 ? ` <span style="color:#BE123C;">(＋個別日除外 ${dateExclCnt}日)</span>` : ''}`;
     }
 
     const filtered = allPatterns.filter(p => {
@@ -107,15 +181,13 @@ const AdminSlotsRender = (() => {
       if (catFilter === 'REGULAR_ALL' && p.category === 'HOLIDAY_ONLY') return false;
       if (catFilter === 'WEEKLY_ONLY' && p.category !== 'WEEKLY') return false;
       if (catFilter === 'NTH_ONLY' && p.category !== 'NTH_WEEK') return false;
-      if (catFilter === 'PARTIAL_ONLY' && p.category !== 'PARTIAL_MONTH') return false;
-      if (catFilter === 'HOLIDAY_ONLY' && p.category !== 'HOLIDAY_ONLY') return false;
       if (catFilter === 'EXCLUDED_ONLY' && !st.excluded && !hasDateExcl) return false;
       if (kw && `${p.displayName} ${p.freqLabel} ${p.timeLabel} ${st.memo || ''}`.toLowerCase().indexOf(kw) === -1) return false;
       return true;
     });
 
     if (filtered.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="7" style="padding:18px;text-align:center;color:#64748B;font-weight:700;">条件に一致する空き枠パターンはありません。</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" style="padding:18px;text-align:center;color:#64748B;font-weight:700;">該当する空き枠はありません。</td></tr>';
     } else {
       let prevBaseKey = '';
       tbody.innerHTML = filtered.map(p => {
@@ -126,27 +198,32 @@ const AdminSlotsRender = (() => {
         const isNewGroup = p.baseKey !== prevBaseKey;
         prevBaseKey = p.baseKey;
 
-        const rowStyle = isExcl ? 'background:#FFF1F2;' : (isNewGroup ? 'border-top:2px solid #94A3B8;' : '');
-        const confBadge = p.confirmedDayCount > 0 ? `<span class="conflict-tag" style="background:#DCFCE7;color:#166534;border-color:#86EFAC;">🔒確定保護 ${p.confirmedDayCount}日</span>` : '';
-        const indivBadge = (!isExcl && indivCnt > 0) ? `<span class="conflict-tag">個別除外 ${indivCnt}日</span>` : '';
+        const rowStyle = isExcl ? 'background:#FFF1F2;' : (isNewGroup ? 'border-top:2.5px solid #64748B;' : '');
+        const confBadge = p.confirmedDayCount > 0 ? `<span class="conflict-tag" style="background:#DCFCE7;color:#166534;border-color:#86EFAC;">🔒確定${p.confirmedDayCount}日</span>` : '';
+        const indivBadge = (!isExcl && indivCnt > 0) ? `<span class="conflict-tag">個別除外${indivCnt}日</span>` : '';
 
         return `<tr style="${rowStyle}">
+          <td>
+            ${isNewGroup
+              ? `<strong style="font-size:13px;color:#0F172A;">${esc(p.displayName)}</strong><span style="margin-left:5px;font-size:10.5px;color:#64748B;">${esc(p.area)}</span>`
+              : `<span style="color:#64748B;padding-left:8px;font-size:11.5px;">↳ ${esc(p.displayName)}</span>`
+            }
+          </td>
           <td style="text-align:center;">
-            <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-weight:800;color:${isExcl ? '#BE123C' : '#334155'};">
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;padding:3px 9px;border-radius:999px;border:1px solid ${isExcl ? '#FB7185' : '#CBD5E1'};background:${isExcl ? '#FFE4E6' : '#F8FAFC'};font-weight:800;font-size:11.5px;color:${isExcl ? '#BE123C' : '#0F766E'};">
               <input type="checkbox" ${isExcl ? 'checked' : ''} onchange="AdminSlotsConfig.togglePatternExclusion('${esc(p.ruleId)}', this.checked)">
-              <span>${isExcl ? '🚫 除外中' : '公開'}</span>
+              <span>${isExcl ? '🚫 除外中' : '✓ 公開'}</span>
             </label>
           </td>
-          <td><strong>${esc(p.displayName)}</strong><div style="font-size:10.5px;color:#64748B;">${esc(p.area)}</div></td>
           <td>${getCategoryBadgeHtml(p.category)}</td>
           <td><strong style="${isExcl ? 'text-decoration:line-through;color:#9F1239;' : ''}">${esc(p.freqLabel)}</strong></td>
           <td><strong style="${isExcl ? 'text-decoration:line-through;color:#9F1239;' : ''}">${esc(p.timeLabel)}</strong> <span style="font-size:11px;color:#64748B;">(${p.hours}h)</span></td>
           <td>
-            <button type="button" class="btn btn-xs" onclick="AdminSlotsConfig.toggleExpandDates('${esc(p.ruleId)}')">📅 ${p.dayCount}日分 ${isExpanded ? '▴' : '▾'}</button>
+            <button type="button" class="btn btn-xs" onclick="AdminSlotsConfig.toggleExpandDates('${esc(p.ruleId)}')">${p.dayCount}日分 ${isExpanded ? '▴' : '▾'}</button>
             ${indivBadge}${confBadge}
           </td>
           <td>
-            <input type="text" value="${esc(st.memo || '')}" placeholder="例：〇〇先生先抑え"
+            <input type="text" value="${esc(st.memo || '')}" placeholder="先抑え医師名・非公開理由（任意）"
               style="width:100%;max-width:300px;${isExcl ? 'border-color:#FB7185;background:#FFFFFF;' : ''}"
               oninput="AdminSlotsConfig.onPatternMemoInput('${esc(p.ruleId)}', this.value)">
             ${isExpanded ? buildDatesDrawerHtml(p, isExcl) : ''}
@@ -158,7 +235,7 @@ const AdminSlotsRender = (() => {
     if (extraBox) {
       extraBox.innerHTML = state.manualRules.length === 0 ? '' : `
         <div style="padding:8px 12px;border:1px solid #FCA5A5;background:#FFF1F2;border-radius:6px;">
-          <div style="font-weight:800;font-size:12px;color:#9F1239;margin-bottom:6px;">追加の個別・手動除外ルール（${state.manualRules.length}件）</div>
+          <div style="font-weight:800;font-size:12px;color:#9F1239;margin-bottom:6px;">手動追加の除外ルール（${state.manualRules.length}件）</div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
             ${state.manualRules.map((r, idx) => {
               const desc = r.ruleType === 'DATE'
@@ -183,7 +260,7 @@ const AdminSlotsRender = (() => {
     const res = state.previewData;
     if (!ta || !res) return;
 
-    const fyLabel = (res.period && res.period.fiscalYear) ? `${res.period.fiscalYear}年度` : '次年度';
+    const fyLabel = (res.period && res.period.fiscalYear) ? `${res.period.fiscalYear}年度${res.period.term || ''}` : '次期';
     const scopeTitle = state.currentPreviewScope === 'すべて' ? '全エリア' : `${state.currentPreviewScope}エリア`;
     const lines = [`【${scopeTitle} ${fyLabel} 公開募集枠一覧】`];
 
@@ -200,6 +277,6 @@ const AdminSlotsRender = (() => {
     ta.value = lines.join('\n');
   }
 
-  return { syncTopControls, renderTable, renderCopyText };
+  return { applyInitControls, syncSourceInputsForScope, syncAfterPreview, renderTable, renderCopyText };
 })();
 </script>

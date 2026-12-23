@@ -1,0 +1,184 @@
+<script>
+const SearchWeeklyCards = (() => {
+  function onRangeChange(groupKey, which, val) {
+    SearchWeeklyState.setGroupRange(groupKey, which, val);
+    SearchCards.render(false);
+  }
+
+  function toggleDatesDrawer(drawerKey) {
+    SearchWeeklyState.toggleDrawer(drawerKey);
+    SearchCards.render(false);
+  }
+
+  function toggleBulkOption(groupKey, optId) {
+    SearchWeeklyState.applyBulkToggle(groupKey, optId);
+    SearchCards.render(false);
+  }
+
+  function toggleSingleDayInGroup(cardId, optId) {
+    CartView.toggleOption(cardId, optId);
+    SearchCards.render(false);
+  }
+
+  function buildOptionBoxHtml(grp, oe, showWage) {
+    let pickedCount = 0;
+    let selectableCount = 0;
+    let totalHours = 0;
+    let totalWage = 0;
+    let hasWageVal = false;
+
+    const dayStates = oe.occurrences.map(({ card, opt }) => {
+      const picked = CartView.isSelected(card.cardId, opt.id);
+      const blk = picked
+        ? { blocked: false, reason: '' }
+        : CartView.isOptionBlocked(card.ymd, opt.startHour, opt.endHour, card.cardId, opt.id, card.baseKey);
+      if (picked) pickedCount++;
+      if (picked || !blk.blocked) {
+        selectableCount++;
+        totalHours += Number(opt.hours || 0);
+        if (showWage && opt.dailyWage !== null && opt.dailyWage !== undefined && !isNaN(Number(opt.dailyWage))) {
+          totalWage += Number(opt.dailyWage);
+          hasWageVal = true;
+        }
+      }
+      return { card, opt, picked, blocked: !picked && blk.blocked, reason: blk.reason || '' };
+    });
+
+    const allPicked = selectableCount > 0 && pickedCount === selectableCount;
+    const partPicked = pickedCount > 0 && !allPicked;
+    const drawerKey = `${grp.groupKey}__${oe.id}`;
+    const drawerOpen = SearchWeeklyState.isDrawerOpen(drawerKey);
+
+    const boxCls = ['wg-opt-box'];
+    if (allPicked) boxCls.push('is-all-picked');
+    else if (partPicked) boxCls.push('is-part-picked');
+
+    const wageMeta = (showWage && hasWageVal) ? ` ／ 期間目安：<strong>${App.fmtYen(totalWage)}円</strong>` : '';
+    const pickedMeta = pickedCount > 0
+      ? ` <span style="color:#BE123C;font-weight:800;">（現在 ${pickedCount}/${selectableCount}日 選択中）</span>`
+      : '';
+
+    const btnLabel = allPicked
+      ? `✓ 選択中（${pickedCount}日分をすべて解除）`
+      : (partPicked
+          ? `残り ${selectableCount - pickedCount}日分もまとめて選択（計${selectableCount}日）`
+          : `${oe.label} をまとめて選択（${selectableCount}日分）`);
+
+    const chipsHtml = drawerOpen
+      ? `<div class="wg-dates-drawer">
+          <div style="font-size:11.5px;color:#475569;font-weight:700;">日付をクリックすると1日単位でON（赤）／OFF（白）を切り替えられます：</div>
+          <div class="wg-date-chips">
+            ${dayStates.map(ds => {
+              const mmdd = ds.card.ymd.slice(5).replace('-', '/');
+              if (ds.blocked) {
+                return `<span class="wg-date-chip blocked" title="${App.esc(ds.reason)}">${App.esc(mmdd)}</span>`;
+              }
+              return `<button type="button" class="wg-date-chip ${ds.picked ? 'picked' : ''}"
+                onclick="SearchWeeklyCards.toggleSingleDayInGroup('${App.esc(ds.card.cardId)}', '${App.esc(ds.opt.id)}')">
+                ${ds.picked ? '✓ ' : ''}${App.esc(mmdd)}
+              </button>`;
+            }).join('')}
+          </div>
+        </div>`
+      : '';
+
+    return {
+      anyPicked: pickedCount > 0,
+      html: `<div class="${boxCls.join(' ')}">
+        <div>
+          <div class="wg-opt-title">${App.esc(oe.label)}（1回 ${oe.hoursPerDay}時間）</div>
+          <div class="wg-opt-meta">期間内の対象日：<strong>${selectableCount}日</strong>（合計 ${totalHours}時間）${wageMeta}${pickedMeta}</div>
+        </div>
+        <div class="wg-opt-actions">
+          <button type="button" class="${allPicked ? 'btn-secondary sm-btn' : 'btn-primary sm-btn'}" ${selectableCount === 0 ? 'disabled' : ''}
+            onclick="SearchWeeklyCards.toggleBulkOption('${App.esc(grp.groupKey)}', '${App.esc(oe.id)}')">
+            ${App.esc(btnLabel)}
+          </button>
+          <button type="button" class="btn-ghost-sm"
+            onclick="SearchWeeklyCards.toggleDatesDrawer('${App.esc(drawerKey)}')">
+            📅 日程内訳・個別除外 ${drawerOpen ? '▴' : '▾'}
+          </button>
+        </div>
+        ${chipsHtml}
+      </div>`
+    };
+  }
+
+  function renderGroupsHtml(filteredRows, showWage) {
+    const groups = SearchWeeklyState.buildWeeklyGroups(filteredRows);
+    const scopedMonths = SearchWeeklyState.getScopedPeriodMonths();
+    const fmtYm = SearchWeeklyState.formatYmJa;
+
+    return groups.map(grp => {
+      const rng = SearchWeeklyState.resolveGroupRange(grp.groupKey, scopedMonths);
+      const inRangeDays = grp.dayItems.filter(d => d.card.ym >= rng.startYm && d.card.ym <= rng.endYm);
+
+      const optMap = new Map();
+      inRangeDays.forEach(({ card, visibleOpts }) => {
+        const list = (visibleOpts && visibleOpts.length > 0) ? visibleOpts : (card.options || []).filter(o => o.available !== false);
+        list.forEach(opt => {
+          if (!optMap.has(opt.id)) {
+            optMap.set(opt.id, {
+              id: opt.id, label: opt.label, startHour: opt.startHour, endHour: opt.endHour,
+              hoursPerDay: Number(opt.hours || 0), occurrences: []
+            });
+          }
+          optMap.get(opt.id).occurrences.push({ card, opt });
+        });
+      });
+
+      const optEntries = Array.from(optMap.values()).sort((a, b) => (a.startHour - b.startHour) || (a.endHour - b.endHour));
+      let anySelectedInGroup = false;
+      const optBoxesHtml = optEntries.map(oe => {
+        const built = buildOptionBoxHtml(grp, oe, showWage);
+        if (built.anyPicked) anySelectedInGroup = true;
+        return built.html;
+      }).join('');
+
+      const startOptsHtml = scopedMonths.map(ym =>
+        `<option value="${App.esc(ym)}" ${ym === rng.startYm ? 'selected' : ''}>${App.esc(fmtYm(ym))}から</option>`
+      ).join('');
+      const endOptsHtml = scopedMonths.map(ym =>
+        `<option value="${App.esc(ym)}" ${ym === rng.endYm ? 'selected' : ''} ${ym < rng.startYm ? 'disabled' : ''}>${App.esc(fmtYm(ym))}まで</option>`
+      ).join('');
+
+      const accessHtml = grp.accessUrl
+        ? `<a href="${App.esc(grp.accessUrl)}" target="_blank" rel="noopener noreferrer" class="access-link" style="font-size:12px;">拠点アクセス・注意事項</a>`
+        : '';
+      const newBadge = grp.isNewOpen ? '<span class="badge-new">新規開院</span>' : '';
+
+      return `<article class="weekly-group-card ${anySelectedInGroup ? 'has-selected' : ''}">
+        <div class="wg-head">
+          <div class="wg-title-row">
+            <span class="pref-tag">${App.esc(grp.pref)}</span>
+            <span class="wg-base-name">【${App.esc(grp.displayName)}】</span>
+            <span class="wg-dow-badge ${grp.dow === 0 ? 'is-sun' : ''}">毎週${App.esc(grp.dowJa)}曜日</span>
+            <span style="font-size:12px;color:#475569;font-weight:700;">${App.esc(grp.dept)}</span>
+            ${newBadge}
+            ${accessHtml}
+          </div>
+          <div class="wg-period-picker">
+            <span>応募期間：</span>
+            <select aria-label="開始月" onchange="SearchWeeklyCards.onRangeChange('${App.esc(grp.groupKey)}', 'start', this.value)">${startOptsHtml}</select>
+            <span>〜</span>
+            <select aria-label="終了月" onchange="SearchWeeklyCards.onRangeChange('${App.esc(grp.groupKey)}', 'end', this.value)">${endOptsHtml}</select>
+          </div>
+        </div>
+        ${optEntries.length > 0
+          ? `<div class="wg-opt-list">${optBoxesHtml}</div>`
+          : `<div class="helper-inline">指定された月範囲（${App.esc(fmtYm(rng.startYm))}〜${App.esc(fmtYm(rng.endYm))}）に空き枠はありません。</div>`
+        }
+      </article>`;
+    }).join('');
+  }
+
+  return {
+    buildWeeklyGroups: rows => SearchWeeklyState.buildWeeklyGroups(rows),
+    onRangeChange,
+    toggleDatesDrawer,
+    toggleBulkOption,
+    toggleSingleDayInGroup,
+    renderGroupsHtml
+  };
+})();
+</script>

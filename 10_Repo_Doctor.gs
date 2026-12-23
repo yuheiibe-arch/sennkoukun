@@ -1,5 +1,5 @@
 /**
- * 役割: 医師情報（常勤・定期非常勤）の動的取得、医師マスタ照合、招待医師補完、メールアドレス双方更新
+ * 役割: 医師情報（常勤・定期非常勤）の動的取得（関東・関西の別スプレッドシート併用対応）、医師マスタ照合、招待医師補完、メールアドレス双方更新
  * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 02_SheetResolver.gs, 10_Repo_SheetInit.gs
  */
 const RepoDoctor = (() => {
@@ -7,15 +7,29 @@ const RepoDoctor = (() => {
     return String(h || '').normalize('NFKC').replace(/[\r\n\s]+/g, '').trim();
   }
 
-  /** 対象年度の「常勤◯年度」「定期非常勤◯年度」シートから医師シフト元データを取得する */
-  function loadDoctorShiftRecords(period, ssOpt) {
+  /** 設定シートから関東用・関西用の医師情報スプレッドシートURLを解決する */
+  function getDoctorInfoUrlsByArea(ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
     const cfg = RepoSheetInit.readSettingsMap(ss);
-    const url = cfg[Config.SETTING_KEYS.URL_DOCTOR_INFO];
-    const schema = Config.EXTERNAL_SCHEMA.DOCTOR_INFO;
+    const K = Config.SETTING_KEYS;
+    const fallbackUrl = UtilText.cleanText(cfg[K.URL_DOCTOR_INFO]) || Config.DEFAULT_URLS.DOCTOR_INFO;
+    const kantoUrl = UtilText.cleanText(cfg[K.URL_DOCTOR_INFO_KANTO]) || fallbackUrl;
+    const kansaiUrl = UtilText.cleanText(cfg[K.URL_DOCTOR_INFO_KANSAI]) || fallbackUrl;
+    const sameSource = UtilText.parseSpreadsheetUrl(kantoUrl).spreadsheetId === UtilText.parseSpreadsheetUrl(kansaiUrl).spreadsheetId;
 
+    return {
+      defaultUrl: fallbackUrl,
+      kantoUrl,
+      kansaiUrl,
+      sameSource
+    };
+  }
+
+  function loadRecordsFromSingleUrl(url, period, allowedAreaLabel) {
+    const schema = Config.EXTERNAL_SCHEMA.DOCTOR_INFO;
     const records = [];
     const warnings = [];
+    const prefix = allowedAreaLabel ? `[${allowedAreaLabel}] ` : '';
 
     [
       { kind: 'DOCTOR_FULLTIME', label: '常勤' },
@@ -23,7 +37,7 @@ const RepoDoctor = (() => {
     ].forEach(({ kind, label }) => {
       const res = SheetResolver.resolvePeriodMaster(url, kind, period.fiscalYear, period.term, schema);
       if (!res.ok) {
-        warnings.push(`${label}: ${res.reason}`);
+        warnings.push(`${prefix}${label}: ${res.reason}`);
         return;
       }
       const vals = res.sheet.getDataRange().getDisplayValues();
@@ -54,9 +68,10 @@ const RepoDoctor = (() => {
         const yearEndRule = yearEndIdx >= 0 ? UtilText.cleanText(row[yearEndIdx]) : '';
 
         records.push({
-          sourceSheet: res.sheetName,
+          sourceSheet: allowedAreaLabel ? `${res.sheetName}(${allowedAreaLabel})` : res.sheetName,
           rowNumber: r + 1,
           empType: label,
+          allowedArea: allowedAreaLabel || '',
           licenseNo,
           name: name || `(氏名空欄:${r + 1}行目)`,
           dept,
@@ -73,7 +88,40 @@ const RepoDoctor = (() => {
     return { records, warnings };
   }
 
-  /** 医師マスタを読み込み、医籍番号をキーとする辞書を返す（医籍番号空欄のダミー行は自動除外） */
+  /**
+   * 対象年度の「常勤◯年度」「定期非常勤◯年度」シートから医師シフト元データを取得する
+   * ・optionsOpt.scopeArea ('関東' | '関西') 指定時はそのエリアのURLのみを読む
+   * ・全体取得時、関東と関西で異なるURLが登録されていれば両方から読み込み allowedArea で拠点エリア別に安全に分離適用する
+   */
+  function loadDoctorShiftRecords(period, ssOpt, optionsOpt) {
+    const opts = optionsOpt || {};
+    const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
+    const urls = getDoctorInfoUrlsByArea(ss);
+
+    if (opts.overrideUrl) {
+      const targetArea = (opts.scopeArea === '関東' || opts.scopeArea === '関西') ? opts.scopeArea : '';
+      return loadRecordsFromSingleUrl(opts.overrideUrl, period, targetArea);
+    }
+
+    if (opts.scopeArea === '関西') {
+      return loadRecordsFromSingleUrl(urls.kansaiUrl, period, '関西');
+    }
+    if (opts.scopeArea === '関東') {
+      return loadRecordsFromSingleUrl(urls.kantoUrl, period, '関東');
+    }
+
+    if (urls.sameSource) {
+      return loadRecordsFromSingleUrl(urls.kantoUrl, period, '');
+    }
+
+    const kantoRes = loadRecordsFromSingleUrl(urls.kantoUrl, period, '関東');
+    const kansaiRes = loadRecordsFromSingleUrl(urls.kansaiUrl, period, '関西');
+    return {
+      records: kantoRes.records.concat(kansaiRes.records),
+      warnings: kantoRes.warnings.concat(kansaiRes.warnings)
+    };
+  }
+
   function loadDoctorMasterMap(ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
     const cfg = RepoSheetInit.readSettingsMap(ss);
@@ -111,9 +159,6 @@ const RepoDoctor = (() => {
     return { map, sheet: res.sheet, colMap: col };
   }
 
-  /**
-   * 招待医師シートに入力された医籍番号をもとに、医師マスタから氏名・メールアドレス（未入力なら診療科も）を一括補完する
-   */
   function enrichInvitedDoctorsFromMaster(ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
     const invSh = ss.getSheetByName(Config.SHEETS.INVITED);
@@ -153,9 +198,6 @@ const RepoDoctor = (() => {
     return { total: newRows.filter(r => r[0]).length, updated, notFound };
   }
 
-  /**
-   * 医師本人による画面からのメールアドレス変更時、招待医師シートと医師マスタの双方を同時更新する
-   */
   function updateDoctorEmailBoth(licenseNo, newEmail, ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
     const cleanLic = UtilText.cleanText(licenseNo);
@@ -193,6 +235,7 @@ const RepoDoctor = (() => {
   }
 
   return Object.freeze({
+    getDoctorInfoUrlsByArea,
     loadDoctorShiftRecords,
     loadDoctorMasterMap,
     enrichInvitedDoctorsFromMaster,

@@ -20,7 +20,12 @@
   <?!= includeHtml('web_css_finder_tabs') ?>
   <?!= includeHtml('web_css_finder_and_cal') ?>
   <?!= includeHtml('web_css_slot_cards') ?>
+  <?!= includeHtml('web_css_weekly_cards') ?>
   <?!= includeHtml('web_css_cards_and_cart') ?>
+  <?!= includeHtml('web_css_confirm_layout') ?>
+  <?!= includeHtml('web_css_confirm') ?>
+  <?!= includeHtml('web_css_overtime_consent_frame') ?>
+  <?!= includeHtml('web_css_overtime_consent') ?>
   <?!= includeHtml('web_css_responsive') ?>
 </head>
 <body>
@@ -29,6 +34,7 @@
   <header class="app-header">
     <div class="header-inner">
       <div class="brand-area" onclick="App.goHome()">
+        <span id="headerEditionLogoSlot"></span>
         <img id="corporateLogoImg" class="corporate-logo" alt="キャップスクリニック ロゴ" style="display:none;">
         <div>
           <div class="brand-kicker">キャップスクリニック先行応募メニュー</div>
@@ -106,32 +112,19 @@
 
       ['corporateLogoImg', 'authCardLogoImg'].forEach(id => {
         const img = document.getElementById(id);
-        if (!img) return;
-        if (!driveLogo) {
-          img.removeAttribute('src');
+        if (img) {
+          img.alt = alt;
           img.style.display = 'none';
-          return;
         }
-        img.onerror = function() {
-          img.removeAttribute('src');
-          img.style.display = 'none';
-        };
-        img.onload = function() {
-          if (img.naturalWidth > 0) {
-            img.style.display = 'block';
-          } else {
-            img.removeAttribute('src');
-            img.style.display = 'none';
-          }
-        };
-        img.alt = alt;
-        img.src = driveLogo;
       });
     })();
   </script>
   <?!= includeHtml('web_js_api') ?>
+  <?!= includeHtml('web_brand_edition_logo') ?>
   <?!= includeHtml('web_js_loading_circle') ?>
   <?!= includeHtml('web_js_auth') ?>
+  <?!= includeHtml('web_js_overtime_policy') ?>
+  <?!= includeHtml('web_js_overtime_consent_modal') ?>
   <?!= includeHtml('web_js_search_calendar') ?>
   <?!= includeHtml('web_js_search_location_data') ?>
   <?!= includeHtml('web_js_search_location') ?>
@@ -149,10 +142,19 @@
   <?!= includeHtml('web_js_search_role_ui') ?>
   <?!= includeHtml('web_js_search_filter') ?>
   <?!= includeHtml('web_js_search_tabs') ?>
+  <?!= includeHtml('web_js_search_weekly_warn') ?>
+  <?!= includeHtml('web_js_search_weekly_state') ?>
+  <?!= includeHtml('web_js_search_weekly_cards') ?>
   <?!= includeHtml('web_js_search_cards') ?>
+  <?!= includeHtml('web_js_cart_guard') ?>
+  <?!= includeHtml('web_js_cart_projection') ?>
   <?!= includeHtml('web_js_cart_state') ?>
+  <?!= includeHtml('web_js_cart_draft_sync') ?>
   <?!= includeHtml('web_js_cart_render') ?>
   <?!= includeHtml('web_js_cart') ?>
+  <?!= includeHtml('web_js_confirm_state') ?>
+  <?!= includeHtml('web_js_confirm_render_summary') ?>
+  <?!= includeHtml('web_js_confirm_render') ?>
   <?!= includeHtml('web_js_confirm') ?>
   <?!= includeHtml('web_js_mypage') ?>
   <?!= includeHtml('web_js_withdraw') ?>

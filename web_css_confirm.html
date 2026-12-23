@@ -1,0 +1,209 @@
+<style>
+  /* 月間サマリカード：白背景固定＋左アクセントバーでコントラスト確保 */
+  .cf-summary-card {
+    padding: 16px 18px;
+    border-radius: 12px;
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-left: 5px solid #0D9488;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+  }
+  .cf-summary-card.st-ex {
+    border-color: #C7D2FE;
+    border-left-color: #4F46E5;
+  }
+  .cf-summary-card.st-lock {
+    border-color: #CBD5E1;
+    border-left-color: #64748B;
+  }
+  .cf-summary-card.st-ng {
+    border-color: #FECDD3;
+    border-left-color: #E11D48;
+  }
+  .cf-summary-card.is-fulltime {
+    border-color: #BFDBFE;
+    border-left-color: #2563EB;
+  }
+
+  .cf-summary-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .cf-summary-title {
+    font-size: 15px;
+    font-weight: 800;
+    color: #0F172A;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .cf-wage-pill {
+    padding: 4px 11px;
+    border-radius: 8px;
+    background: #F8FAFC;
+    border: 1px solid #CBD5E1;
+    font-size: 13px;
+    font-weight: 800;
+    color: #0F2942;
+  }
+  .cf-summary-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    font-size: 12.5px;
+    color: #334155;
+    margin-bottom: 10px;
+  }
+  .cf-meter-track {
+    height: 8px;
+    border-radius: 999px;
+    background: #E2E8F0;
+    overflow: hidden;
+  }
+  .cf-meter-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: #0D9488;
+    transition: width 0.25s ease;
+  }
+  .cf-meter-fill.st-ex {
+    background: #4F46E5;
+  }
+  .cf-meter-fill.st-lock {
+    background: #475569;
+  }
+  .cf-meter-fill.st-ng {
+    background: #E11D48;
+  }
+
+  .cf-status-strip {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid #F1F5F9;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .cf-pill-ng {
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: #E11D48;
+    color: #FFFFFF;
+    font-size: 11px;
+    font-weight: 800;
+  }
+  .cf-pill-ex {
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: #EEF2FF;
+    border: 1px solid #818CF8;
+    color: #3730A3;
+    font-size: 11px;
+    font-weight: 800;
+  }
+  .cf-pill-lock {
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: #F1F5F9;
+    border: 1px solid #94A3B8;
+    color: #334155;
+    font-size: 11px;
+    font-weight: 800;
+  }
+  .cf-pill-ok {
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: #CCFBF1;
+    color: #0F766E;
+    font-size: 11px;
+    font-weight: 800;
+  }
+  .cf-action-ex-btn {
+    cursor: pointer;
+    padding: 6px 13px;
+    border-radius: 7px;
+    border: 1.5px solid #4F46E5;
+    background: #EEF2FF;
+    color: #3730A3;
+    font-size: 12px;
+    font-weight: 800;
+  }
+  .cf-action-ex-btn:hover {
+    background: #E0E7FF;
+  }
+
+  /* 選択中の希望枠明細リスト：超過行だけローズレッドで明確化 */
+  .cf-item-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 15px;
+    margin-bottom: 8px;
+    border-radius: 10px;
+    cursor: pointer;
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-left: 4px solid #0D9488;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  }
+  .cf-item-row.is-ex-row {
+    border-left-color: #4F46E5;
+  }
+  .cf-item-row.is-over {
+    background: #FFF8F9;
+    border-color: #FECDD3;
+    border-left-color: #E11D48;
+  }
+  .cf-item-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .cf-item-chk {
+    width: 17px;
+    height: 17px;
+    accent-color: #0F2942;
+    cursor: pointer;
+  }
+  .cf-item-wage {
+    font-size: 12px;
+    color: #0369A1;
+    font-weight: 600;
+    margin-top: 2px;
+  }
+  .cf-row-tag-ok {
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: #F0FDFA;
+    border: 1px solid #99F6E4;
+    color: #0F766E;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .cf-row-tag-ex {
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: #EEF2FF;
+    border: 1px solid #C7D2FE;
+    color: #3730A3;
+    font-size: 11px;
+    font-weight: 800;
+  }
+  .cf-row-tag-over {
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: #FFE4E6;
+    border: 1px solid #FDA4AF;
+    color: #BE123C;
+    font-size: 11px;
+    font-weight: 800;
+  }
+</style>

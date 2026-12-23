@@ -1,135 +1,156 @@
 <section id="panel-slots" style="display:none;">
-  <div class="card" style="border-color:#0284C7;background:#F8FAFC;">
-    <div class="toolbar" style="margin-bottom:8px;">
+  <div class="card" style="border-left:5px solid #0284C7;">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
       <div>
-        <strong class="card-title">① 参照データ・対象期間の確認</strong>
-        <span id="slotsResolvedSheetsLabel" style="margin-left:10px;font-size:11.5px;color:#0369A1;font-weight:700;"></span>
+        <strong class="card-title" style="font-size:14.5px;">STEP 1. 空き枠の算出元データ・対象期・エリアを選択</strong>
+        <div style="font-size:11.5px;color:#475569;margin-top:2px;">エリアごとに参照シート（例：関西＝移行シート、関東＝本番医師情報）を独立して保持できます。</div>
       </div>
-      <div class="btn-group">
-        <button type="button" class="btn btn-xs" onclick="AdminSlotsConfig.applyPresetDoctorUrl('migration2027')">2027移行シートURLをセット</button>
-        <button type="button" class="btn btn-xs" onclick="AdminSlotsConfig.applyPresetDoctorUrl('default')">本番医師情報URLをセット</button>
-      </div>
+      <span id="slotsCurrentConfigBadge" style="font-size:11.5px;font-weight:800;background:#E0F2FE;color:#0369A1;padding:4px 10px;border-radius:999px;">設定読込中...</span>
     </div>
 
-    <div class="filter-bar" style="background:#FFFFFF;margin-bottom:6px;">
-      <label class="lbl-bold" for="slotsTargetYearInp">対象年度：</label>
-      <input id="slotsTargetYearInp" type="text" style="width:74px;" placeholder="2027">
-      <label class="lbl-bold" for="slotsTargetTermSel">対象期：</label>
-      <select id="slotsTargetTermSel">
-        <option value="上期">上期（4〜9月）</option>
-        <option value="下期">下期（10〜3月）</option>
-        <option value="自動">自動判定</option>
-      </select>
-      <label class="lbl-bold" for="slotsDoctorUrlInp">医師情報SS：</label>
-      <input id="slotsDoctorUrlInp" type="text" style="flex:1;min-width:260px;" placeholder="医師情報または移行スプレッドシートURL">
-      <button type="button" class="btn btn-shift" onclick="AdminSlotsConfig.saveSourceSettingsAndReload()">参照設定を適用して再計算</button>
-    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;padding:12px;">
+      <div>
+        <label class="lbl-bold" for="slotsCalcScopeSel" style="display:block;margin-bottom:4px;">① 算出・編集するエリア</label>
+        <select id="slotsCalcScopeSel" style="width:100%;font-weight:700;" onchange="AdminSlotsConfig.onCalcScopeChanged(this.value)">
+          <option value="すべて">すべて（関東 ＋ 関西）</option>
+          <option value="関東">関東エリアのみ</option>
+          <option value="関西">関西エリアのみ</option>
+        </select>
+      </div>
 
-    <div id="slotsParseStatusBox" style="font-size:11.5px;color:#115E59;font-weight:700;"></div>
-  </div>
+      <div>
+        <label class="lbl-bold" for="slotsSourceModeSel" style="display:block;margin-bottom:4px;">② このエリアの参照データソース</label>
+        <select id="slotsSourceModeSel" style="width:100%;font-weight:700;" onchange="AdminSlotsConfig.onSourceModeChanged(this.value)">
+          <option value="production">本番：医師情報スプレッドシート</option>
+          <option value="migration">移行用：調整・移行スプレッドシート</option>
+          <option value="custom">その他（URLを直接指定）</option>
+        </select>
+      </div>
 
-  <div class="card">
-    <div class="toolbar" style="border-bottom:1.5px solid #CBD5E1;padding-bottom:10px;margin-bottom:10px;">
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-        <strong class="card-title">② 公開エリア設定 ＆ 避ける枠（先抑え・非公開）の選択</strong>
-        <div style="display:inline-flex;align-items:center;gap:6px;background:#FFF1F2;border:1.5px solid #FDA4AF;padding:4px 10px;border-radius:7px;">
-          <label for="slotsPublishScopeSel" class="lbl-bold" style="color:#9F1239;">応募画面の公開範囲：</label>
-          <select id="slotsPublishScopeSel" style="font-weight:800;border-color:#FB7185;color:#9F1239;" onchange="AdminSlotsConfig.onPublishScopeSelectChanged(this.value)">
-            <option value="関西">関西のみ公開（関西プレリリース）</option>
-            <option value="関東">関東のみ公開</option>
-            <option value="すべて">すべて公開（関東＋関西）</option>
+      <div>
+        <label class="lbl-bold" for="slotsTargetYearSel" style="display:block;margin-bottom:4px;">③ 対象年度・期</label>
+        <div style="display:flex;gap:6px;">
+          <select id="slotsTargetYearSel" style="flex:1;font-weight:700;">
+            <option value="">自動判定（次期）</option>
+            <option value="2026">2026年度</option>
+            <option value="2027">2027年度</option>
+            <option value="2028">2028年度</option>
+          </select>
+          <select id="slotsTargetTermSel" style="flex:1;font-weight:700;">
+            <option value="自動">期：自動判定</option>
+            <option value="上期">上期（4〜9月）</option>
+            <option value="下期">下期（10〜3月）</option>
           </select>
         </div>
       </div>
 
-      <div class="btn-group">
-        <button type="button" class="btn" onclick="AdminSlotsConfig.reloadPreview()">↻ 最新シフトで再計算</button>
-        <button type="button" class="btn btn-shift" onclick="AdminSlotsConfig.openCopyTextModal()">📋 公開枠テキスト出力</button>
-        <button type="button" class="btn btn-confirm" onclick="AdminSlotsConfig.saveAndPublish()">💾 除外設定・公開範囲を保存して反映</button>
+      <div style="display:flex;align-items:flex-end;">
+        <button type="button" class="btn btn-confirm" style="width:100%;justify-content:center;padding:8px 14px;font-size:13px;" onclick="AdminSlotsConfig.runPreviewCalculation()">
+          🔍 この条件で空き枠を計算・表示
+        </button>
       </div>
     </div>
 
-    <div class="toolbar" style="margin-bottom:8px;">
-      <div class="btn-group">
-        <span class="lbl-bold">編集・シート出力対象スコープ：</span>
-        <button type="button" id="slotScopeBtn-関西" class="btn btn-confirm btn-xs" onclick="AdminSlotsConfig.switchPreviewScope('関西')">関西（10拠点）</button>
-        <button type="button" id="slotScopeBtn-関東" class="btn btn-xs" onclick="AdminSlotsConfig.switchPreviewScope('関東')">関東</button>
-        <button type="button" id="slotScopeBtn-すべて" class="btn btn-xs" onclick="AdminSlotsConfig.switchPreviewScope('すべて')">すべて</button>
+    <div id="slotsSourceUrlRow" style="display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap;">
+      <span style="font-size:11.5px;font-weight:700;color:#475569;">選択エリアの参照URL：</span>
+      <input id="slotsDoctorUrlInp" type="text" style="flex:1;min-width:260px;font-size:11.5px;background:#F1F5F9;" readonly>
+      <span id="slotsResolvedSheetsLabel" style="font-size:11.5px;color:#0369A1;font-weight:700;"></span>
+    </div>
+    <div id="slotsParseStatusBox" style="margin-top:6px;font-size:11.5px;font-weight:700;"></div>
+  </div>
+
+  <div id="slotsResultWorkspace" style="display:none;">
+    <div class="card" style="border-left:5px solid #0F766E;">
+      <div class="toolbar" style="margin-bottom:8px;">
+        <div>
+          <strong class="card-title" style="font-size:14.5px;">STEP 2. 公開から外す枠（先抑え・調整中）にチェック</strong>
+          <div style="font-size:11.5px;color:#475569;margin-top:2px;">チェックを入れた枠は応募画面および募集枠一覧シートに出力されません。特定日のみ外す場合は「日数」ボタンを押して日付をクリックしてください。</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div id="slotsSummaryStats" style="font-size:12.5px;font-weight:800;background:#F8FAFC;border:1px solid #CBD5E1;padding:5px 12px;border-radius:6px;"></div>
+          <button type="button" class="btn btn-shift" onclick="AdminSlotsConfig.openCopyTextModal()">📋 公開枠一覧テキストをコピー</button>
+        </div>
       </div>
-      <div id="slotsSummaryStats" style="font-size:12px;font-weight:800;color:#0F172A;"></div>
-    </div>
 
-    <div class="filter-bar">
-      <label class="lbl-bold" for="slotsBaseFilterSel">拠点：</label>
-      <select id="slotsBaseFilterSel" onchange="AdminSlotsConfig.renderTable()">
-        <option value="">すべての拠点</option>
-      </select>
-
-      <label class="lbl-bold" for="slotsCategoryFilterSel">枠区分：</label>
-      <select id="slotsCategoryFilterSel" onchange="AdminSlotsConfig.renderTable()">
-        <option value="REGULAR_ALL">定常枠＋期間限定枠（祝日のみ枠を除く）</option>
-        <option value="ALL">すべて表示（祝日のみ枠も含む）</option>
-        <option value="WEEKLY_ONLY">毎週枠のみ</option>
-        <option value="NTH_ONLY">第N週（隔週・一部週）のみ</option>
-        <option value="PARTIAL_ONLY">期間限定（4月のみ等）</option>
-        <option value="HOLIDAY_ONLY">祝日・年末年始のみの空き枠</option>
-        <option value="EXCLUDED_ONLY">🚫 除外（非公開）チェック中のみ</option>
-      </select>
-
-      <input id="slotsKeywordInp" type="text" placeholder="曜日・時間帯・メモで検索..." oninput="AdminSlotsConfig.renderTable()" style="min-width:170px;">
-      <button type="button" class="btn btn-xs" style="margin-left:auto;" onclick="AdminSlotsConfig.toggleManualAddBox()">＋ 個別条件を手動追加</button>
-    </div>
-
-    <div id="slotsManualAddBox" style="display:none;background:#FFFBEB;border:1px solid #F59E0B;border-radius:6px;padding:8px 10px;margin-bottom:10px;">
-      <div style="font-weight:800;font-size:12px;color:#92400E;margin-bottom:6px;">手動で除外枠を追加（特定日または曜日・時間帯を指定して非公開化）</div>
-      <div class="btn-group">
-        <select id="manualExclBaseSel"></select>
-        <select id="manualExclTypeSel" onchange="AdminSlotsConfig.syncManualTypeInputs()">
-          <option value="DATE">特定日付を除外</option>
-          <option value="PATTERN">毎週の曜日を除外</option>
+      <div class="filter-bar">
+        <label class="lbl-bold" for="slotsBaseFilterSel">拠点絞込：</label>
+        <select id="slotsBaseFilterSel" onchange="AdminSlotsConfig.renderTable()">
+          <option value="">すべての拠点</option>
         </select>
-        <input id="manualExclDateInp" type="date" style="border:1px solid #94A3B8;border-radius:5px;padding:4px 6px;font-size:12px;">
-        <select id="manualExclDowSel" style="display:none;">
-          <option value="1">毎週月曜</option>
-          <option value="2">毎週火曜</option>
-          <option value="3">毎週水曜</option>
-          <option value="4">毎週木曜</option>
-          <option value="5">毎週金曜</option>
-          <option value="6">毎週土曜</option>
-          <option value="0">毎週日曜</option>
+
+        <label class="lbl-bold" for="slotsCategoryFilterSel">表示区分：</label>
+        <select id="slotsCategoryFilterSel" onchange="AdminSlotsConfig.renderTable()">
+          <option value="REGULAR_ALL">毎週枠 ＋ 第N週・期間限定枠（標準）</option>
+          <option value="WEEKLY_ONLY">毎週枠のみ</option>
+          <option value="NTH_ONLY">第N週（隔週・一部週）のみ</option>
+          <option value="ALL">祝日・年末年始のみの単発空きも含めてすべて表示</option>
+          <option value="EXCLUDED_ONLY">🚫 非公開（除外チェック済）のみ表示</option>
         </select>
-        <input id="manualExclStartInp" type="number" min="9" max="20" value="9" style="width:58px;border:1px solid #94A3B8;border-radius:5px;padding:4px 6px;">
-        <span>時 〜</span>
-        <input id="manualExclEndInp" type="number" min="10" max="21" value="13" style="width:58px;border:1px solid #94A3B8;border-radius:5px;padding:4px 6px;">
-        <span>時</span>
-        <input id="manualExclMemoInp" type="text" placeholder="除外メモ（例：先抑え）" style="width:170px;">
-        <button type="button" class="btn btn-confirm btn-xs" onclick="AdminSlotsConfig.addManualRule()">リストに追加</button>
+
+        <input id="slotsKeywordInp" type="text" placeholder="拠点・曜日・メモで検索..." oninput="AdminSlotsConfig.renderTable()" style="min-width:170px;">
+        <button type="button" class="btn btn-xs" style="margin-left:auto;" onclick="AdminSlotsConfig.toggleManualAddBox()">＋ リスト外の特定日・時間を手動除外</button>
+      </div>
+
+      <div id="slotsManualAddBox" style="display:none;background:#FFFBEB;border:1px solid #F59E0B;border-radius:6px;padding:8px 10px;margin-bottom:10px;">
+        <div style="font-weight:800;font-size:12px;color:#92400E;margin-bottom:6px;">個別の日付・曜日を指定して除外追加</div>
+        <div class="btn-group">
+          <select id="manualExclBaseSel"></select>
+          <select id="manualExclTypeSel" onchange="AdminSlotsConfig.syncManualTypeInputs()">
+            <option value="DATE">特定日付を除外</option>
+            <option value="PATTERN">毎週の曜日を除外</option>
+          </select>
+          <input id="manualExclDateInp" type="date" style="border:1px solid #94A3B8;border-radius:5px;padding:4px 6px;font-size:12px;">
+          <select id="manualExclDowSel" style="display:none;">
+            <option value="1">毎週月曜</option><option value="2">毎週火曜</option><option value="3">毎週水曜</option>
+            <option value="4">毎週木曜</option><option value="5">毎週金曜</option><option value="6">毎週土曜</option><option value="0">毎週日曜</option>
+          </select>
+          <input id="manualExclStartInp" type="number" min="9" max="20" value="9" style="width:58px;border:1px solid #94A3B8;border-radius:5px;padding:4px 6px;">
+          <span>時〜</span>
+          <input id="manualExclEndInp" type="number" min="10" max="21" value="13" style="width:58px;border:1px solid #94A3B8;border-radius:5px;padding:4px 6px;">
+          <span>時</span>
+          <input id="manualExclMemoInp" type="text" placeholder="理由・先抑え医師名" style="width:170px;">
+          <button type="button" class="btn btn-confirm btn-xs" onclick="AdminSlotsConfig.addManualRule()">追加</button>
+        </div>
+      </div>
+
+      <div class="grid-scroll" style="max-height:540px;overflow-y:auto;">
+        <table class="shift-grid-tbl">
+          <thead style="position:sticky;top:0;z-index:5;">
+            <tr>
+              <th style="width:130px;">拠点</th>
+              <th style="width:125px;text-align:center;">公開／除外チェック</th>
+              <th style="width:90px;">枠種別</th>
+              <th style="width:175px;">曜日・週条件</th>
+              <th style="width:125px;">募集時間帯</th>
+              <th style="width:140px;">該当日数（個別日除外）</th>
+              <th>除外メモ（先抑え医師名など）</th>
+            </tr>
+          </thead>
+          <tbody id="slotsPatternsTableBody"></tbody>
+        </table>
+      </div>
+
+      <div id="slotsExtraRulesBox" style="margin-top:10px;"></div>
+    </div>
+
+    <div class="card" style="border-left:5px solid #BE123C;background:#FFF9FA;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+          <strong class="card-title" style="font-size:14.5px;color:#881337;">STEP 3. 医師応募画面への公開範囲を指定して反映</strong>
+          <select id="slotsPublishScopeSel" style="font-weight:800;font-size:13px;padding:7px 12px;border:2px solid #BE123C;color:#881337;background:#FFFFFF;" onchange="AdminSlotsConfig.onPublishScopeSelectChanged(this.value)">
+            <option value="すべて">全国公開（関東 ＋ 関西）</option>
+            <option value="関西">関西エリアのみ先行公開（プレリリース）</option>
+            <option value="関東">関東エリアのみ公開</option>
+          </select>
+        </div>
+
+        <button type="button" class="btn btn-confirm" style="padding:9px 20px;font-size:13.5px;" onclick="AdminSlotsConfig.saveAndPublish()">
+          💾 この内容で募集枠一覧シート＆応募画面へ反映する
+        </button>
+      </div>
+      <div style="font-size:11.5px;color:#475569;margin-top:6px;">
+        ※関東と関西で異なる参照シートを指定した場合もそれぞれのソースが独立保護され、後から別エリアを公開すると<strong>既存の確定枠・応募枠・他エリア設定を壊さず純粋に公開枠へ追加</strong>されます。
       </div>
     </div>
-
-    <div class="mail-lock-note" style="margin-bottom:10px;">
-      💡 <strong>使い方：</strong>先抑えや調整中で公開したくない枠の <strong>「避ける（非公開）」にチェック</strong> を入れ、「💾 除外設定・公開範囲を保存して反映」を押してください。特定の日付だけ外したい場合は「📅 日付展開」から日付チップをクリックして個別除外できます。既に確定済みの枠は再生成しても自動保護されます。
-    </div>
-
-    <div class="grid-scroll">
-      <table class="shift-grid-tbl">
-        <thead>
-          <tr>
-            <th style="width:115px;text-align:center;">避ける（非公開）</th>
-            <th style="width:135px;">拠点</th>
-            <th style="width:95px;">枠区分</th>
-            <th style="width:175px;">曜日・週条件</th>
-            <th style="width:130px;">時間帯</th>
-            <th style="width:155px;">対象日数・個別日除外</th>
-            <th>除外メモ（先抑え医師名・理由など）</th>
-          </tr>
-        </thead>
-        <tbody id="slotsPatternsTableBody">
-          <tr><td colspan="7" style="padding:18px;text-align:center;color:#64748B;font-weight:700;">タブを開くと移行シートから空き枠を読み込みます...</td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <div id="slotsExtraRulesBox" style="margin-top:12px;"></div>
   </div>
 </section>

@@ -1,8 +1,16 @@
 /**
- * 役割: 管理者ワークベンチの別URL（Webアプリ全画面）配信・専用キー認証・ダッシュボード補助
+ * 役割: 管理者ワークベンチの別タブ（Webアプリ全画面）URL生成（無効な旧デプロイID除外・正規パス変換対応）・専用キー認証・ダッシュボード補助
+ * 依存: 00_Config.gs, 10_Repo_SheetInit.gs, 10_Repo_Entry.gs, 30_Svc_Slots.gs
  */
 const AdminWeb = (() => {
   const PROP_KEY = 'CAPS_ADMIN_WEB_KEY_V1';
+  const PROP_CUSTOM_EXEC_URL = 'CAPS_ADMIN_EXEC_URL_V1';
+
+  // GASが誤返却するアーカイブ済み旧デプロイIDと、動作確認済みの最新ヘッドURL
+  const DEAD_DEPLOY_IDS = [
+    'AKfycbzmikrnvhEQJBUrnA8VKaEwW0ULOY6n1LkisFr58B90JfNidjk'
+  ];
+  const VERIFIED_DEV_URL = 'https://script.google.com/a/macros/mnys.jp/s/AKfycbzPXOzCe89MpVoP6Lb7MDwSwsql4LjK3shiCs4wfRY/dev';
 
   function getOrCreateKey() {
     const props = PropertiesService.getScriptProperties();
@@ -21,10 +29,74 @@ const AdminWeb = (() => {
     return key;
   }
 
+  function normalizeGasWebAppUrl(rawUrl) {
+    let u = String(rawUrl || '').trim();
+    if (!u) return '';
+    u = u.split('?')[0].trim();
+    u = u.replace(
+      /^https:\/\/script\.google\.com\/a\/([^\/]+)\/macros\/s\//i,
+      'https://script.google.com/a/macros/$1/s/'
+    );
+    return u;
+  }
+
+  function isDeadDeployUrl(url) {
+    const s = String(url || '');
+    return DEAD_DEPLOY_IDS.some(id => s.indexOf(id) !== -1);
+  }
+
+  function getSavedExecUrl() {
+    const raw = String(PropertiesService.getScriptProperties().getProperty(PROP_CUSTOM_EXEC_URL) || '').trim();
+    const clean = normalizeGasWebAppUrl(raw);
+    if (isDeadDeployUrl(clean)) return '';
+    return clean;
+  }
+
+  function saveCustomExecUrl(rawUrl) {
+    const clean = normalizeGasWebAppUrl(rawUrl);
+    if (!clean) {
+      PropertiesService.getScriptProperties().deleteProperty(PROP_CUSTOM_EXEC_URL);
+      return { ok: true, url: getAdminUrl() };
+    }
+    if (!/^https:\/\/script\.google\.com\//.test(clean)) {
+      throw new Error('「https://script.google.com/.../exec」形式のWebアプリURLを入力してください。');
+    }
+    if (isDeadDeployUrl(clean)) {
+      throw new Error('このデプロイID（AKfycbzmikrn...）は無効化されているため使用できません。「デプロイ → 新しいデプロイ」で発行したURLを指定するか、空欄で保存してください。');
+    }
+    PropertiesService.getScriptProperties().setProperty(PROP_CUSTOM_EXEC_URL, clean);
+    return { ok: true, url: getAdminUrl() };
+  }
+
+  function resolveBaseWebAppUrl() {
+    const saved = getSavedExecUrl();
+    if (saved) return saved;
+
+    try {
+      const ss = SpreadsheetApp.getActiveSpreadsheet();
+      if (ss && typeof RepoSheetInit !== 'undefined') {
+        const cfg = RepoSheetInit.readSettingsMap(ss);
+        const fromSheet = normalizeGasWebAppUrl(cfg['URL_Webアプリ'] || cfg['WebアプリURL'] || '');
+        if (/^https:\/\/script\.google\.com\//.test(fromSheet) && !isDeadDeployUrl(fromSheet)) {
+          return fromSheet;
+        }
+      }
+    } catch (e) {}
+
+    try {
+      const autoUrl = normalizeGasWebAppUrl(ScriptApp.getService().getUrl() || '');
+      if (autoUrl && !isDeadDeployUrl(autoUrl)) {
+        return autoUrl;
+      }
+    } catch (e) {}
+
+    return VERIFIED_DEV_URL;
+  }
+
   function getAdminUrl() {
-    const baseUrl = ScriptApp.getService().getUrl() || '';
-    const key = getOrCreateKey();
+    const baseUrl = resolveBaseWebAppUrl();
     if (!baseUrl) return '';
+    const key = getOrCreateKey();
     const sep = baseUrl.indexOf('?') === -1 ? '?' : '&';
     return `${baseUrl}${sep}view=admin&k=${encodeURIComponent(key)}`;
   }
@@ -53,15 +125,12 @@ const AdminWeb = (() => {
 
   function getClientInit(mode) {
     return {
-      mode: mode || 'dialog',
+      mode: mode || 'webapp',
       adminKey: getOrCreateKey(),
       adminUrl: getAdminUrl()
     };
   }
 
-  /**
-   * 拠点アクセスシートの並び順と、年度別の招待案内人数（エリア別）を取得する
-   */
   function getDashboardMeta() {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const accessOrderMap = {};
@@ -137,7 +206,7 @@ const AdminWeb = (() => {
       </style></head><body>
       <div class="box">
         <h1>先行応募 管理者ワークベンチ</h1>
-        <p>スプレッドシートのメニュー「0. 🌐 管理者ワークベンチをWeb全画面で開く」から発行された専用URL、またはアクセスキーを入力してください。</p>
+        <p>スプレッドシートのメニュー「先行応募管理」から開くか、管理者アクセスキーを入力してください。</p>
         <input id="kInp" type="password" placeholder="管理者アクセスキーを入力" oninput="syncLink()">
         <a id="goBtn" class="btn disabled" target="_top" href="#">認証してワークベンチを開く</a>
       </div>
@@ -162,7 +231,7 @@ const AdminWeb = (() => {
     const suppliedKey = (e && e.parameter && e.parameter.k) ? String(e.parameter.k).trim() : '';
     const expectedKey = getOrCreateKey();
     if (suppliedKey !== expectedKey && !isAuthorizedSpreadsheetUser()) {
-      return buildKeyGateHtml(ScriptApp.getService().getUrl() || '');
+      return buildKeyGateHtml(resolveBaseWebAppUrl());
     }
 
     const tpl = HtmlService.createTemplateFromFile('dlg_admin');
@@ -175,33 +244,63 @@ const AdminWeb = (() => {
 
   function showUrlLauncherDialog() {
     const url = getAdminUrl();
-    const key = getOrCreateKey();
-    const msgHtml = url
-      ? `<div style="font-family:'Hiragino Kaku Gothic ProN',Meiryo,sans-serif;padding:6px 4px;font-size:13px;color:#1E293B;line-height:1.6;">
-          <p style="margin:0 0 12px;">以下のボタンから、<strong>ブラウザの別タブ（フル画面）</strong>で管理者ワークベンチを開けます。開いたURLはブックマークして直接アクセス可能です。</p>
-          <p style="margin:0 0 14px;">
-            <a href="${url}" target="_blank" rel="noopener"
-               style="display:inline-block;background:#0284C7;color:#FFFFFF;text-decoration:none;font-weight:700;padding:10px 18px;border-radius:8px;">
-              ↗ 管理者ワークベンチを別タブ（全画面）で開く
-            </a>
-          </p>
-          <div style="font-size:11.5px;color:#475569;margin-bottom:4px;font-weight:700;">管理者専用URL（外部共有厳禁）：</div>
-          <input type="text" readonly value="${url}" onclick="this.select()"
-                 style="width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #CBD5E1;border-radius:6px;font-size:11.5px;background:#F8FAFC;margin-bottom:8px;">
-          <div style="font-size:11px;color:#64748B;">※変更反映時はGASの「デプロイ → デプロイを管理 → 新バージョン」で更新してください。</div>
-        </div>`
-      : `<div style="font-family:Meiryo,sans-serif;padding:8px;font-size:13px;color:#991B1B;">
-          Webアプリの公開URLがまだ発行されていません。<br>GASエディタ右上の「デプロイ」→「新しいデプロイ」（種類：ウェブアプリ）を実行してから再度お試しください。<br><br>
-          管理者アクセスキー：<code>${key}</code>
-        </div>`;
+    const savedBase = getSavedExecUrl();
 
-    const out = HtmlService.createHtmlOutput(msgHtml).setWidth(520).setHeight(240);
-    SpreadsheetApp.getUi().showModalDialog(out, '🌐 管理者ワークベンチ（WebアプリURL）');
+    const html = `<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8">
+      <style>
+        body { font-family: 'Hiragino Kaku Gothic ProN', Meiryo, sans-serif; margin: 0; padding: 12px 14px; font-size: 12.5px; color: #1E293B; line-height: 1.55; }
+        .btn-main { display: inline-block; background: #0284C7; color: #FFFFFF; text-decoration: none; font-weight: 800; padding: 10px 20px; border-radius: 8px; font-size: 13.5px; }
+        .btn-save { background: #334155; color: #FFFFFF; border: none; font-weight: 700; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 11.5px; white-space: nowrap; }
+        .inp { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #CBD5E1; border-radius: 6px; font-size: 11.5px; background: #F8FAFC; }
+        .fix-box { margin-top: 14px; padding-top: 10px; border-top: 1px dashed #CBD5E1; }
+      </style></head><body>
+      <div style="margin-bottom:12px;">
+        <a id="openTabLink" href="${url}" target="_blank" rel="noopener" class="btn-main"
+           onclick="setTimeout(function(){google.script.host.close();}, 400)">↗ 管理者ワークベンチを別タブ（全画面）で開く</a>
+      </div>
+
+      <div style="font-size:11px;color:#475569;font-weight:700;margin-bottom:3px;">管理者専用URL（ブックマーク可）：</div>
+      <input id="curUrlInp" class="inp" type="text" readonly value="${url}" onclick="this.select()">
+
+      <div class="fix-box">
+        <div style="font-size:11px;color:#64748B;margin-bottom:5px;">※任意：シート編集権限のない担当者にも共有する場合のみ、「デプロイ → 新しいデプロイ」で発行した <code>.../exec</code> URLを保存してください（通常は空欄のままで上記URLから開けます）：</div>
+        <div style="display:flex;gap:6px;">
+          <input id="customExecInp" class="inp" style="background:#FFFFFF;" type="text" value="${savedBase}" placeholder="空欄のまま（自動解決）">
+          <button type="button" class="btn-save" onclick="saveExec()">保存</button>
+        </div>
+        <div id="saveMsg" style="font-size:11px;color:#0F766E;font-weight:700;margin-top:4px;"></div>
+      </div>
+
+      <script>
+        function saveExec() {
+          const val = document.getElementById('customExecInp').value.trim();
+          const msg = document.getElementById('saveMsg');
+          msg.style.color = '#475569';
+          msg.textContent = '保存中...';
+          google.script.run
+            .withSuccessHandler(res => {
+              document.getElementById('curUrlInp').value = res.url;
+              document.getElementById('openTabLink').href = res.url;
+              msg.style.color = '#0F766E';
+              msg.textContent = '✅ 更新しました。上の青いボタンから開けます。';
+            })
+            .withFailureHandler(err => {
+              msg.style.color = '#B91C1C';
+              msg.textContent = 'エラー: ' + (err.message || err);
+            })
+            .admin_saveCustomExecUrl(val);
+        }
+      </script></body></html>`;
+
+    const out = HtmlService.createHtmlOutput(html).setWidth(560).setHeight(250);
+    SpreadsheetApp.getUi().showModalDialog(out, '🌐 管理者ワークベンチ（Webアプリ全画面）');
   }
 
   return Object.freeze({
     getOrCreateKey,
     rotateKey,
+    normalizeGasWebAppUrl,
+    saveCustomExecUrl,
     getAdminUrl,
     assertAdminAccess,
     getClientInit,

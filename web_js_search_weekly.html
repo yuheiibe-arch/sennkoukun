@@ -53,7 +53,6 @@ const SearchWeekly = (() => {
   function selectAllWeeklyPeriodSlots(sfState) {
     if (!sfState || sfState.finderMode !== 'weekly') return 0;
 
-    // 選択中の曜日に物理的移動不可・重複日が含まれていれば専用モーダルでブロック案内
     if (typeof SearchWeeklyConflict !== 'undefined' && sfState.selectedDows && sfState.selectedDows.size > 0) {
       const allConflicts = [];
       Array.from(sfState.selectedDows).forEach(d => {
@@ -122,109 +121,16 @@ const SearchWeekly = (() => {
     if (typeof SearchWeeklyConflict !== 'undefined') {
       SearchWeeklyConflict.syncWeeklyDowChipsUI(sfState);
     }
-
-    const sideHostId = 'weeklySideBulkBox';
-    const floatHostId = 'weeklyStickyBulkBtn';
-    let sideBox = document.getElementById(sideHostId);
-    let floatBtn = document.getElementById(floatHostId);
-
-    const isWeeklyActive = Boolean(
-      sfState &&
-      sfState.finderMode === 'weekly' &&
-      App.state &&
-      App.state.step === 'search' &&
-      (sfState.selectedDows.size > 0 || sfState.selectedBaseKeys.size > 0 || sfState.selectedPrefs.size > 0)
-    );
-
-    if (!isWeeklyActive) {
-      if (sideBox) sideBox.remove();
-      if (floatBtn) floatBtn.remove();
-      return;
-    }
-
-    const summary = calcSelectedSummary();
-    const wageLabel = summary.hasWage ? `${App.fmtYen(summary.totalWage)}円` : '—';
-
-    const sideCard = document.querySelector('#step-search .side-cart-card');
-    if (sideCard) {
-      if (!sideBox) {
-        sideBox = document.createElement('div');
-        sideBox.id = sideHostId;
-        sideBox.style.cssText = 'margin:10px 0 12px;padding:10px 12px;border:1.5px solid #F43F5E;border-radius:10px;background:#FFF1F2;';
-        const cartItemsEl = document.getElementById('sideCartItems');
-        if (cartItemsEl && cartItemsEl.parentNode === sideCard) {
-          sideCard.insertBefore(sideBox, cartItemsEl);
-        } else {
-          sideCard.appendChild(sideBox);
-        }
-      }
-      sideBox.innerHTML = `
-        <div style="font-size:12px;font-weight:800;color:#9F1239;margin-bottom:6px;">毎週モード一括選択</div>
-        <div style="font-size:11.5px;color:#334155;margin-bottom:8px;line-height:1.45;">
-          選択中：<strong>${summary.workDays}日</strong>（${summary.slotCount}枠・${summary.totalHours}h）<br>
-          目安総額：<strong>${App.esc(wageLabel)}</strong>
-        </div>
-        <button type="button" class="btn-primary block-btn" onclick="SearchFilter.executeBulkWeeklySelect()">
-          対象期間をまとめて選択
-        </button>
-      `;
-    }
-
-    if (!floatBtn) {
-      floatBtn = document.createElement('button');
-      floatBtn.id = floatHostId;
-      floatBtn.type = 'button';
-      floatBtn.className = 'btn-primary';
-      floatBtn.style.cssText = 'position:fixed;right:20px;bottom:84px;z-index:9500;box-shadow:0 8px 24px rgba(15,23,42,0.22);border-radius:999px;padding:10px 16px;font-size:12.5px;font-weight:800;';
-      floatBtn.onclick = function() {
-        if (typeof SearchFilter !== 'undefined' && typeof SearchFilter.executeBulkWeeklySelect === 'function') {
-          SearchFilter.executeBulkWeeklySelect();
-        }
-      };
-      document.body.appendChild(floatBtn);
-    }
-    floatBtn.textContent = `対象期間をまとめて選択（${summary.workDays}日選択中）`;
+    // 拠点ごとの集約カード内で期間を選んで一括選択する方式に統一したため、古い浮遊ボタンがあれば除去
+    const oldSide = document.getElementById('weeklySideBulkBox');
+    const oldFloat = document.getElementById('weeklyStickyBulkBtn');
+    if (oldSide) oldSide.remove();
+    if (oldFloat) oldFloat.remove();
   }
 
   function renderBatchHeader(sfState) {
-    const bar = document.getElementById('weeklyActionBar');
     syncWeeklySideAndStickyUI(sfState);
-    if (!bar) return;
-
-    const showBar = Boolean(
-      sfState &&
-      sfState.finderMode === 'weekly' &&
-      (sfState.selectedDows.size > 0 || sfState.selectedBaseKeys.size > 0 || sfState.selectedPrefs.size > 0)
-    );
-
-    if (!showBar) {
-      bar.style.display = 'none';
-      bar.innerHTML = '';
-      return;
-    }
-
-    const summary = calcSelectedSummary();
-    const wageLabel = summary.hasWage ? `${App.fmtYen(summary.totalWage)}円` : '—';
-    const datesPreview = summary.uniqueDays.length > 0
-      ? `選択日程：${summary.uniqueDays.map(d => d.slice(5)).join('、')}`
-      : '選択日程：なし';
-
-    bar.style.display = 'block';
-    bar.innerHTML = `
-      <div class="weekly-batch-card">
-        <div class="weekly-batch-top">
-          <strong>毎週モード一括選択</strong>
-          <button type="button" class="btn-primary sm-btn" onclick="SearchFilter.executeBulkWeeklySelect()">
-            対象期間をまとめて選択
-          </button>
-        </div>
-        <div class="weekly-batch-meta">
-          選択中：<strong>${summary.workDays}日</strong>（${summary.slotCount}枠・${summary.totalHours}時間）
-          目安総額：<strong>${App.esc(wageLabel)}</strong>
-          <span>${App.esc(datesPreview)}</span>
-        </div>
-      </div>
-    `;
+    return '';
   }
 
   return {

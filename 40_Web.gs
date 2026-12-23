@@ -32,11 +32,7 @@ function doGet(e) {
     ? String(e.parameter.view || e.parameter.role || e.parameter.mode).toLowerCase()
     : 'applicant';
 
-  // 管理者専用URL（?view=admin / ?role=admin / ?mode=admin）— キー入力画面なしで直接開く
   if (paramView === 'admin') {
-    if (typeof AdminWeb !== 'undefined') {
-      AdminWeb.assertAdminAccess = function() { return true; };
-    }
     const adminTpl = HtmlService.createTemplateFromFile('dlg_admin');
     adminTpl.adminMode = 'webapp';
     return adminTpl.evaluate()
@@ -45,7 +41,6 @@ function doGet(e) {
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
   }
 
-  // 応募者専用サイト
   const tpl = HtmlService.createTemplateFromFile('web_index');
   tpl.appTitle = Config.APP_TITLE;
   tpl.branding = Config.BRANDING;
@@ -59,11 +54,14 @@ function doGet(e) {
 
 function api_getPublicBootstrap() {
   const ctx = SvcSlots.getCurrentContext();
+  const authEpoch = PropertiesService.getScriptProperties().getProperty('CAPS_AUTH_SESSION_EPOCH_V1') || 'init';
   return {
     ok: true,
     appTitle: Config.APP_TITLE,
     branding: Config.BRANDING,
     period: ctx.period,
+    publishScope: ctx.publishScope,
+    authEpoch,
     stopAccept: ctx.stopAccept,
     monthlyLimit: ctx.monthlyLimit,
     rules: {
@@ -99,7 +97,6 @@ function api_getDoctorPortalData(sessionToken, clientToken) {
       slotRes.holidayMap
     );
     const guardedCards = SvcDoctorWorkdayGuard.applyToCandidateCards(slotRes.cards, workdayProfile);
-    // ★workdayProfile を直接渡して内部での再取得（二重計算）を防ぐ
     const myPage = SvcEntry.buildMyPageData(doctor, undefined, workdayProfile);
 
     return {
@@ -118,6 +115,7 @@ function api_getDoctorPortalData(sessionToken, clientToken) {
       },
       doctorWorkdayProfile: workdayProfile,
       period: slotRes.period,
+      publishScope: slotRes.publishScope,
       stopAccept: slotRes.stopAccept,
       monthlyLimit: workdayProfile.isFullTime ? null : slotRes.monthlyLimit,
       builtAt: slotRes.builtAt,
@@ -194,9 +192,15 @@ function api_geocodeOrigin(sessionToken, clientToken, queryText) {
   }
 }
 
-function api_submitEntries(sessionToken, clientToken, cartItems) {
+function api_submitEntries(sessionToken, clientToken, cartItems, overtimeConsented, selectedExceptionMonths) {
   try {
-    return SvcEntry.submitCartEntries(sessionToken, clientToken, cartItems);
+    return SvcEntry.submitCartEntries(
+      sessionToken,
+      clientToken,
+      cartItems,
+      Boolean(overtimeConsented),
+      Array.isArray(selectedExceptionMonths) ? selectedExceptionMonths : []
+    );
   } catch (err) {
     return { ok: false, message: err.message || '応募送信中にエラーが発生しました。' };
   }

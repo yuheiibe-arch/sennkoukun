@@ -1,5 +1,5 @@
 /**
- * 役割: スプレッドシートのカスタムメニュー・トリガー・管理者ワークベンチおよびメール確認ダイアログの接続
+ * 役割: スプレッドシートのカスタムメニュー・トリガー・管理画面API窓口
  * 依存するファイル: 00_Config.gs, 10_Repo_*.gs, 15_Repo_SlotExclusions.gs, 30_Svc_Slots.gs,
  *                 30_Svc_Transfer.gs, 30_Svc_Mail.gs, 30_Svc_Admin.gs, 30_Svc_Admin_Board.gs,
  *                 30_Svc_NewYearPrep.gs, 31_Svc_SlotPublish.gs, 41_AdminWeb.gs
@@ -13,13 +13,21 @@ function includeHtml(filename) {
 }
 
 function onOpen() {
-  SpreadsheetApp.getUi()
-    .createMenu('先行応募管理')
-    .addItem('0. 🌐 管理者ワークベンチをWeb全画面で開く', 'menu_openAdminWebUrl')
+  const ui = SpreadsheetApp.getUi();
+
+  const maintMenu = ui.createMenu('⚙️ 保守・初期設定（通常操作不要）')
+    .addItem('🔄 スプシ手動編集後の集計・キャッシュ・ログイン状態リセット', 'menu_resyncAfterManualSheetEdit')
     .addSeparator()
-    .addItem('1. 初期セットアップ（全シート自動生成＆拠点同期）', 'menu_setupSheets')
-    .addItem('2. 拠点アクセス同期・外部マスタ接続テスト', 'menu_syncAccessWithDiag')
-    .addItem('3. 新年度準備（医師情報取得・祝日更新・アーカイブ・枠再生成）', 'menu_prepareNewYear2027H1')
+    .addItem('祝日データを内閣府CSVから最新化', 'menu_refreshHolidaysOnly')
+    .addItem('拠点アクセス同期・外部マスタ接続テスト', 'menu_syncAccessWithDiag')
+    .addItem('初期セットアップ（不足シートの自動生成）', 'menu_setupSheets')
+    .addSeparator()
+    .addItem('⚠️ 期替わり一括リセット（旧応募データをアーカイブ退避して空にする）', 'menu_archiveEntriesOnly');
+
+  ui.createMenu('先行応募管理')
+    .addItem('🌐 管理者ワークベンチを開く（Web全画面）', 'menu_openAdminWebUrl')
+    .addSeparator()
+    .addSubMenu(maintMenu)
     .addToUi();
 }
 
@@ -27,37 +35,65 @@ function menu_openAdminWebUrl() {
   AdminWeb.showUrlLauncherDialog();
 }
 
-function menu_prepareNewYear2027H1() {
+function admin_saveCustomExecUrl(rawUrl) {
+  AdminWeb.assertAdminAccess('');
+  return AdminWeb.saveCustomExecUrl(rawUrl);
+}
+
+/**
+ * スプレッドシート手動クリア後に、集計シート・6時間空き枠キャッシュ・医師ブラウザの自動ログイン状態をまとめてリセットする
+ */
+function menu_resyncAfterManualSheetEdit() {
   const ui = SpreadsheetApp.getUi();
-  const ref = SvcNewYearPrep.inspectReferenceDoctors(2027);
-  const msg = [
-    '【参考とする医師情報データ】',
-    `対象シート: ${ref.sheetNames.join(', ') || 'なし'}`,
-    `対象医師数: ${ref.doctorCount} 名`,
-    ref.patternSamples.length > 0 ? `勤務備考サンプル:\n- ${ref.patternSamples.join('\n- ')}` : '',
-    '',
-    '公開範囲の祝日取得、過去応募のアーカイブ、募集枠の上書き再生成を実行しますか？'
-  ].filter(Boolean).join('\n');
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
 
-  const ans = ui.alert('新年度準備（2027年度上期）の確認', msg, ui.ButtonSet.OK_CANCEL);
-  if (ans !== ui.Button.OK) return;
+  // 認証エポックを更新し、次回画面表示時にブラウザ側のログイン状態・一時保存カートをクリアして初回ログイン画面に戻す
+  const newEpoch = String(Date.now());
+  PropertiesService.getScriptProperties().setProperty('CAPS_AUTH_SESSION_EPOCH_V1', newEpoch);
 
-  const res = SvcNewYearPrep.runNewYearPreparation(2027, '上期');
+  const res = SvcTransfer.recalculateAndOptionallySort(false);
+  if (typeof RepoRecruitmentBoard !== 'undefined') {
+    RepoRecruitmentBoard.syncBoardFromEntries(ss);
+  }
+  const cacheRes = SvcSlots.rebuildSlotsCache({ refreshHolidays: false, refreshCoords: false });
   ui.alert(
-    '新年度準備完了',
+    '再同期・ログイン状態リセット完了',
     [
-      `対象期間: ${res.periodLabel}`,
-      `取得祝日件数: ${res.holidayCount} 件${res.holidayWarning ? '（' + res.holidayWarning + '）' : ''}`,
-      `アーカイブ退避: ${res.archiveRes.sheetName}（${res.archiveRes.movedCount} 件）`,
-      `募集枠一覧再生成: ${res.boardCount} 件`
+      `現在の希望集約データ: ${res.entryCount} 件`,
+      `配信空き枠キャッシュ再計算: ${cacheRes.totalCards} 件（集計時刻: ${cacheRes.builtAt}）`,
+      '・月間集計シート／募集枠一覧シート／Web空き枠キャッシュを最新化しました。',
+      '・医師画面をリロードすると初回ログイン画面（医籍番号入力）から始まります。'
     ].join('\n'),
     ui.ButtonSet.OK
   );
 }
 
-/**
- * シンプル・トリガー（openById等の制限APIは呼ばず、自シートのステータス変更のみ処理）
- */
+function menu_refreshHolidaysOnly() {
+  const ui = SpreadsheetApp.getUi();
+  const res = RepoCalendar.refreshHolidaysFromCabinetOffice(SpreadsheetApp.getActiveSpreadsheet());
+  ui.alert(
+    '祝日データ更新',
+    `取得件数: ${res.count} 件${res.warning ? '\n注意: ' + res.warning : '\n最新の祝日データを反映しました。'}`,
+    ui.ButtonSet.OK
+  );
+}
+
+function menu_archiveEntriesOnly() {
+  const ui = SpreadsheetApp.getUi();
+  const ctx = SvcSlots.getCurrentContext();
+  const defaultName = `${ctx.period.fiscalYear - 1}下期_希望集約退避`;
+  const resp = ui.prompt(
+    '旧応募データのアーカイブ退避',
+    `現在の「希望集約」シートの全データを別シートへ退避し、「希望集約」を空にします。\n退避先のシート名を入力してください（例: 2026下期_希望集約）：`,
+    ui.ButtonSet.OK_CANCEL
+  );
+  if (resp.getSelectedButton() !== ui.Button.OK) return;
+  const targetName = String(resp.getResponseText() || '').trim() || defaultName;
+  const res = SvcNewYearPrep.archiveCurrentEntriesToPeriodSheet(SpreadsheetApp.getActiveSpreadsheet(), targetName);
+  PropertiesService.getScriptProperties().setProperty('CAPS_AUTH_SESSION_EPOCH_V1', String(Date.now()));
+  ui.alert('退避完了', `シート「${res.sheetName}」へ ${res.movedCount} 件退避し、希望集約シートおよび医師ログインセッションをリセットしました。`, ui.ButtonSet.OK);
+}
+
 function onEdit(e) {
   if (!e || !e.range) return;
 
@@ -76,9 +112,6 @@ function onEdit(e) {
   }
 }
 
-/**
- * インストール型トリガー（イベントの種類: 編集時）から呼び出すハンドラ
- */
 function installed_onEdit(e) {
   if (!e || !e.range) return;
   try {
@@ -161,6 +194,10 @@ function admin_archiveBoard(adminKey) {
   return SvcAdmin.archivePeriodBoard();
 }
 
+function admin_getSlotPublishInitConfig(adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcSlotPublish.getSlotPublishInitConfig();
+}
 function admin_getSlotPublishPreview(scopeArea, adminKey) {
   AdminWeb.assertAdminAccess(adminKey);
   return SvcSlotPublish.getSlotPublishPreview(scopeArea);

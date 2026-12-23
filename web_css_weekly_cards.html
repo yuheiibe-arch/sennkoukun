@@ -1,0 +1,153 @@
+<style>
+  .weekly-group-card {
+    grid-column: 1 / -1;
+    background: #FFFFFF;
+    border: 1.5px solid #CBD5E1;
+    border-left: 6px solid #0F5298;
+    border-radius: 12px;
+    padding: 16px 18px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .weekly-group-card.has-selected {
+    border-color: #D9044B;
+    border-left: 6px solid #D9044B;
+    background: #FFFCFD;
+    box-shadow: 0 4px 14px rgba(217, 4, 75, 0.11);
+  }
+  .wg-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #E2E8F0;
+  }
+  .wg-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .wg-base-name {
+    font-size: 17px;
+    font-weight: 800;
+    color: #0F172A;
+  }
+  .wg-dow-badge {
+    display: inline-block;
+    background: #EFF6FF;
+    color: #1E40AF;
+    border: 1px solid #93C5FD;
+    font-size: 13px;
+    font-weight: 800;
+    padding: 2px 11px;
+    border-radius: 999px;
+  }
+  .wg-dow-badge.is-sun {
+    background: #FEF2F2;
+    color: #B91C1C;
+    border-color: #FCA5A5;
+  }
+  .wg-period-picker {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #F8FAFC;
+    border: 1px solid #CBD5E1;
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #1E293B;
+    flex-wrap: wrap;
+  }
+  .wg-period-picker select {
+    border: 1px solid #94A3B8;
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 12.5px;
+    font-weight: 700;
+    background: #FFFFFF;
+    color: #0F172A;
+    cursor: pointer;
+  }
+  .wg-opt-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 10px;
+  }
+  .wg-opt-box {
+    border: 1.5px solid #CBD5E1;
+    border-radius: 10px;
+    padding: 11px 14px;
+    background: #F8FAFC;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .wg-opt-box.is-all-picked {
+    border-color: #D9044B;
+    background: #FFF1F5;
+  }
+  .wg-opt-box.is-part-picked {
+    border-color: #F59E0B;
+    background: #FFFBEB;
+  }
+  .wg-opt-title {
+    font-size: 14px;
+    font-weight: 800;
+    color: #0F172A;
+  }
+  .wg-opt-meta {
+    font-size: 12px;
+    color: #334155;
+    line-height: 1.45;
+  }
+  .wg-opt-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .wg-dates-drawer {
+    background: #F8FAFC;
+    border: 1px dashed #94A3B8;
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .wg-date-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .wg-date-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 9px;
+    border-radius: 6px;
+    border: 1px solid #CBD5E1;
+    background: #FFFFFF;
+    color: #0F172A;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .wg-date-chip.picked {
+    background: #D9044B;
+    border-color: #A80038;
+    color: #FFFFFF;
+  }
+  .wg-date-chip.blocked {
+    background: #E2E8F0;
+    color: #64748B;
+    text-decoration: line-through;
+    cursor: not-allowed;
+  }
+</style>

@@ -1,0 +1,117 @@
+<script>
+const CartConfirmRender = (() => {
+  function buildItemListHtml(cartItems, curMonthObj, fullTime) {
+    const monthItems = (curMonthObj
+      ? cartItems.filter(it => it.ym === curMonthObj.ym)
+      : cartItems
+    ).slice().sort((a, b) => a.ymd.localeCompare(b.ymd) || (Number(a.startHour) - Number(b.startHour)));
+
+    let runningHours = curMonthObj ? ((curMonthObj.confirmed || 0) + (curMonthObj.pending || 0)) : 0;
+    const baseSpotLimit = curMonthObj
+      ? Number(curMonthObj.baseSpotLimit !== undefined ? curMonthObj.baseSpotLimit : (curMonthObj.limit || 0))
+      : 80;
+    const effLimit = curMonthObj
+      ? Number(curMonthObj.effectiveLimit !== undefined ? curMonthObj.effectiveLimit : baseSpotLimit)
+      : 80;
+
+    return monthItems.map(it => {
+      runningHours += Number(it.hours || 0);
+      const isThisRowOver = !fullTime && curMonthObj && runningHours > effLimit;
+      const isInExceptionBand = !fullTime && curMonthObj && !isThisRowOver && curMonthObj.isReleasedMonth && runningHours > baseSpotLimit;
+
+      const wageSubHtml = (!fullTime && it.dailyLabel)
+        ? `<div class="cf-item-wage">${App.esc(it.dailyLabel)}</div>`
+        : '';
+
+      let statusRightHtml = `<span style="display:inline-flex;align-items:center;gap:6px;">
+          <span class="cf-row-tag-ok">制限内</span>
+          <span style="font-size:11.5px;color:#64748B;">外す</span>
+        </span>`;
+      let rowExtraCls = '';
+
+      if (isThisRowOver) {
+        rowExtraCls = 'is-over';
+        statusRightHtml = `<span style="display:inline-flex;align-items:center;gap:7px;">
+            <span class="cf-row-tag-over">上限超過（要解除）</span>
+            <span style="font-size:11.5px;color:#9F1239;font-weight:700;">チェックを外す</span>
+          </span>`;
+      } else if (isInExceptionBand) {
+        rowExtraCls = 'is-ex-row';
+        statusRightHtml = `<span style="display:inline-flex;align-items:center;gap:6px;">
+            <span class="cf-row-tag-ex">★ 例外枠（85h内）</span>
+            <span style="font-size:11.5px;color:#64748B;">外す</span>
+          </span>`;
+      }
+
+      return `<label class="cf-item-row ${rowExtraCls}">
+        <div class="cf-item-left">
+          <input type="checkbox" class="cf-item-chk" checked
+            onchange="CartConfirm.onConfirmCheckToggle('${App.esc(it.cardId)}', '${App.esc(it.optionId)}', this.checked)">
+          <div style="color:#1E293B;font-size:13.5px;">
+            <strong style="color:#0F172A;">${App.esc(it.ymd)}（${App.esc(it.dowJa)}）</strong>
+            <span style="font-weight:700;color:#1E3A8A;">【${App.esc(it.displayName)}】</span>
+            ${App.esc(it.startHour)}:00〜${App.esc(it.endHour)}:00（${it.hours}時間）
+            ${wageSubHtml}
+          </div>
+        </div>
+        ${statusRightHtml}
+      </label>`;
+    }).join('');
+  }
+
+  function renderAll() {
+    const errBox = document.getElementById('confirmError');
+    if (errBox) errBox.style.display = 'none';
+
+    const fullTime = CartConfirmState.isFullTime();
+    const partTime = CartConfirmState.isPartTime();
+    const allProj = CartConfirmState.getProjections();
+    const policyEval = CartConfirmState.getPolicyEvaluation();
+    const monthsWithCart = allProj.filter(m => m.cart > 0);
+    const overMonths = CartConfirmState.getOverLimitMonths(monthsWithCart, fullTime);
+    const hasAnyViolation = !fullTime && ((overMonths.length > 0) || (policyEval.eligible && policyEval.violations.length > 0));
+    const activeYm = CartConfirmState.ensureValidActiveMonth(monthsWithCart, overMonths);
+
+    const curMonthObj = monthsWithCart.find(m => m.ym === activeYm) || monthsWithCart[0];
+    const summaryEl = document.getElementById('confirmMonthSummary');
+    if (summaryEl) {
+      summaryEl.innerHTML = !curMonthObj
+        ? '<p class="helper-inline">選択中の枠がありません。「枠を追加・修正する」から空き枠をお選びください。</p>'
+        : CartConfirmSummaryView.buildOverBannerHtml(overMonths, policyEval) +
+          CartConfirmSummaryView.buildMonthTabsHtml(monthsWithCart, activeYm, fullTime) +
+          CartConfirmSummaryView.buildMonthDetailCardHtml(curMonthObj, fullTime, partTime);
+    }
+
+    const listEl = document.getElementById('confirmCartList');
+    const submitBtn = document.getElementById('submitEntriesBtn');
+    const cartItems = Array.isArray(App.state && App.state.cart) ? App.state.cart : [];
+
+    if (cartItems.length === 0) {
+      if (listEl) listEl.innerHTML = '<p>選択中の枠がありません。</p>';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = '先行応募を送信する';
+      }
+      return;
+    }
+
+    if (submitBtn) {
+      if (hasAnyViolation) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = overMonths.length > 0
+          ? `上限超過の月（${overMonths.length}ヶ月）を調整すると送信できます`
+          : 'お申し込み制限の確認・日程調整が必要です';
+      } else {
+        submitBtn.disabled = false;
+        submitBtn.textContent = `先行応募を送信する（全${cartItems.length}枠）`;
+      }
+    }
+
+    if (listEl) {
+      listEl.innerHTML = buildItemListHtml(cartItems, curMonthObj, fullTime);
+    }
+  }
+
+  return { renderAll };
+})();
+</script>

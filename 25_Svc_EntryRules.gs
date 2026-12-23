@@ -1,18 +1,9 @@
 /**
-- 役割: 応募枠の制約検証（自院勤務重複・18時以降の別拠点移動・12連勤防止・定期非常勤スポット上限）とマイページ表示データ整形
-- 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_Entry.gs, 30_Svc_Slots.gs, SvcDoctorWorkdayGuard.gs
+ * 役割: 応募枠の制約検証（自院勤務重複・18時以降の別拠点移動・12連勤防止・契約時間込みカート送信検証）と分割モジュールへの公開窓口
+ * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 25_Svc_EntryRules_Overtime.gs, 25_Svc_EntryRules_MyPage.gs
  */
 const SvcEntryRules = (() => {
-  const MAX_CONSECUTIVE_DAYS = 11; // 11連勤まで許容、12連勤以上はブロック
-
-  function toDoctorVisibleStatus(entry) {
-    if (entry.status === '取り下げ') return '取り下げ';
-    if (entry.mailStatus === '送信済') {
-      if (entry.status === '確定') return '確定';
-      if (entry.status === '見送り') return 'お見送り';
-    }
-    return '審査中';
-  }
+  const MAX_CONSECUTIVE_DAYS = 11;
 
   function isNightOrLateSlot(startHour, endHour) {
     const s = Number(startHour);
@@ -55,44 +46,15 @@ const SvcEntryRules = (() => {
     return maxRun;
   }
 
-  function resolveWorkdayProfileSafe(licenseNo, period, holidayMapOpt) {
-    if (typeof SvcDoctorWorkdayGuard !== 'undefined' && typeof SvcDoctorWorkdayGuard.getDoctorWorkdayProfile === 'function') {
-      return SvcDoctorWorkdayGuard.getDoctorWorkdayProfile(licenseNo, period, holidayMapOpt);
-    }
-    return {
-      licenseNo: UtilText.cleanText(licenseNo),
-      empType: '',
-      isFullTime: false,
-      isPartTime: false,
-      isExistingWorker: false,
-      showWage: true,
-      ownSlotsByDate: {},
-      contractHoursByMonth: {},
-      spotLimitByMonth: {}
-    };
-  }
+  function validateCartSubmission(cartItems, slotCards, myActiveEntries, profile, defaultLimitOpt, optionsOpt) {
+    const opts = optionsOpt || {};
+    const overtimeConsented = Boolean(opts.overtimeConsented);
+    const selectedExceptionMonths = Array.isArray(opts.selectedExceptionMonths) ? opts.selectedExceptionMonths : [];
+    const periodMonths = Array.isArray(opts.periodMonths) ? opts.periodMonths : [];
 
-  /** 対象月のスポット上限時間を返す（常勤はnull、定期非常勤は 80 - 当月契約時間、スポットは80h） */
-  function resolveMonthSpotLimit(ym, profile, defaultLimitOpt) {
-    const isFullTime = Boolean(profile && profile.isFullTime);
-    if (isFullTime) return null;
-    const defaultLimit = Number(defaultLimitOpt || (Config && Config.RULES && Config.RULES.MONTHLY_LIMIT_HOURS) || 80);
-    const isPartTime = Boolean(profile && profile.isPartTime);
-    if (!isPartTime || !ym) return defaultLimit;
-
-    if (profile.spotLimitByMonth && profile.spotLimitByMonth[ym] !== undefined && profile.spotLimitByMonth[ym] !== null) {
-      return Math.max(0, Number(profile.spotLimitByMonth[ym]));
-    }
-    if (profile.contractHoursByMonth && profile.contractHoursByMonth[ym] !== undefined && profile.contractHoursByMonth[ym] !== null) {
-      return Math.max(0, defaultLimit - Number(profile.contractHoursByMonth[ym] || 0));
-    }
-    return defaultLimit;
-  }
-
-  /** カート送信アイテム群を検証し、受付可能枠(acceptedItems)と除外理由(skippedItems)に振り分ける */
-  function validateCartSubmission(cartItems, slotCards, myActiveEntries, profile, defaultLimitOpt) {
     const ownSlotsMap = (profile && profile.ownSlotsByDate) || {};
     const isFullTime = Boolean(profile && profile.isFullTime);
+    const isPartTime = Boolean(!isFullTime && profile && profile.isPartTime);
     const cardMap = {};
     (slotCards || []).forEach(c => { cardMap[c.cardId] = c; });
 
@@ -102,14 +64,19 @@ const SvcEntryRules = (() => {
     });
     (myActiveEntries || []).forEach(e => { if (e.ymd) workingYmdSet.add(e.ymd); });
 
-    const monthCommittedHours = {};
+    const monthTotalMap = {};
+    if (isPartTime && profile && profile.contractHoursByMonth) {
+      Object.keys(profile.contractHoursByMonth).forEach(ym => {
+        monthTotalMap[ym] = Number(profile.contractHoursByMonth[ym] || 0);
+      });
+    }
     (myActiveEntries || []).forEach(e => {
       const ym = e.ym || String(e.ymd || '').slice(0, 7);
       if (!ym) return;
-      monthCommittedHours[ym] = (monthCommittedHours[ym] || 0) + Number(e.hours || 0);
+      monthTotalMap[ym] = (monthTotalMap[ym] || 0) + Number(e.hours || 0);
     });
 
-    const acceptedItems = [];
+    const candidateItems = [];
     const skippedItems = [];
     const acceptedForOverlapCheck = [...(myActiveEntries || [])];
 
@@ -159,18 +126,9 @@ const SvcEntryRules = (() => {
       }
 
       const ym = card.ym || String(card.ymd || '').slice(0, 7);
-      const monthLimit = resolveMonthSpotLimit(ym, profile, defaultLimitOpt);
-      const optHours = Number(matchedOpt.hours || 0);
-      if (!isFullTime && monthLimit !== null && ym) {
-        const nextMonthTotal = (monthCommittedHours[ym] || 0) + optHours;
-        if (nextMonthTotal > monthLimit) {
-          skippedItems.push(`${labelFallback}：${Number(ym.split('-')[1])}月のスポット上限（${monthLimit}時間）を超えるため除外されました`);
-          return;
-        }
-        monthCommittedHours[ym] = nextMonthTotal;
-      }
+      monthTotalMap[ym] = (monthTotalMap[ym] || 0) + Number(matchedOpt.hours || 0);
 
-      acceptedItems.push({ card, opt: matchedOpt });
+      candidateItems.push({ card, opt: matchedOpt });
       workingYmdSet.add(card.ymd);
       acceptedForOverlapCheck.push({
         base: card.canonical,
@@ -181,130 +139,56 @@ const SvcEntryRules = (() => {
       });
     });
 
-    return { acceptedItems, skippedItems };
-  }
+    const overLimitErrors = [];
+    let requiresConsent = false;
+    let exceptionMonths = [];
+    let releasedMonths = [];
 
-  /** 医師本人のマイページ表示データを構築する（常勤時は80時間上限と賃金情報を除外、定期非常勤は 80 - 契約時間 を上限とする） */
-  function buildMyPageData(doctor, ssOpt, workdayProfileOpt) {
-    const ctx = SvcSlots.getCurrentContext(ssOpt);
-    const profile = workdayProfileOpt || resolveWorkdayProfileSafe(doctor.licenseNo, ctx.period);
-    const isFullTime = Boolean(profile && profile.isFullTime);
-    const isPartTime = Boolean(!isFullTime && profile && profile.isPartTime);
-    const showWage = profile ? Boolean(profile.showWage) : !isFullTime;
-    const defaultLimit = Number(ctx.monthlyLimit || 80);
-
-    const allEntries = RepoEntry.getAllEntries(ctx.ss);
-    const myEntries = allEntries
-      .filter(e => e.licenseNo === doctor.licenseNo && e.ymd >= ctx.period.startYmd && e.ymd <= ctx.period.endYmd)
-      .sort((a, b) => (a.ymd < b.ymd ? -1 : (a.ymd > b.ymd ? 1 : a.startHour - b.startHour)));
-
-    const monthStatsMap = {};
-    ctx.period.months.forEach(ym => {
-      const [yStr, mStr] = ym.split('-');
-      const monthLimit = resolveMonthSpotLimit(ym, profile, defaultLimit);
-      const contractHours = isPartTime && profile && profile.contractHoursByMonth
-        ? Number(profile.contractHoursByMonth[ym] || 0)
-        : 0;
-
-      monthStatsMap[ym] = {
-        ym,
-        monthNum: Number(mStr),
-        monthLabel: `${Number(yStr)}年${Number(mStr)}月`,
-        confirmedHours: 0,
-        pendingHours: 0,
-        contractHours,
-        remainHours: monthLimit,
-        remainingHours: monthLimit,
-        limit: monthLimit,
-        overLimit: false
-      };
-    });
-
-    const activeCommitments = [];
-    const formattedEntries = myEntries.map(e => {
-      const visStatus = toDoctorVisibleStatus(e);
-      const st = monthStatsMap[e.ym];
-      if (st) {
-        if (visStatus === '確定') st.confirmedHours += Number(e.hours || 0);
-        else if (visStatus === '審査中') st.pendingHours += Number(e.hours || 0);
-      }
-
-      const displayName = Config.RULES.DUAL_DEPT_BASES.includes(e.base) ? `${e.base}（${e.dept}）` : e.base;
-
-      if (visStatus === '確定' || visStatus === '審査中') {
-        activeCommitments.push({
-          entryId: e.entryId,
-          baseKey: e.baseKey,
-          displayName,
-          ymd: e.ymd,
-          ym: e.ym,
-          startHour: e.startHour,
-          endHour: e.endHour,
-          hours: e.hours,
-          status: visStatus,
-          visibleStatus: visStatus
-        });
-      }
-
-      return {
-        entryId: e.entryId,
-        receiptId: e.receiptId,
-        submittedAt: e.submittedAt,
-        base: e.base,
-        displayName,
-        dept: e.dept,
-        ymd: e.ymd,
-        ym: e.ym,
-        dowJa: e.dowJa,
-        startHour: e.startHour,
-        endHour: e.endHour,
-        hours: e.hours,
-        dailyWage: showWage ? e.dailyWage : null,
-        dailyLabel: (showWage && e.dailyWage !== null && e.dailyWage !== undefined && e.dailyWage !== '')
-          ? `${e.isProvisional ? '仮日給' : '日給'}：${Number(e.dailyWage).toLocaleString('ja-JP')}円`
-          : '',
-        wageDetail: showWage ? e.wageDetail : '',
-        isProvisional: showWage ? Boolean(e.isProvisional) : false,
-        status: visStatus,
-        visibleStatus: visStatus,
-        canWithdraw: (visStatus === '審査中' && e.status === '未処理')
-      };
-    });
-
-    Object.values(monthStatsMap).forEach(st => {
-      if (isFullTime) {
-        st.remainHours = null;
-        st.remainingHours = null;
-        st.limit = null;
-        st.overLimit = false;
-      } else {
-        const mLimit = resolveMonthSpotLimit(st.ym, profile, defaultLimit);
-        const rem = Math.max(0, mLimit - st.confirmedHours);
-        st.remainHours = rem;
-        st.remainingHours = rem;
-        st.limit = mLimit;
-        st.overLimit = st.confirmedHours > mLimit;
-      }
-    });
+    if (!isFullTime) {
+      const mergedMonths = Array.from(new Set(periodMonths.concat(Object.keys(monthTotalMap)))).sort();
+      const exRes = SvcEntryRulesOvertime.evaluateExceptionMonthRules(
+        mergedMonths,
+        monthTotalMap,
+        overtimeConsented,
+        selectedExceptionMonths
+      );
+      exceptionMonths = exRes.exceptionMonths;
+      releasedMonths = exRes.releasedMonths || [];
+      requiresConsent = exRes.requiresConsent;
+      exRes.errors.forEach(err => overLimitErrors.push(err));
+    }
 
     return {
-      period: ctx.period,
-      monthlyLimit: isFullTime ? null : defaultLimit,
-      isFullTime,
-      isPartTime,
-      showWage,
-      doctorWorkdayProfile: profile,
-      stopAccept: ctx.stopAccept,
-      months: ctx.period.months.map(ym => monthStatsMap[ym]),
-      entries: formattedEntries,
-      activeCommitments
+      acceptedItems: overLimitErrors.length > 0 ? [] : candidateItems,
+      skippedItems,
+      overLimitErrors,
+      requiresConsent,
+      exceptionMonths,
+      releasedMonths
     };
+  }
+
+  function toDoctorVisibleStatus(entry) {
+    return SvcEntryRulesMyPage.toDoctorVisibleStatus(entry);
+  }
+  function resolveWorkdayProfileSafe(licenseNo, period, holidayMapOpt) {
+    return SvcEntryRulesOvertime.resolveWorkdayProfileSafe(licenseNo, period, holidayMapOpt);
+  }
+  function resolveMonthSpotLimit(ym, profile, defaultLimitOpt) {
+    return SvcEntryRulesOvertime.resolveMonthSpotLimit(ym, profile, defaultLimitOpt);
+  }
+  function evaluateExceptionMonthRules(periodMonths, monthTotalsMap, overtimeConsented, selectedMonthsOpt) {
+    return SvcEntryRulesOvertime.evaluateExceptionMonthRules(periodMonths, monthTotalsMap, overtimeConsented, selectedMonthsOpt);
+  }
+  function buildMyPageData(doctor, ssOpt, workdayProfileOpt) {
+    return SvcEntryRulesMyPage.buildMyPageData(doctor, ssOpt, workdayProfileOpt);
   }
 
   return Object.freeze({
     toDoctorVisibleStatus,
     resolveWorkdayProfileSafe,
     resolveMonthSpotLimit,
+    evaluateExceptionMonthRules,
     validateCartSubmission,
     buildMyPageData
   });

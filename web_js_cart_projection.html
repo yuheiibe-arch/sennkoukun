@@ -1,0 +1,176 @@
+<!-- web_js_cart_projection.html -->
+<script>
+const CartProjection = (() => {
+  const DRAFT_KEY_PREFIX = 'CAPS_ADV_CART_DRAFT_V2__';
+
+  function getCartArray() {
+    if (!App.state) App.state = {};
+    if (!Array.isArray(App.state.cart)) App.state.cart = [];
+    return App.state.cart;
+  }
+
+  function getDraftStorageKey() {
+    const lic = (App && App.state && App.state.doctor && App.state.doctor.licenseNo)
+      ? String(App.state.doctor.licenseNo).trim()
+      : 'anon';
+    const sheet = (App && App.state && App.state.period && App.state.period.matrixSheetName)
+      ? String(App.state.period.matrixSheetName).trim()
+      : 'default';
+    return `${DRAFT_KEY_PREFIX}${lic}__${sheet}`;
+  }
+
+  function calcMonthlyProjection() {
+    const period = (App && App.state && App.state.period) || {};
+    const months = Array.isArray(period.months) ? period.months : [];
+    const mp = (App && App.state && App.state.myPage) || {};
+    const mpMonths = Array.isArray(mp.months) ? mp.months : [];
+    const prof = (App && App.state && App.state.doctorWorkdayProfile) || {};
+    const ownMap = prof.ownSlotsByDate || {};
+    const fullTime = CartGuard.isFullTimeDoctor();
+    const showWage = CartGuard.canShowWage();
+    const defaultLimit = Number((App && App.state && App.state.monthlyLimit) || mp.monthlyLimit || 80);
+
+    const mpByYm = {};
+    mpMonths.forEach(m => { mpByYm[m.ym] = m; });
+
+    const cart = getCartArray();
+
+    return months.map(ym => {
+      const mStat = mpByYm[ym] || {};
+      const mNum = Number(String(ym).split('-')[1] || 0);
+      const label = `${mNum}月`;
+
+      let contractH = 0;
+      if (!fullTime) {
+        if (mStat.contractHours !== undefined) contractH = Number(mStat.contractHours || 0);
+        else if (prof.contractHoursByMonth && prof.contractHoursByMonth[ym] !== undefined) {
+          contractH = Number(prof.contractHoursByMonth[ym] || 0);
+        }
+      }
+
+      let limit = defaultLimit;
+      if (!fullTime) {
+        if (mStat.limit !== undefined && mStat.limit !== null) {
+          limit = Number(mStat.limit);
+        } else if (prof.spotLimitByMonth && prof.spotLimitByMonth[ym] !== undefined && prof.spotLimitByMonth[ym] !== null) {
+          limit = Math.max(0, Number(prof.spotLimitByMonth[ym]));
+        } else if (contractH > 0) {
+          limit = Math.max(0, defaultLimit - contractH);
+        }
+      }
+
+      let ownHours = 0;
+      let ownDays = 0;
+      if (fullTime) {
+        Object.keys(ownMap).forEach(ymd => {
+          if (String(ymd).slice(0, 7) !== ym) return;
+          const slots = ownMap[ymd];
+          if (Array.isArray(slots) && slots.length > 0) {
+            ownDays++;
+            slots.forEach(sl => {
+              ownHours += Number(sl.hours || (Number(sl.endHour) - Number(sl.startHour)) || 0);
+            });
+          }
+        });
+      }
+
+      const monthCart = cart.filter(it => (it.ym || String(it.ymd || '').slice(0, 7)) === ym);
+      const cartHours = monthCart.reduce((s, it) => s + Number(it.hours || 0), 0);
+      const cartWage = monthCart.reduce((s, it) => s + Number(it.dailyWage || 0), 0);
+      const hasWage = showWage && monthCart.some(it => it.dailyWage !== null && it.dailyWage !== undefined);
+
+      return {
+        ym,
+        monthNum: mNum,
+        label,
+        monthLabel: mStat.monthLabel || label,
+        confirmed: Number(mStat.confirmedHours || 0),
+        pending: Number(mStat.pendingHours || 0),
+        contractHours: contractH,
+        ownHours,
+        ownDays,
+        cart: cartHours,
+        cartWage,
+        hasWage,
+        limit: fullTime ? null : limit
+      };
+    });
+  }
+
+  function saveDraft() {
+    try {
+      const key = getDraftStorageKey();
+      const cart = getCartArray();
+      if (cart.length === 0) {
+        localStorage.removeItem(key);
+        if (typeof CartDraftSync !== 'undefined' && typeof CartDraftSync.purgeOrSyncAllCartDraftKeysNow === 'function') {
+          CartDraftSync.purgeOrSyncAllCartDraftKeysNow();
+        }
+        return;
+      }
+      localStorage.setItem(key, JSON.stringify({
+        updatedAt: Date.now(),
+        cart
+      }));
+    } catch (e) {}
+  }
+
+  function clearDraft() {
+    try {
+      localStorage.removeItem(getDraftStorageKey());
+      if (typeof CartDraftSync !== 'undefined' && typeof CartDraftSync.purgeOrSyncAllCartDraftKeysNow === 'function') {
+        CartDraftSync.purgeOrSyncAllCartDraftKeysNow();
+      }
+    } catch (e) {}
+  }
+
+  function restoreDraft(itemBuilderFn, sortFn) {
+    try {
+      const key = getDraftStorageKey();
+      const raw = localStorage.getItem(key);
+      if (!raw) {
+        App.state.cart = [];
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      const savedItems = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.cart) ? parsed.cart : []);
+      if (!Array.isArray(savedItems) || savedItems.length === 0) {
+        App.state.cart = [];
+        localStorage.removeItem(key);
+        return;
+      }
+
+      const cards = (App && App.state && Array.isArray(App.state.cards)) ? App.state.cards : [];
+      const cardMap = {};
+      cards.forEach(c => { cardMap[c.cardId] = c; });
+
+      App.state.cart = [];
+      savedItems.forEach(it => {
+        const card = cardMap[it.cardId];
+        if (!card) return;
+        const opt = (card.options || []).find(
+          o => o.available !== false && (o.id === it.optionId || (Number(o.startHour) === Number(it.startHour) && Number(o.endHour) === Number(it.endHour)))
+        );
+        if (!opt) return;
+        const blk = CartGuard.checkOptionBlocked(card.ymd, opt.startHour, opt.endHour, card.cardId, opt.id, card.baseKey);
+        if (!blk.blocked && typeof itemBuilderFn === 'function') {
+          App.state.cart.push(itemBuilderFn(card, opt));
+        }
+      });
+
+      if (typeof sortFn === 'function') sortFn();
+      saveDraft();
+    } catch (e) {
+      App.state.cart = [];
+    }
+  }
+
+  return {
+    getDraftStorageKey,
+    calcMonthlyProjection,
+    saveDraft,
+    clearDraft,
+    restoreDraft
+  };
+})();
+</script>

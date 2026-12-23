@@ -5,9 +5,9 @@
  *       10_Repo_Calendar.gs, 20_Domain_NoteParser.gs, 22_Svc_WorkdayAttendance.gs, 30_Svc_Slots.gs
  */
 const SvcWorkdayProfile = (() => {
-  const PROFILE_CACHE_PREFIX = 'DOC_WD_PROF_V7_';
-  const RECORDS_CACHE_PREFIX = 'DOC_SHIFT_RECS_V7_';
-  const CACHE_TTL_SEC = 900; // 15分
+  const PROFILE_CACHE_PREFIX = 'DOC_WD_PROF_V8_';
+  const RECORDS_CACHE_PREFIX = 'DOC_SHIFT_RECS_V8_';
+  const CACHE_TTL_SEC = 900;
 
   function normalizeMedId(val) {
     return String(val === null || val === undefined ? '' : val)
@@ -15,6 +15,13 @@ const SvcWorkdayProfile = (() => {
       .replace(/\.0+$/, '')
       .replace(/[^0-9]/g, '')
       .replace(/^0+/, '');
+  }
+
+  function buildSourceSignature(ss) {
+    const urls = RepoDoctor.getDoctorInfoUrlsByArea(ss);
+    const idKanto = (UtilText.parseSpreadsheetUrl(urls.kantoUrl).spreadsheetId || '').slice(0, 8);
+    const idKansai = (UtilText.parseSpreadsheetUrl(urls.kansaiUrl).spreadsheetId || '').slice(0, 8);
+    return `${idKanto}_${idKansai}`;
   }
 
   function matchesBiweeklyAnchor(ymd, anchorYmd) {
@@ -26,9 +33,9 @@ const SvcWorkdayProfile = (() => {
     return diffDays >= 0 && (diffDays % 14 === 0);
   }
 
-  function loadDoctorRecordsCached(period, ss) {
+  function loadDoctorRecordsCached(period, ss, srcSig) {
     const cache = CacheService.getScriptCache();
-    const recKey = `${RECORDS_CACHE_PREFIX}${period.fiscalYear}_${period.term}`;
+    const recKey = `${RECORDS_CACHE_PREFIX}${period.fiscalYear}_${period.term}_${srcSig}`;
     try {
       const hit = cache.get(recKey);
       if (hit) {
@@ -84,7 +91,8 @@ const SvcWorkdayProfile = (() => {
       return buildEmptyProfile('');
     }
 
-    const cacheKey = `${PROFILE_CACHE_PREFIX}${period.matrixSheetName}_${normLic}`;
+    const srcSig = buildSourceSignature(ctx.ss);
+    const cacheKey = `${PROFILE_CACHE_PREFIX}${period.matrixSheetName}_${srcSig}_${normLic}`;
     const cache = CacheService.getScriptCache();
     try {
       const cached = cache.get(cacheKey);
@@ -94,7 +102,7 @@ const SvcWorkdayProfile = (() => {
       }
     } catch (e) {}
 
-    const allRecords = loadDoctorRecordsCached(period, ctx.ss);
+    const allRecords = loadDoctorRecordsCached(period, ctx.ss, srcSig);
     const matched = allRecords.filter(r => {
       if (normalizeMedId(r.licenseNo) !== normLic) return false;
       const joinOk = !r.joinDate || r.joinDate <= period.endYmd;
@@ -152,7 +160,7 @@ const SvcWorkdayProfile = (() => {
         if (!matchedEmpTypes.includes('定期非常勤')) matchedEmpTypes.push('定期非常勤');
       }
 
-      const parsed = NoteParser.parseDoctorRecord(rec, safeResolveBaseKey);
+      const parsed = NoteParser.parseDoctorRecord(rec, safeResolveBaseKey, baseInfo.baseByKey);
 
       dates.forEach(ymd => {
         const dm = UtilDate.getDayMeta(ymd);
@@ -193,7 +201,6 @@ const SvcWorkdayProfile = (() => {
       });
     });
 
-    // ★契約上の勤務日は無条件でブロック維持（有給・欠勤等による解除は行わず、勤怠側の登録枠のみ加算マージ）
     const ownSlotsByDate = {};
     Object.keys(remarksSlotsByDate).forEach(ymd => {
       ownSlotsByDate[ymd] = remarksSlotsByDate[ymd].slice();
@@ -214,7 +221,6 @@ const SvcWorkdayProfile = (() => {
       }
     }
 
-    // 定期非常勤の月別契約時間と月間スポット可能上限（80 - 契約時間）を算出
     const contractHoursByMonth = {};
     const spotLimitByMonth = {};
     const targetMonths = Array.isArray(period.months) ? period.months : [];

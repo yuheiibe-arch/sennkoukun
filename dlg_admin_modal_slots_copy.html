@@ -1,9 +1,18 @@
-<!DOCTYPE html>
-<html>
-  <head>
-    <base target="_top">
-  </head>
-  <body>
-    
-  </body>
-</html>
+<div id="slotsCopyTextModal" class="pop-backdrop" onclick="if(event.target===this)AdminSlotsConfig.closeCopyTextModal()">
+  <div class="pop-dialog" role="dialog" aria-modal="true" style="max-width:680px;">
+    <div class="pop-header">
+      <strong style="font-size:14px;">📋 チャット共有・告知用 公開募集枠テキスト</strong>
+      <button type="button" class="btn btn-light btn-xs" onclick="AdminSlotsConfig.closeCopyTextModal()">✕ 閉じる</button>
+    </div>
+    <div class="pop-body" style="overflow-y:auto;">
+      <div class="toolbar" style="margin-bottom:8px;">
+        <div class="btn-group">
+          <button type="button" id="copyModeBtn-withNth" class="btn btn-confirm btn-xs" onclick="AdminSlotsConfig.renderCopyText('withNth')">毎週枠 ＋ 第N週（隔週）枠</button>
+          <button type="button" id="copyModeBtn-weeklyOnly" class="btn btn-xs" onclick="AdminSlotsConfig.renderCopyText('weeklyOnly')">毎週枠のみ</button>
+        </div>
+        <button type="button" class="btn btn-success btn-xs" onclick="AdminSlotsConfig.copyTextareaToClipboard()">コピーする</button>
+      </div>
+      <textarea id="slotsCopyTextarea" readonly style="width:100%;min-height:380px;font-family:monospace;font-size:12.5px;line-height:1.6;padding:10px;background:#F8FAFC;"></textarea>
+    </div>
+  </div>
+</div>

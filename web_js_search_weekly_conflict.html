@@ -15,10 +15,10 @@ const SearchWeeklyConflict = (() => {
     });
     el.innerHTML = `
       <div class="weekly-conflict-dialog" onclick="event.stopPropagation()">
-        <div class="weekly-conflict-title">選択できない曜日・日程のご案内</div>
+        <div class="weekly-conflict-title">選択できない曜日・時間帯のご案内</div>
         <div id="weeklyConflictMessage" class="weekly-conflict-msg"></div>
         <div style="font-size:12px;color:#475569;margin-bottom:12px;line-height:1.5;">
-          ※同時間帯のご勤務・ご応募、または午後・夜間の別拠点移動が物理的に困難な日程が含まれているため、この曜日の毎週選択はブロックされています。「カレンダーから探す」または「勤務できる日から探す」より個別の日程をお選びください。
+          ※指定された時間帯（未指定時は終日すべての時間帯）にご自身の定期勤務・応募済み枠、または18時以降の別拠点移動不可の日程が含まれています。特定の日のみ応募する場合は「カレンダーから探す」または「勤務できる日から探す」をご利用ください。
         </div>
         <div class="weekly-conflict-actions">
           <button type="button" class="btn-primary sm-btn" onclick="SearchWeeklyConflict.closeModal()">閉じる</button>
@@ -44,10 +44,16 @@ const SearchWeeklyConflict = (() => {
     const sH = (info && info.startHour !== undefined) ? Number(info.startHour) : 9;
     const eH = (info && info.endHour !== undefined) ? Number(info.endHour) : 21;
     const timeRange = `${String(sH).padStart(2, '0')}:00-${String(eH).padStart(2, '0')}:00`;
-    const locName = (info && (info.baseName || info.displayName || info.base)) || '既存勤務枠';
-    const suffix = (info && info.sourceType === 'own') ? '勤務予定あり（または応募済み）です。' : '応募済みです。';
+    const locName = (info && (info.baseName || info.displayName || info.base)) || '既存枠';
 
-    return `${mmdd}（${dowFull}）${timeRange}で【${locName}】${suffix}`;
+    let suffix = 'すでに応募済みです。';
+    if (info && info.sourceType === 'own') {
+      suffix = 'ご自身の定期勤務予定があります。';
+    } else if (info && info.sourceType === 'cart') {
+      suffix = '現在カートで選択中です。';
+    }
+
+    return `${mmdd}（${dowFull}）${timeRange}：【${locName}】に${suffix}`;
   }
 
   function openModal(conflictsInput) {
@@ -60,7 +66,7 @@ const SearchWeeklyConflict = (() => {
     if (msgEl) {
       const lines = valid.slice(0, 4).map(formatSingleConflictLine);
       if (valid.length > 4) {
-        lines.push(`ほか ${valid.length - 4} 件の重複・移動不可日程があります。`);
+        lines.push(`ほか ${valid.length - 4} 日分の重複・移動不可日程があります。`);
       }
       msgEl.innerHTML = lines.map(l => `<div>${App.esc(l)}</div>`).join('');
     }
@@ -88,7 +94,6 @@ const SearchWeeklyConflict = (() => {
     return isNaN(dt.getTime()) ? -1 : dt.getDay();
   }
 
-  // 医師の既存シフト（常勤・定期非常勤）＋応募済み（審査中・確定）＋選択中カート枠を収集
   function collectDoctorBusySlots() {
     const list = [];
     const prof = (typeof App !== 'undefined' && App.state && App.state.doctorWorkdayProfile) || {};
@@ -140,29 +145,34 @@ const SearchWeeklyConflict = (() => {
       });
     });
 
-    // 重複除去
     const uniq = new Map();
     list.forEach(it => {
-      const k = `${it.ymd}_${it.startHour}_${it.endHour}_${it.baseName}`;
+      const k = `${it.ymd}_${it.startHour}_${it.endHour}_${it.baseName}_${it.sourceType}`;
       if (!uniq.has(k)) uniq.set(k, it);
     });
     return Array.from(uniq.values()).sort((a, b) => a.ymd.localeCompare(b.ymd));
   }
 
-  // 現在画面でチェックされている希望時間帯（未選択時は全時間帯＝終日想定）を取得
-  function getRequestedHourRanges() {
+  /**
+   * 選択中の希望時間帯候補を返す
+   * ・未チェック時は「午前・午後・夜間の3候補」を返し、1つでも空いている時間帯があれば曜日ロックしない
+   */
+  function getCandidateBands() {
     const amEl = document.querySelector('#step-search input[value="am"]');
     const pmEl = document.querySelector('#step-search input[value="pm"]');
     const ntEl = document.querySelector('#step-search input[value="night"]');
-    const ranges = [];
-    if (amEl && amEl.checked) ranges.push({ startHour: 9, endHour: 13 });
-    if (pmEl && pmEl.checked) ranges.push({ startHour: 15, endHour: 18 });
-    if (ntEl && ntEl.checked) ranges.push({ startHour: 18, endHour: 21 });
-    if (ranges.length === 0) {
-      // 時間帯未指定の場合、午後・夜間の別拠点移動不可や同時間帯重複を検知するため 9-21 で判定
-      ranges.push({ startHour: 9, endHour: 21 });
+    const bands = [];
+    if (amEl && amEl.checked) bands.push({ startHour: 9, endHour: 13 });
+    if (pmEl && pmEl.checked) bands.push({ startHour: 15, endHour: 18 });
+    if (ntEl && ntEl.checked) bands.push({ startHour: 18, endHour: 21 });
+    if (bands.length === 0) {
+      return [
+        { startHour: 9, endHour: 13 },
+        { startHour: 15, endHour: 18 },
+        { startHour: 18, endHour: 21 }
+      ];
     }
-    return ranges;
+    return bands;
   }
 
   function isPhysicallyBlocked(reqRange, busySlot, selectedBaseKeys) {
@@ -171,7 +181,6 @@ const SearchWeeklyConflict = (() => {
     const sB = busySlot.startHour;
     const eB = busySlot.endHour;
 
-    // 1. 実働時間帯の直接重複（休憩13-15時を除く）
     const expand = (s, e) => {
       const arr = [];
       for (let h = s; h < e; h++) {
@@ -181,27 +190,25 @@ const SearchWeeklyConflict = (() => {
       return arr;
     };
     const setA = new Set(expand(sA, eA));
-    const overlap = expand(sB, eB).some(h => setA.has(h));
-    if (overlap) return true;
+    if (expand(sB, eB).some(h => setA.has(h))) return true;
 
-    // 2. 午後（〜18:00）と夜間（18:00〜）が連続する場合の別拠点移動不可
+    // 18:00終了シフトと18:00以降夜間シフトが連続する場合：選択拠点に同一拠点が含まれていなければ移動不可
     const aEnds18 = (eA === 18 && sA < 18);
     const bEnds18 = (eB === 18 && sB < 18);
     const aIsNight = (sA >= 18 || eA > 18);
     const bIsNight = (sB >= 18 || eB > 18);
 
     if ((aEnds18 && bIsNight) || (bEnds18 && aIsNight)) {
-      if (!busySlot.baseKey) return true;
-      if (!selectedBaseKeys || selectedBaseKeys.size === 0) return true;
-      // 選択拠点の中に busySlot と異なる拠点が含まれていれば物理移動不可
-      const hasDifferentBase = Array.from(selectedBaseKeys).some(k => k !== busySlot.baseKey);
-      if (hasDifferentBase) return true;
+      if (busySlot.baseKey && selectedBaseKeys && selectedBaseKeys.size > 0) {
+        if (!selectedBaseKeys.has(busySlot.baseKey)) return true;
+      }
     }
-
     return false;
   }
 
-  // 対象月・除外日設定を考慮して、指定曜日(0..6)に物理移動不可・重複日程があるか返す
+  /**
+   * 指定曜日(0..6)について、候補時間帯が「すべて」塞がっている日（＝その日はどの候補時間帯も入れない日）があれば衝突リストを返す
+   */
   function getConflictsForDow(sfState, dowNum) {
     if (!isRegularOrFullTimeDoctor()) return [];
     const scopedMonths = (typeof SearchCalendar !== 'undefined' && typeof SearchCalendar.getScopedMonths === 'function')
@@ -213,10 +220,8 @@ const SearchWeeklyConflict = (() => {
     const excludedDates = (sfState && sfState.excludedDates) || new Set();
     const selectedBaseKeys = (sfState && sfState.selectedBaseKeys) || new Set();
 
-    const reqRanges = getRequestedHourRanges();
-    const busySlots = collectDoctorBusySlots();
-
-    return busySlots.filter(bs => {
+    const candidateBands = getCandidateBands();
+    const busySlots = collectDoctorBusySlots().filter(bs => {
       if (bs.dow !== Number(dowNum)) return false;
       if (scopedMonths.size > 0 && !scopedMonths.has(bs.ymd.slice(0, 7))) return false;
       if (excludedDates.has(bs.ymd)) return false;
@@ -225,11 +230,29 @@ const SearchWeeklyConflict = (() => {
         const mmdd = bs.ymd.slice(5);
         if (mmdd >= '12-29' || mmdd <= '01-03') return false;
       }
-      return reqRanges.some(rng => isPhysicallyBlocked(rng, bs, selectedBaseKeys));
+      return true;
     });
+
+    // 日付ごとにまとめ、候補時間帯がすべて塞がる日のみをブロック対象とする
+    const byDate = new Map();
+    busySlots.forEach(bs => {
+      if (!byDate.has(bs.ymd)) byDate.set(bs.ymd, []);
+      byDate.get(bs.ymd).push(bs);
+    });
+
+    const conflicts = [];
+    byDate.forEach(daySlots => {
+      const allBandsBlocked = candidateBands.every(band =>
+        daySlots.some(bs => isPhysicallyBlocked(band, bs, selectedBaseKeys))
+      );
+      if (allBandsBlocked) {
+        daySlots.forEach(bs => conflicts.push(bs));
+      }
+    });
+
+    return conflicts;
   }
 
-  // 「毎週から探す」ブロック内の曜日ボタン／チェックボックスに網掛け＆モーダルインターセプトを適用
   function syncWeeklyDowChipsUI(sfState) {
     const block = document.getElementById('weeklyFilterBlock');
     if (!block || !sfState) return;

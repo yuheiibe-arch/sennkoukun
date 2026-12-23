@@ -1,12 +1,14 @@
 /**
- * 役割: バックエンド「募集枠一覧」シートの生成・応募反映・確定時(【確定：〇〇】)の薄い赤着色・キャンセル復帰・アーカイブ保存
- * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_SheetInit.gs, 10_Repo_Master.gs, 10_Repo_Calendar.gs, 10_Repo_Doctor.gs, 10_Repo_Entry.gs, 20_Domain_SlotBuilder.gs
+ * 役割: バックエンド「募集枠一覧」シートのスコープ別生成・除外反映・確定状態＆他エリア保護マージ・アーカイブ保存
+ * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_SheetInit.gs,
+ *                 10_Repo_Master.gs, 10_Repo_Calendar.gs, 10_Repo_Doctor.gs, 10_Repo_Entry.gs,
+ *                 15_Repo_SlotExclusions.gs, 20_Domain_SlotBuilder.gs
  */
 const RepoRecruitmentBoard = (() => {
   const BOARD_SHEET_NAME = '募集枠一覧';
   const COLOR_CONFIRMED_SOFT_RED = '#FCE8E6';
   const COLOR_DEFAULT_WHITE = '#FFFFFF';
-  const MAX_DOCTOR_SLOTS = 6; // 1枠あたりに持たせる医師独立列の最大組数（応募医師N / 状態N）
+  const MAX_DOCTOR_SLOTS = 6;
 
   function buildBoardHeaders() {
     const baseCols = [
@@ -20,16 +22,35 @@ const RepoRecruitmentBoard = (() => {
     return baseCols.concat(docCols).concat(['枠ステータス', '確定日時', '備考']);
   }
 
-  /**
-   * 対象期間（例: 2026年度下期 10/1〜3/31）の1診目空き枠から「募集枠一覧」シートを生成・更新する
-   */
-  function generateRecruitmentBoard(ssOpt) {
+  function isBoardRowConfirmed(row, headers, confirmedSlotIds) {
+    const slotIdIdx = headers.indexOf('枠ID');
+    const wStatusIdx = headers.indexOf('枠ステータス');
+    const slotId = slotIdIdx >= 0 ? UtilText.cleanText(row[slotIdIdx]) : '';
+    if (slotId && confirmedSlotIds.has(slotId)) return true;
+
+    const wSt = wStatusIdx >= 0 ? UtilText.cleanText(row[wStatusIdx]) : '';
+    if (wSt === '確定済' || wSt === '確定') return true;
+
+    for (let i = 1; i <= MAX_DOCTOR_SLOTS; i++) {
+      const sIdx = headers.indexOf(`状態${i}`);
+      const stVal = sIdx >= 0 ? UtilText.cleanText(row[sIdx]) : '';
+      if (stVal.startsWith('【確定') || stVal === '確定') return true;
+    }
+    return false;
+  }
+
+  function generateRecruitmentBoard(ssOpt, optionsOpt) {
+    const opts = optionsOpt || {};
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
     const cfg = RepoSheetInit.readSettingsMap(ss);
     const K = Config.SETTING_KEYS;
     const period = UtilDate.resolveTargetPeriod(
       new Date(), cfg[K.TARGET_YEAR], cfg[K.TARGET_TERM], cfg[K.FORCE_OPEN]
     );
+    const termLabel = `${period.fiscalYear}年度${period.term}`;
+
+    const rawScope = UtilText.cleanText(opts.scopeArea || cfg[K.PUBLISH_SCOPE]);
+    const scopeArea = (rawScope === '関西' || rawScope === '関東') ? rawScope : 'すべて';
 
     const baseInfo = RepoMaster.loadBases(ss);
     const { map: holidayMap } = RepoCalendar.getHolidayMap(period, ss);
@@ -37,6 +58,10 @@ const RepoRecruitmentBoard = (() => {
     const closedRes = RepoCalendar.loadClosedDaysMap(period, baseInfo, ss);
     const docShift = RepoDoctor.loadDoctorShiftRecords(period, ss);
     const entries = RepoEntry.getAllEntries(ss);
+
+    const excludedMap = (typeof RepoSlotExclusions !== 'undefined' && typeof RepoSlotExclusions.loadActiveExcludedMap === 'function')
+      ? RepoSlotExclusions.loadActiveExcludedMap(period, baseInfo, holidayMap, ss)
+      : {};
 
     const provRefMap = {
       '関東': Number(cfg[K.PROV_WAGE_KANTO]) || Config.RULES.PROVISIONAL_WAGE_REF['関東'],
@@ -49,22 +74,64 @@ const RepoRecruitmentBoard = (() => {
       doctorRecords: docShift.records,
       holidayMap,
       closedMap: closedRes.closedMap,
+      excludedMap,
+      publishScope: scopeArea,
       entries,
       provRefMap,
       wageTable,
       showOverlap: Boolean(cfg[K.SHOW_OVERLAP])
     });
 
-    const sh = RepoSheetInit.ensureSheetWithHeaders(ss, BOARD_SHEET_NAME, buildBoardHeaders(), '#D2E3FC');
     const headers = buildBoardHeaders();
-    const rows = [];
+    const sh = RepoSheetInit.ensureSheetWithHeaders(ss, BOARD_SHEET_NAME, headers, '#D2E3FC');
 
+    const confirmedSlotIds = new Set();
+    entries.forEach(e => {
+      if (e.status === '確定' && e.ymd >= period.startYmd && e.ymd <= period.endYmd) {
+        confirmedSlotIds.add(`${e.baseKey}__${e.ymd}__${e.startHour}-${e.endHour}`);
+      }
+    });
+
+    const preservedRows = [];
+    const preservedSlotIds = new Set();
+    if (sh.getLastRow() > 1) {
+      const exHeaders = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(h => UtilText.cleanText(h));
+      const exVals = sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
+      const termIdx = exHeaders.indexOf('対象期');
+      const areaIdx = exHeaders.indexOf('エリア');
+      const slotIdx = exHeaders.indexOf('枠ID');
+
+      exVals.forEach(exRow => {
+        const sId = slotIdx >= 0 ? UtilText.cleanText(exRow[slotIdx]) : '';
+        if (!sId) return;
+        const rTerm = termIdx >= 0 ? UtilText.cleanText(exRow[termIdx]) : '';
+        if (rTerm && rTerm !== termLabel) return;
+
+        const rArea = areaIdx >= 0 ? UtilText.cleanText(exRow[areaIdx]) : '';
+        const isOtherArea = (scopeArea !== 'すべて' && rArea && rArea !== scopeArea);
+        const isConfirmed = isBoardRowConfirmed(exRow, exHeaders, confirmedSlotIds);
+
+        if (isOtherArea || isConfirmed) {
+          if (preservedSlotIds.has(sId)) return;
+          preservedSlotIds.add(sId);
+          const mappedRow = headers.map(h => {
+            const cIdx = exHeaders.indexOf(h);
+            return cIdx >= 0 ? exRow[cIdx] : '';
+          });
+          preservedRows.push(mappedRow);
+        }
+      });
+    }
+
+    const newRows = [];
     built.cards.forEach(card => {
       card.options.forEach(opt => {
         const slotId = `${card.baseKey}__${card.ymd}__${opt.startHour}-${opt.endHour}`;
+        if (preservedSlotIds.has(slotId)) return;
+
         const rowMap = {
           '枠ID': slotId,
-          '対象期': `${period.fiscalYear}年度${period.term}`,
+          '対象期': termLabel,
           '日付': UtilDate.toSlashYmd(card.ymd),
           '曜日': card.dowJa,
           'エリア': card.area,
@@ -85,24 +152,49 @@ const RepoRecruitmentBoard = (() => {
           rowMap[`応募医師${i}`] = '';
           rowMap[`状態${i}`] = '';
         }
-        rows.push(headers.map(h => rowMap[h] !== undefined ? rowMap[h] : ''));
+        newRows.push(headers.map(h => rowMap[h] !== undefined ? rowMap[h] : ''));
       });
     });
 
+    const dateColIdx = headers.indexOf('日付');
+    const areaColIdx = headers.indexOf('エリア');
+    const baseColIdx = headers.indexOf('拠点');
+    const startColIdx = headers.indexOf('開始');
+    const collator = new Intl.Collator('ja');
+
+    const allRows = preservedRows.concat(newRows).sort((a, b) => {
+      const dA = UtilDate.toYmd(a[dateColIdx]) || '';
+      const dB = UtilDate.toYmd(b[dateColIdx]) || '';
+      if (dA !== dB) return dA < dB ? -1 : 1;
+      const arCmp = collator.compare(String(a[areaColIdx] || ''), String(b[areaColIdx] || ''));
+      if (arCmp !== 0) return arCmp;
+      const bsCmp = collator.compare(String(a[baseColIdx] || ''), String(b[baseColIdx] || ''));
+      if (bsCmp !== 0) return bsCmp;
+      return Number(a[startColIdx] || 0) - Number(b[startColIdx] || 0);
+    });
+
     if (sh.getLastRow() > 1) {
-      sh.getRange(2, 1, sh.getMaxRows() - 1, headers.length).clearContent().setBackground(COLOR_DEFAULT_WHITE);
+      sh.getRange(2, 1, sh.getMaxRows() - 1, headers.length)
+        .clear({ contentsOnly: true, validationsOnly: true })
+        .setBackground(COLOR_DEFAULT_WHITE);
     }
-    if (rows.length > 0) {
-      sh.getRange(2, 1, rows.length, headers.length).setValues(rows);
-      applyBoardValidationsAndColors(sh, rows.length);
+    if (allRows.length > 0) {
+      sh.getRange(2, 1, allRows.length, headers.length).setValues(allRows);
+      applyBoardValidationsAndColors(sh, allRows.length);
     }
 
-    // 既存の希望集約データがあれば最新状態で反映
     syncBoardFromEntries(ss);
-    return { boardSheetName: BOARD_SHEET_NAME, period, slotCount: rows.length };
+    return {
+      boardSheetName: BOARD_SHEET_NAME,
+      period,
+      scopeArea,
+      slotCount: allRows.length,
+      count: allRows.length,
+      addedCount: newRows.length,
+      preservedCount: preservedRows.length
+    };
   }
 
-  /** 各医師の状態列にプルダウンを設定し、【確定：〇〇】の薄い赤着色を適用する */
   function applyBoardValidationsAndColors(sh, rowCount) {
     if (!sh || rowCount <= 0) return;
     const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0];
@@ -132,8 +224,8 @@ const RepoRecruitmentBoard = (() => {
           rowConfirmed = true;
         }
       }
-      if (rowConfirmed) {
-        const statusColIdx = headers.indexOf('枠ステータス');
+      const statusColIdx = headers.indexOf('枠ステータス');
+      if (rowConfirmed || (statusColIdx >= 0 && UtilText.cleanText(r[statusColIdx]) === '確定済')) {
         if (statusColIdx >= 0) bgs[rIdx][statusColIdx] = COLOR_CONFIRMED_SOFT_RED;
       }
     });
@@ -141,10 +233,6 @@ const RepoRecruitmentBoard = (() => {
     sh.getRange(2, 1, rowCount, headers.length).setBackgrounds(bgs);
   }
 
-  /**
-   * 希望集約シートの最新状態（応募・確定・見送り・キャンセル/取り下げ）を「募集枠一覧」の独立列へ同期する
-   * ・キャンセル（取り下げ）された枠は空欄に戻し、薄い赤着色も元に戻す
-   */
   function syncBoardFromEntries(ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
     const sh = ss.getSheetByName(BOARD_SHEET_NAME);
@@ -172,6 +260,10 @@ const RepoRecruitmentBoard = (() => {
       const slotId = UtilText.cleanText(row[slotIdCol]);
       const matched = bySlot[slotId] || [];
 
+      if (matched.length === 0 && isBoardRowConfirmed(row, headers, new Set())) {
+        return;
+      }
+
       for (let i = 1; i <= MAX_DOCTOR_SLOTS; i++) {
         const dCol = headers.indexOf(`応募医師${i}`);
         const sCol = headers.indexOf(`状態${i}`);
@@ -182,7 +274,9 @@ const RepoRecruitmentBoard = (() => {
         } else {
           if (dCol >= 0) row[dCol] = item.name;
           if (sCol >= 0) {
-            row[sCol] = item.status === '確定' ? `【確定：${item.name}】` : '未確定';
+            row[sCol] = item.status === '確定'
+              ? `【確定：${item.name}】`
+              : (item.status === '見送り' ? '見送り' : '未確定');
           }
         }
       }
@@ -197,7 +291,6 @@ const RepoRecruitmentBoard = (() => {
     applyBoardValidationsAndColors(sh, rowCount);
   }
 
-  /** 現在の募集枠一覧を「2026年度下期先行応募」等のアーカイブシートへ複製保存する */
   function archiveCurrentBoard(ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
     const sh = ss.getSheetByName(BOARD_SHEET_NAME);

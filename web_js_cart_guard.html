@@ -1,0 +1,152 @@
+<!-- web_js_cart_guard.html -->
+<script>
+const CartGuard = (() => {
+  const MAX_CONSECUTIVE_DAYS = 11;
+
+  function getCartArray() {
+    if (!App.state) App.state = {};
+    if (!Array.isArray(App.state.cart)) App.state.cart = [];
+    return App.state.cart;
+  }
+
+  function isFullTimeDoctor() {
+    const doc = (App && App.state && App.state.doctor) || {};
+    const prof = (App && App.state && App.state.doctorWorkdayProfile) || {};
+    return Boolean(doc.isFullTime || prof.isFullTime || prof.isActiveFullTime);
+  }
+
+  function isPartTimeDoctor() {
+    if (isFullTimeDoctor()) return false;
+    const doc = (App && App.state && App.state.doctor) || {};
+    const prof = (App && App.state && App.state.doctorWorkdayProfile) || {};
+    return Boolean(doc.isPartTime || prof.isPartTime);
+  }
+
+  function canShowWage() {
+    if (isFullTimeDoctor()) return false;
+    const doc = (App && App.state && App.state.doctor) || {};
+    const prof = (App && App.state && App.state.doctorWorkdayProfile) || {};
+    if (doc.showWage === false || prof.showWage === false) return false;
+    return true;
+  }
+
+  function isNightOrLateSlot(startHour, endHour) {
+    const s = Number(startHour);
+    const e = Number(endHour);
+    return e > 18 || s >= 18 || (s === 17 && e === 20);
+  }
+
+  function endsAt18Daytime(startHour, endHour) {
+    const s = Number(startHour);
+    const e = Number(endHour);
+    return e === 18 && s < 18;
+  }
+
+  function hasCrossBaseTransferConflict(baseA, sA, eA, baseB, sB, eB) {
+    if (!baseA || !baseB || baseA === baseB) return false;
+    const aEnds18 = endsAt18Daytime(sA, eA);
+    const bEnds18 = endsAt18Daytime(sB, eB);
+    const aIsNight = isNightOrLateSlot(sA, eA);
+    const bIsNight = isNightOrLateSlot(sB, eB);
+    return (aEnds18 && bIsNight) || (bEnds18 && aIsNight);
+  }
+
+  function hasHourOverlap(s1, e1, s2, e2) {
+    return Math.max(Number(s1), Number(s2)) < Math.min(Number(e1), Number(e2));
+  }
+
+  function calcMaxConsecutiveDays(ymdList) {
+    const uniq = Array.from(new Set((ymdList || []).filter(Boolean))).sort();
+    if (uniq.length === 0) return 0;
+    let maxRun = 1;
+    let curRun = 1;
+    for (let i = 1; i < uniq.length; i++) {
+      const d1 = new Date(uniq[i - 1] + 'T00:00:00');
+      const d2 = new Date(uniq[i] + 'T00:00:00');
+      const diff = Math.round((d2.getTime() - d1.getTime()) / 86400000);
+      if (diff === 1) {
+        curRun++;
+        if (curRun > maxRun) maxRun = curRun;
+      } else if (diff > 1) {
+        curRun = 1;
+      }
+    }
+    return maxRun;
+  }
+
+  function getActiveCommitments() {
+    const mp = (App && App.state && App.state.myPage) || {};
+    return Array.isArray(mp.activeCommitments) ? mp.activeCommitments : [];
+  }
+
+  function getOwnSlotsByDate() {
+    const prof = (App && App.state && App.state.doctorWorkdayProfile) || {};
+    return prof.ownSlotsByDate || {};
+  }
+
+  function checkOptionBlocked(ymd, startHour, endHour, cardId, optionId, baseKey) {
+    const s = Number(startHour);
+    const e = Number(endHour);
+    const ownMap = getOwnSlotsByDate();
+    const ownList = Array.isArray(ownMap[ymd]) ? ownMap[ymd] : [];
+
+    for (let i = 0; i < ownList.length; i++) {
+      const ow = ownList[i];
+      if (hasHourOverlap(ow.startHour, ow.endHour, s, e)) {
+        return { blocked: true, reason: `ご自身の勤務（${ow.displayName || '自院'} ${ow.startHour}-${ow.endHour}）と重複` };
+      }
+      if (hasCrossBaseTransferConflict(baseKey, s, e, ow.baseKey, ow.startHour, ow.endHour)) {
+        return { blocked: true, reason: '18:00終了と別拠点夜間枠の移動不可' };
+      }
+    }
+
+    const activeList = getActiveCommitments();
+    for (let i = 0; i < activeList.length; i++) {
+      const ac = activeList[i];
+      if (ac.ymd !== ymd) continue;
+      if (hasHourOverlap(ac.startHour, ac.endHour, s, e)) {
+        return { blocked: true, reason: `応募済枠（${ac.displayName || ''} ${ac.startHour}-${ac.endHour}）と重複` };
+      }
+      if (hasCrossBaseTransferConflict(baseKey, s, e, ac.baseKey, ac.startHour, ac.endHour)) {
+        return { blocked: true, reason: '応募済枠との18時拠点間移動不可' };
+      }
+    }
+
+    const cart = getCartArray();
+    for (let i = 0; i < cart.length; i++) {
+      const it = cart[i];
+      if (it.cardId === cardId && it.optionId === optionId) continue;
+      if (it.ymd !== ymd) continue;
+      if (hasHourOverlap(it.startHour, it.endHour, s, e)) {
+        return { blocked: true, reason: `選択中枠（${it.displayName || ''} ${it.startHour}-${it.endHour}）と重複` };
+      }
+      if (hasCrossBaseTransferConflict(baseKey, s, e, it.baseKey, it.startHour, it.endHour)) {
+        return { blocked: true, reason: '選択中枠との18時拠点間移動不可' };
+      }
+    }
+
+    const workDays = new Set();
+    Object.keys(ownMap).forEach(d => {
+      if (Array.isArray(ownMap[d]) && ownMap[d].length > 0) workDays.add(d);
+    });
+    activeList.forEach(ac => { if (ac.ymd) workDays.add(ac.ymd); });
+    cart.forEach(it => { if (it.ymd) workDays.add(it.ymd); });
+
+    if (!workDays.has(ymd)) {
+      const sim = Array.from(workDays).concat([ymd]);
+      if (calcMaxConsecutiveDays(sim) > MAX_CONSECUTIVE_DAYS) {
+        return { blocked: true, reason: '12連勤以上となるため選択不可' };
+      }
+    }
+
+    return { blocked: false, reason: '' };
+  }
+
+  return {
+    isFullTimeDoctor,
+    isPartTimeDoctor,
+    canShowWage,
+    checkOptionBlocked
+  };
+})();
+</script>

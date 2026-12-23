@@ -29,7 +29,12 @@ const SearchFilter = (() => {
   function isExistingWorker() { return SearchRoleUI.isExistingWorker(); }
   function syncDoctorRoleUI() { SearchRoleUI.syncDoctorRoleUI(state); }
 
-  /** ログイン医師が切り替わった際、関西医師または関西限定公開中なら関西を全選択状態で初期化する */
+  function syncWeeklyChipsIfNeeded() {
+    if (typeof SearchWeeklyConflict !== 'undefined' && typeof SearchWeeklyConflict.syncWeeklyDowChipsUI === 'function') {
+      SearchWeeklyConflict.syncWeeklyDowChipsUI(state);
+    }
+  }
+
   function applyDoctorDefaultLocationIfNeeded() {
     const curLic = String((App.state && App.state.doctor && App.state.doctor.licenseNo) || '').trim();
     if (!curLic || state.initializedForDoctorLic === curLic) return;
@@ -64,6 +69,7 @@ const SearchFilter = (() => {
 
   function refreshAfterChange(resetCards) {
     syncLocationAvailability();
+    syncWeeklyChipsIfNeeded();
     SearchSummary.render(state);
     if (state.searchExecuted) {
       SearchCards.render(Boolean(resetCards));
@@ -94,6 +100,7 @@ const SearchFilter = (() => {
     SearchCalendar.render(state);
     SearchCalendar.renderDow(state);
     syncLocationAvailability();
+    syncWeeklyChipsIfNeeded();
     SearchSummary.render(state);
     SearchCards.render(true);
   }
@@ -291,6 +298,7 @@ const SearchFilter = (() => {
     SearchCalendar.renderDow(state);
     SearchLocation.renderPrefChips(state);
     SearchLocation.renderBaseDrawer(state);
+    syncWeeklyChipsIfNeeded();
     SearchSummary.render(state);
     SearchCards.render(true);
   }
