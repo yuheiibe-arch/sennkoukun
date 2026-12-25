@@ -1,12 +1,11 @@
 /**
- * 役割: 管理者ワークベンチの別タブ（Webアプリ全画面）URL生成（無効な旧デプロイID除外・正規パス変換対応）・専用キー認証・ダッシュボード補助
+ * 役割: 管理者ワークベンチの別タブURL生成・医師案内用の応募画面URL取得・専用キー認証・ダッシュボード補助
  * 依存: 00_Config.gs, 10_Repo_SheetInit.gs, 10_Repo_Entry.gs, 30_Svc_Slots.gs
  */
 const AdminWeb = (() => {
   const PROP_KEY = 'CAPS_ADMIN_WEB_KEY_V1';
   const PROP_CUSTOM_EXEC_URL = 'CAPS_ADMIN_EXEC_URL_V1';
 
-  // GASが誤返却するアーカイブ済み旧デプロイIDと、動作確認済みの最新ヘッドURL
   const DEAD_DEPLOY_IDS = [
     'AKfycbzmikrnvhEQJBUrnA8VKaEwW0ULOY6n1LkisFr58B90JfNidjk'
   ];
@@ -62,7 +61,7 @@ const AdminWeb = (() => {
       throw new Error('「https://script.google.com/.../exec」形式のWebアプリURLを入力してください。');
     }
     if (isDeadDeployUrl(clean)) {
-      throw new Error('このデプロイID（AKfycbzmikrn...）は無効化されているため使用できません。「デプロイ → 新しいデプロイ」で発行したURLを指定するか、空欄で保存してください。');
+      throw new Error('このデプロイIDは無効化されているため使用できません。「デプロイ → 新しいデプロイ」で発行したURLを指定するか、空欄で保存してください。');
     }
     PropertiesService.getScriptProperties().setProperty(PROP_CUSTOM_EXEC_URL, clean);
     return { ok: true, url: getAdminUrl() };
@@ -91,6 +90,11 @@ const AdminWeb = (() => {
     } catch (e) {}
 
     return VERIFIED_DEV_URL;
+  }
+
+  /** 招待案内メールに記載する医師応募画面のベースURL（管理パラメータなし） */
+  function getApplicantUrl() {
+    return resolveBaseWebAppUrl();
   }
 
   function getAdminUrl() {
@@ -127,7 +131,8 @@ const AdminWeb = (() => {
     return {
       mode: mode || 'webapp',
       adminKey: getOrCreateKey(),
-      adminUrl: getAdminUrl()
+      adminUrl: getAdminUrl(),
+      applicantUrl: getApplicantUrl()
     };
   }
 
@@ -263,7 +268,7 @@ const AdminWeb = (() => {
       <input id="curUrlInp" class="inp" type="text" readonly value="${url}" onclick="this.select()">
 
       <div class="fix-box">
-        <div style="font-size:11px;color:#64748B;margin-bottom:5px;">※任意：シート編集権限のない担当者にも共有する場合のみ、「デプロイ → 新しいデプロイ」で発行した <code>.../exec</code> URLを保存してください（通常は空欄のままで上記URLから開けます）：</div>
+        <div style="font-size:11px;color:#64748B;margin-bottom:5px;">※本番公開用URL（<code>.../exec</code>）を固定登録すると、招待案内メールの応募URLにもそのURLが自動記載されます：</div>
         <div style="display:flex;gap:6px;">
           <input id="customExecInp" class="inp" style="background:#FFFFFF;" type="text" value="${savedBase}" placeholder="空欄のまま（自動解決）">
           <button type="button" class="btn-save" onclick="saveExec()">保存</button>
@@ -301,6 +306,7 @@ const AdminWeb = (() => {
     rotateKey,
     normalizeGasWebAppUrl,
     saveCustomExecUrl,
+    getApplicantUrl,
     getAdminUrl,
     assertAdminAccess,
     getClientInit,

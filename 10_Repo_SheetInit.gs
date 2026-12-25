@@ -1,9 +1,11 @@
 /**
- * 役割: 全シート自動生成、設定シートの回答期限項目シード・自動補完、外部マスタからの「拠点アクセス」同期、外部マスタ接続診断
+ * 役割: 全シート自動生成、設定シートのエリア別回答期限・受付停止項目シード・自動補完、外部マスタ同期、接続診断
  * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 02_SheetResolver.gs
  */
 const RepoSheetInit = (() => {
-  const DEADLINE_DESC = '例: 2027/01/20 23:59（日時を過ぎると新規応募を自動ロック。空欄で期限なし）';
+  const DEADLINE_DESC = '例: 2027/01/20 23:59（共通の回答期限。エリア別が空欄のときに適用）';
+  const DEADLINE_KANTO_DESC = '例: 2027/02/10 23:59（関東エリア専用の回答期限。空欄なら共通期限を使用）';
+  const DEADLINE_KANSAI_DESC = '例: 2027/01/31 18:00（関西エリア専用の回答期限。空欄なら共通期限を使用）';
 
   function ensureSheetWithHeaders(ss, sheetName, headers, headerBg) {
     let sh = ss.getSheetByName(sheetName);
@@ -18,51 +20,67 @@ const RepoSheetInit = (() => {
     return sh;
   }
 
-  /** 既存の設定シートに「回答期限」行がまだ無ければ、「受付停止」の直前（または末尾）へ自動補完する */
+  /** 既存の設定シートに「回答期限（共通／関東／関西）」「受付停止（関東／関西）」が無ければ自動補完する */
   function ensureDeadlineSettingRow(ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
     const sh = ss.getSheetByName(Config.SHEETS.SETTINGS);
     if (!sh || sh.getLastRow() < 2) return;
     const K = Config.SETTING_KEYS;
-    const keys = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getDisplayValues().map(r => String(r[0] || '').trim());
-    if (keys.indexOf(K.ENTRY_DEADLINE) !== -1) return;
 
-    const stopIdx = keys.indexOf(K.STOP_ACCEPT);
-    if (stopIdx !== -1) {
-      const targetRow = stopIdx + 2;
-      sh.insertRowBefore(targetRow);
-      sh.getRange(targetRow, 1, 1, 3).setValues([[K.ENTRY_DEADLINE, '', DEADLINE_DESC]]).clearDataValidations();
-      sh.getRange(targetRow, 2).setNumberFormat('@');
-    } else {
-      const nextRow = sh.getLastRow() + 1;
-      sh.getRange(nextRow, 1, 1, 3).setValues([[K.ENTRY_DEADLINE, '', DEADLINE_DESC]]);
-      sh.getRange(nextRow, 2).setNumberFormat('@');
-    }
+    const requiredItems = [
+      { key: K.ENTRY_DEADLINE,        defVal: '',    isText: true,  isCheckbox: false, desc: DEADLINE_DESC },
+      { key: K.ENTRY_DEADLINE_KANTO,  defVal: '',    isText: true,  isCheckbox: false, desc: DEADLINE_KANTO_DESC },
+      { key: K.ENTRY_DEADLINE_KANSAI, defVal: '',    isText: true,  isCheckbox: false, desc: DEADLINE_KANSAI_DESC },
+      { key: K.STOP_ACCEPT_KANTO,     defVal: false, isText: false, isCheckbox: true,  desc: 'ONにすると関東エリアのみ新規応募送信を停止（ロック）' },
+      { key: K.STOP_ACCEPT_KANSAI,    defVal: false, isText: false, isCheckbox: true,  desc: 'ONにすると関西エリアのみ新規応募送信を停止（ロック）' }
+    ];
+
+    requiredItems.forEach(item => {
+      const curKeys = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getDisplayValues().map(r => String(r[0] || '').trim());
+      if (curKeys.indexOf(item.key) !== -1) return;
+
+      const anchorIdx = curKeys.indexOf(K.SHOW_OVERLAP);
+      const targetRow = anchorIdx !== -1 ? (anchorIdx + 2) : (sh.getLastRow() + 1);
+      if (anchorIdx !== -1) {
+        sh.insertRowBefore(targetRow);
+      }
+      sh.getRange(targetRow, 1, 1, 3).setValues([[item.key, item.defVal, item.desc]]).clearDataValidations();
+      const valCell = sh.getRange(targetRow, 2);
+      if (item.isText) {
+        valCell.setNumberFormat('@');
+      } else if (item.isCheckbox) {
+        valCell.insertCheckboxes();
+      }
+    });
   }
 
   function seedSettingsSheet(sh) {
     const K = Config.SETTING_KEYS;
     const U = Config.DEFAULT_URLS;
     const defaults = [
-      [K.TARGET_YEAR,       '',          '空欄で実行月から自動判定（例: 2026, 2027）'],
-      [K.TARGET_TERM,       '自動',      '自動 ／ 上期 ／ 下期'],
-      [K.PUBLISH_SCOPE,     'すべて',    'すべて ／ 関西 ／ 関東（プレリリース時の公開エリア制限）'],
-      [K.FORCE_OPEN,        true,        '開発・期間外テスト時はON、本番自動スケジュール時はOFF'],
-      [K.ENTRY_DEADLINE,    '',          DEADLINE_DESC],
-      [K.STOP_ACCEPT,       false,       'ONにすると公開期間中でも新規応募送信を停止'],
-      [K.SHOW_OVERLAP,      false,       'ONにすると医師画面に「希望者あり」を表示（初期OFF）'],
-      [K.MONTHLY_LIMIT,     Config.RULES.MONTHLY_LIMIT_HOURS, '月間の確定上限時間（既定: 80）'],
-      [K.PROV_WAGE_KANTO,   Config.RULES.PROVISIONAL_WAGE_REF['関東'], '年末年始・土曜祝日の昨年度実績表示（関東）'],
-      [K.PROV_WAGE_KANSAI,  Config.RULES.PROVISIONAL_WAGE_REF['関西'], '年末年始・土曜祝日の昨年度実績表示（関西）'],
-      [K.URL_BASE_MASTER,   U.BASE_MASTER,   '正規表現（拠点名）スプレッドシートURL'],
-      [K.URL_WAGE_MASTER,   U.WAGE_MASTER,   '時給マスタURL（対象年度・期のシートを自動選択）'],
-      [K.URL_DOCTOR_INFO,   U.DOCTOR_INFO,   '医師情報ファイルURL（常勤◯年度・定期非常勤◯年度を自動選択）'],
-      [K.URL_DOCTOR_MASTER, U.DOCTOR_MASTER, '医師マスタURL（氏名・メアド照合およびメアド変更反映先）'],
-      [K.URL_CLOSED_DAYS,   U.CLOSED_DAYS,   '未充足報告シート（休館日）URL'],
-      [K.URL_ACCESS_MASTER, U.ACCESS_MASTER, '外部アクセス一覧シートURL（拠点アクセスシートへの自動同期元）'],
-      [K.URL_CAPS_MAIL_API, U.CAPS_MAIL_API, 'caps365.jp側メール中継WebアプリURL（Phase 3で設定）'],
-      [K.MAIL_SUBJECT,      Config.DEFAULT_MAIL.SUBJECT, '結果メール件名テンプレート'],
-      [K.MAIL_BODY,         Config.DEFAULT_MAIL.BODY,    '結果メール本文テンプレート']
+      [K.TARGET_YEAR,           '',          '空欄で実行月から自動判定（例: 2026, 2027）'],
+      [K.TARGET_TERM,           '自動',      '自動 ／ 上期 ／ 下期'],
+      [K.PUBLISH_SCOPE,         'すべて',    'すべて ／ 関西 ／ 関東（未公開側のエリアは医師画面で「準備中」表示）'],
+      [K.FORCE_OPEN,            true,        '開発・期間外テスト時はON、本番自動スケジュール時はOFF'],
+      [K.ENTRY_DEADLINE,        '',          DEADLINE_DESC],
+      [K.ENTRY_DEADLINE_KANTO,  '',          DEADLINE_KANTO_DESC],
+      [K.ENTRY_DEADLINE_KANSAI, '',          DEADLINE_KANSAI_DESC],
+      [K.STOP_ACCEPT,           false,       'ONにすると全国（両エリア）の新規応募送信を停止'],
+      [K.STOP_ACCEPT_KANTO,     false,       'ONにすると関東エリアのみ新規応募送信を停止（ロック）'],
+      [K.STOP_ACCEPT_KANSAI,    false,       'ONにすると関西エリアのみ新規応募送信を停止（ロック）'],
+      [K.SHOW_OVERLAP,          false,       'ONにすると医師画面に「希望者あり」を表示（初期OFF）'],
+      [K.MONTHLY_LIMIT,         Config.RULES.MONTHLY_LIMIT_HOURS, '月間の確定上限時間（既定: 80）'],
+      [K.PROV_WAGE_KANTO,       Config.RULES.PROVISIONAL_WAGE_REF['関東'], '年末年始・土曜祝日の昨年度実績表示（関東）'],
+      [K.PROV_WAGE_KANSAI,      Config.RULES.PROVISIONAL_WAGE_REF['関西'], '年末年始・土曜祝日の昨年度実績表示（関西）'],
+      [K.URL_BASE_MASTER,       U.BASE_MASTER,   '正規表現（拠点名）スプレッドシートURL'],
+      [K.URL_WAGE_MASTER,       U.WAGE_MASTER,   '時給マスタURL（対象年度・期のシートを自動選択）'],
+      [K.URL_DOCTOR_INFO,       U.DOCTOR_INFO,   '医師情報ファイルURL（常勤◯年度・定期非常勤◯年度を自動選択）'],
+      [K.URL_DOCTOR_MASTER,     U.DOCTOR_MASTER, '医師マスタURL（氏名・メアド照合およびメアド変更反映先）'],
+      [K.URL_CLOSED_DAYS,       U.CLOSED_DAYS,   '未充足報告シート（休館日）URL'],
+      [K.URL_ACCESS_MASTER,     U.ACCESS_MASTER, '外部アクセス一覧シートURL（拠点アクセスシートへの自動同期元）'],
+      [K.URL_CAPS_MAIL_API,     U.CAPS_MAIL_API, 'caps365.jp側メール中継WebアプリURL（Phase 3で設定）'],
+      [K.MAIL_SUBJECT,          Config.DEFAULT_MAIL.SUBJECT, '結果メール件名テンプレート'],
+      [K.MAIL_BODY,             Config.DEFAULT_MAIL.BODY,    '結果メール本文テンプレート']
     ];
 
     const lastRow = sh.getLastRow();
@@ -95,16 +113,16 @@ const RepoSheetInit = (() => {
         cell.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['自動', '上期', '下期'], true).build());
       } else if (key === K.PUBLISH_SCOPE) {
         cell.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['すべて', '関西', '関東'], true).build());
-      } else if ([K.FORCE_OPEN, K.STOP_ACCEPT, K.SHOW_OVERLAP].includes(key)) {
+      } else if ([K.FORCE_OPEN, K.STOP_ACCEPT, K.STOP_ACCEPT_KANTO, K.STOP_ACCEPT_KANSAI, K.SHOW_OVERLAP].includes(key)) {
         cell.insertCheckboxes();
-      } else if (key === K.ENTRY_DEADLINE) {
+      } else if ([K.ENTRY_DEADLINE, K.ENTRY_DEADLINE_KANTO, K.ENTRY_DEADLINE_KANSAI].includes(key)) {
         cell.clearDataValidations();
         cell.setNumberFormat('@');
       }
     });
-    sh.setColumnWidth(1, 290);
+    sh.setColumnWidth(1, 300);
     sh.setColumnWidth(2, 420);
-    sh.setColumnWidth(3, 380);
+    sh.setColumnWidth(3, 390);
   }
 
   function readSettingsMap(ss) {

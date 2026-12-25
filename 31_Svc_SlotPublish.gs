@@ -1,5 +1,5 @@
 /**
- * 役割: 管理画面「募集枠生成・公開除外設定」および「回答期限・受付ロック設定」の保存・設定シート同期サービス
+ * 役割: 管理画面「募集枠生成・公開除外設定」および「関東／関西別の回答期限・公開範囲・受付ロック設定」の保存・設定シート同期サービス
  * 依存: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 02_SheetResolver.gs, 10_Repo_*.gs,
  *       15_Repo_SlotExclusions.gs, 21_Domain_SlotPatternBuilder.gs, 30_Svc_Slots.gs
  */
@@ -33,30 +33,30 @@ const SvcSlotPublish = (() => {
 
   function getSlotPublishInitConfig(ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
-    const cfg = RepoSheetInit.readSettingsMap(ss);
+    const ctx = SvcSlots.getCurrentContext(ss);
+    const cfg = ctx.cfg;
     const K = Config.SETTING_KEYS;
 
     const rawYear = String(cfg[K.TARGET_YEAR] === undefined || cfg[K.TARGET_YEAR] === null ? '' : cfg[K.TARGET_YEAR]).trim();
     const rawTerm = UtilText.cleanText(cfg[K.TARGET_TERM]) || '自動';
-    const publishScope = RepoSlotExclusions.getPublishScope(ss);
+    const publishScope = ctx.publishScope;
     const urls = RepoDoctor.getDoctorInfoUrlsByArea(ss);
 
-    const currentPeriod = UtilDate.resolveTargetPeriod(new Date(), rawYear, rawTerm, cfg[K.FORCE_OPEN]);
     const autoPeriod = UtilDate.resolveTargetPeriod(new Date(), '', '自動', true);
     const savedExclusions = RepoSlotExclusions.loadExclusionRules(ss).filter(r => r.enabled);
-    const deadline = UtilDate.parseDeadlineInfo(cfg[K.ENTRY_DEADLINE], new Date());
-    const manualStop = Boolean(cfg[K.STOP_ACCEPT]);
 
     return {
       ok: true,
       rawTargetYear: rawYear,
       rawTargetTerm: rawTerm,
-      currentPeriod,
+      currentPeriod: ctx.period,
       autoPeriod,
       publishScope,
-      deadline,
-      manualStop,
-      stopAccept: Boolean(manualStop || deadline.isExpired),
+      deadline: ctx.deadline,
+      commonDeadline: ctx.commonDeadline,
+      manualStop: ctx.manualStop,
+      stopAccept: ctx.stopAccept,
+      areaStates: ctx.areaStates,
       doctorInfoUrl: urls.defaultUrl,
       kantoDoctorUrl: urls.kantoUrl,
       kansaiDoctorUrl: urls.kansaiUrl,
@@ -70,57 +70,86 @@ const SvcSlotPublish = (() => {
     };
   }
 
+  function writeTextSettingCell(ss, keyName, textVal, descText) {
+    const sh = ss.getSheetByName(Config.SHEETS.SETTINGS);
+    if (sh && sh.getLastRow() >= 2) {
+      const keys = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getDisplayValues().map(r => String(r[0] || '').trim());
+      const idx = keys.indexOf(keyName);
+      if (idx !== -1) {
+        const cell = sh.getRange(idx + 2, 2);
+        cell.clearDataValidations();
+        cell.setNumberFormat('@');
+        cell.setValue(textVal);
+        return;
+      }
+    }
+    RepoSlotExclusions.setSettingValue(ss, keyName, textVal, descText);
+  }
+
+  function parseOrFormatDeadlineField(rawInput, labelName) {
+    const clean = UtilText.cleanText(rawInput);
+    if (!clean) return '';
+    const parsed = UtilDate.parseDeadlineInfo(clean, new Date());
+    if (!parsed.hasDeadline) {
+      throw new Error(`${labelName}の日時形式が正しくありません（例: 2027/01/31 18:00）。`);
+    }
+    return parsed.ymdHm;
+  }
+
   /**
-   * 管理ワークベンチから回答期限と強制受付ロック（受付停止）を更新し、「設定」シートへ即時同期する
+   * 管理ワークベンチから公開対象エリア（準備中切替）・関東／関西それぞれの回答期限と受付停止を更新し、「設定」シートへ即時同期する
    */
   function updateEntryDeadlineAndLock(payload, ssOpt) {
     const lock = LockService.getScriptLock();
-    lock.waitLock(15000);
+    lock.waitLock(20000);
     try {
       const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
       RepoSheetInit.ensureDeadlineSettingRow(ss);
       const K = Config.SETTING_KEYS;
+      const p = payload || {};
 
-      const rawInput = UtilText.cleanText(payload && payload.deadlineInput);
-      let formattedForSheet = '';
-      if (rawInput) {
-        const parsed = UtilDate.parseDeadlineInfo(rawInput, new Date());
-        if (!parsed.hasDeadline) {
-          throw new Error('回答期限の日時形式が正しくありません（例: 2027/01/20 23:59）。');
-        }
-        formattedForSheet = parsed.ymdHm;
+      const prevScope = RepoSlotExclusions.getPublishScope(ss);
+      if (p.publishScope !== undefined) {
+        RepoSlotExclusions.setPublishScope(ss, p.publishScope);
       }
 
-      const sh = ss.getSheetByName(Config.SHEETS.SETTINGS);
-      if (sh && sh.getLastRow() >= 2) {
-        const keys = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getDisplayValues().map(r => String(r[0] || '').trim());
-        const dlIdx = keys.indexOf(K.ENTRY_DEADLINE);
-        if (dlIdx !== -1) {
-          const cell = sh.getRange(dlIdx + 2, 2);
-          cell.clearDataValidations();
-          cell.setNumberFormat('@');
-          cell.setValue(formattedForSheet);
-        } else {
-          RepoSlotExclusions.setSettingValue(
-            ss, K.ENTRY_DEADLINE, formattedForSheet,
-            '例: 2027/01/20 23:59（日時を過ぎると新規応募を自動ロック。空欄で期限なし）'
-          );
-        }
+      if (p.deadlineInput !== undefined) {
+        const fmt = parseOrFormatDeadlineField(p.deadlineInput, '共通回答期限');
+        writeTextSettingCell(ss, K.ENTRY_DEADLINE, fmt, '例: 2027/01/20 23:59（共通の回答期限）');
+      }
+      if (p.kantoDeadlineInput !== undefined) {
+        const fmtKt = parseOrFormatDeadlineField(p.kantoDeadlineInput, '関東エリア回答期限');
+        writeTextSettingCell(ss, K.ENTRY_DEADLINE_KANTO, fmtKt, '例: 2027/02/10 23:59（関東エリア専用の回答期限）');
+      }
+      if (p.kansaiDeadlineInput !== undefined) {
+        const fmtKs = parseOrFormatDeadlineField(p.kansaiDeadlineInput, '関西エリア回答期限');
+        writeTextSettingCell(ss, K.ENTRY_DEADLINE_KANSAI, fmtKs, '例: 2027/01/31 18:00（関西エリア専用の回答期限）');
       }
 
-      if (payload && payload.manualStop !== undefined) {
-        RepoSlotExclusions.setSettingValue(
-          ss, K.STOP_ACCEPT, Boolean(payload.manualStop),
-          'ONにすると公開期間中でも新規応募送信を停止'
-        );
+      if (p.manualStop !== undefined) {
+        RepoSlotExclusions.setSettingValue(ss, K.STOP_ACCEPT, Boolean(p.manualStop), 'ONにすると全国（両エリア）の新規応募送信を停止');
+      }
+      if (p.kantoManualStop !== undefined) {
+        RepoSlotExclusions.setSettingValue(ss, K.STOP_ACCEPT_KANTO, Boolean(p.kantoManualStop), 'ONにすると関東エリアのみ新規応募送信を停止');
+      }
+      if (p.kansaiManualStop !== undefined) {
+        RepoSlotExclusions.setSettingValue(ss, K.STOP_ACCEPT_KANSAI, Boolean(p.kansaiManualStop), 'ONにすると関西エリアのみ新規応募送信を停止');
+      }
+
+      const nextScope = RepoSlotExclusions.getPublishScope(ss);
+      if (prevScope !== nextScope) {
+        SvcSlots.rebuildSlotsCache({ refreshHolidays: false, refreshCoords: false });
       }
 
       const ctx = SvcSlots.getCurrentContext(ss);
       return {
         ok: true,
+        publishScope: ctx.publishScope,
         deadline: ctx.deadline,
+        commonDeadline: ctx.commonDeadline,
         manualStop: ctx.manualStop,
-        stopAccept: ctx.stopAccept
+        stopAccept: ctx.stopAccept,
+        areaStates: ctx.areaStates
       };
     } finally {
       try { lock.releaseLock(); } catch (e) {}

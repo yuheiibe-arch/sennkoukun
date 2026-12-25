@@ -1,0 +1,314 @@
+<!-- dlg_admin_js_mail_m3.html -->
+<script>
+const AdminAgencyMail = (() => {
+  const { data, esc, runServer } = AdminCore;
+  let agencyFilter = ''; // '' | 'エムスリー' | '民間医局'
+  let activeItemKey = '';
+  const selectedKeys = new Set();
+  const customEdits = {}; // itemKey -> { subject, body }
+
+  function getFilteredPackages() {
+    return AdminAgencyMailData.getAllAgencyPackages().filter(p => !agencyFilter || p.agency === agencyFilter);
+  }
+
+  function updateM3CountBadge() {
+    const list = AdminAgencyMailData.getAllAgencyPackages();
+    const readyCnt = list.filter(d => d.isSendable).length;
+    ['badgeM3Count', 'm3SubTabBadge'].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = `送信可 ${readyCnt}件`;
+      el.className = readyCnt > 0 ? 'tab-cnt warn' : 'tab-cnt';
+    });
+  }
+
+  function setAgencyFilter(ag) {
+    cacheCurrentEdit();
+    agencyFilter = ag || '';
+    const btnMap = { '': 'agFilter-ALL', 'エムスリー': 'agFilter-M3', '民間医局': 'agFilter-MINKAN' };
+    Object.keys(btnMap).forEach(k => {
+      const b = document.getElementById(btnMap[k]);
+      if (b) b.className = (agencyFilter === k) ? 'btn btn-confirm btn-xs' : 'btn btn-xs';
+    });
+    render();
+  }
+
+  /** 審査完了通知バーから該当医師の紹介会社レビュー画面へ直接ジャンプする */
+  function jumpToDoctorAgencyReview(docName) {
+    cacheCurrentEdit();
+    agencyFilter = '';
+    const all = AdminAgencyMailData.getAllAgencyPackages();
+    const hit = all.find(p => String(p.name || '').trim() === String(docName || '').trim() && p.isSendable)
+      || all.find(p => String(p.name || '').trim() === String(docName || '').trim());
+    if (hit) {
+      activeItemKey = hit.itemKey;
+      if (hit.isSendable) selectedKeys.add(hit.itemKey);
+    }
+    AdminCore.switchTab('m3');
+    setAgencyFilter('');
+  }
+
+  function findSendableDoctorInfoByName(docName) {
+    const clean = String(docName || '').trim();
+    if (!clean) return null;
+    const hits = AdminAgencyMailData.getAllAgencyPackages().filter(p => String(p.name || '').trim() === clean && p.isSendable);
+    return hits.length > 0 ? hits[0] : null;
+  }
+
+  function cacheCurrentEdit() {
+    if (!activeItemKey) return;
+    const subjEl = document.getElementById('m3SubjectInput');
+    const bodyEl = document.getElementById('m3BodyInput');
+    if (!subjEl || !bodyEl) return;
+    customEdits[activeItemKey] = {
+      subject: subjEl.value,
+      body: bodyEl.value
+    };
+  }
+
+  function resetCurrentToDefault() {
+    if (!activeItemKey) return;
+    delete customEdits[activeItemKey];
+    render();
+  }
+
+  function selectItem(itemKey) {
+    cacheCurrentEdit();
+    activeItemKey = String(itemKey || '');
+    render();
+  }
+
+  function toggleCheck(itemKey, checked) {
+    const hit = AdminAgencyMailData.getAllAgencyPackages().find(p => p.itemKey === itemKey);
+    if (!hit || !hit.isSendable) {
+      render();
+      return;
+    }
+    if (checked) {
+      selectedKeys.add(itemKey);
+      cacheCurrentEdit();
+      activeItemKey = itemKey;
+    } else {
+      selectedKeys.delete(itemKey);
+    }
+    render();
+  }
+
+  function toggleSelectAll(checked) {
+    getFilteredPackages().forEach(p => {
+      if (p.isSendable) {
+        if (checked) selectedKeys.add(p.itemKey);
+        else selectedKeys.delete(p.itemKey);
+      }
+    });
+    render();
+  }
+
+  function onStaffChanged(val) {
+    data.selectedStaff = val || '';
+    AdminCore.syncStaffSelectors();
+    render();
+  }
+
+  function render() {
+    updateM3CountBadge();
+    const staffSel = document.getElementById('m3StaffSelect');
+    if (staffSel && Array.isArray(data.staffList)) {
+      staffSel.innerHTML = data.staffList.map(s =>
+        `<option value="${esc(s)}" ${s === data.selectedStaff ? 'selected' : ''}>${esc(s)}</option>`
+      ).join('');
+    }
+
+    const tbody = document.getElementById('m3DoctorTableBody');
+    if (!tbody) return;
+
+    const allPkgs = AdminAgencyMailData.getAllAgencyPackages();
+    allPkgs.forEach(p => {
+      if (!p.isSendable) selectedKeys.delete(p.itemKey);
+    });
+
+    const list = getFilteredPackages();
+    if (list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" style="padding:16px;text-align:center;color:#64748B;font-weight:700;">該当する紹介会社（エムスリー／民間医局）所属の応募医師はまだいません。</td></tr>';
+      const toInp = document.getElementById('agencyToInput');
+      const sInp = document.getElementById('m3SubjectInput');
+      const bInp = document.getElementById('m3BodyInput');
+      if (toInp) toInp.value = '';
+      if (sInp) sInp.value = '';
+      if (bInp) bInp.value = '';
+      const lbl = document.getElementById('m3PreviewDocLabel');
+      if (lbl) lbl.textContent = '';
+      return;
+    }
+
+    if (!activeItemKey || !list.some(p => p.itemKey === activeItemKey)) {
+      activeItemKey = list[0].itemKey;
+    }
+
+    tbody.innerHTML = list.map(p => {
+      const isAct = p.itemKey === activeItemKey;
+      const checked = p.isSendable && selectedKeys.has(p.itemKey) ? 'checked' : '';
+
+      const agencyBadge = p.agency === '民間医局'
+        ? `<span class="st-pill" style="background:#ECFDF5;color:#065F46;border:1px solid #6EE7B7;">民間医局（${esc(p.targetArea)}）</span>`
+        : `<span class="st-pill" style="background:#EEF2FF;color:#3730A3;border:1px solid #A5B4FC;">エムスリー</span>`;
+
+      let stateHtml = '';
+      if (p.isLocked) {
+        const dtMatch = String(p.lastAgencySentAt || '').match(/(\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})/);
+        const dtShort = dtMatch ? dtMatch[1].replace(/-/g, '/') : '';
+        stateHtml = `
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span style="color:#DC2626;font-weight:800;">🔒 ${esc(dtShort)}転送済</span>
+            <button type="button" class="btn btn-xs" onclick="event.stopPropagation();AdminMailActions.openUnlockPopup('${esc(p.itemKey)}', '${esc(p.name)}（${esc(p.agency)}）', 'agency')">ロック解除</button>
+          </div>`;
+      } else if (p.pendingCount > 0) {
+        stateHtml = `<span class="st-pill st-未処理">審査待ち（未処${p.pendingCount}件）</span>`;
+      } else if (p.confirmedCount === 0) {
+        stateHtml = '<span class="st-pill st-見送り">採用0件（転送対象外）</span>';
+      } else {
+        stateHtml = '<span class="st-pill st-確定">✓ レビュー・送信可</span>';
+      }
+
+      return `<tr style="${isAct ? 'background:#EFF6FF;' : ''};cursor:pointer;" onclick="AdminAgencyMail.selectItem('${esc(p.itemKey)}')">
+        <td onclick="event.stopPropagation()">
+          <input type="checkbox" ${checked} ${p.isSendable ? '' : 'disabled'} onchange="AdminAgencyMail.toggleCheck('${esc(p.itemKey)}', this.checked)">
+        </td>
+        <td>
+          <strong>${esc(p.name)} 先生</strong><br>
+          <span style="font-size:11px;color:#64748B;">医籍:${esc(p.licenseNo)} ／ ${esc(p.dept)}</span>
+        </td>
+        <td>
+          ${agencyBadge}<br>
+          <span style="font-size:10.5px;color:#64748B;">${esc(p.toEmail)}</span>
+        </td>
+        <td>採用 <strong>${p.confirmedCount}件</strong> ／ 見送 ${p.rejectedCount}件</td>
+        <td>${stateHtml}</td>
+      </tr>`;
+    }).join('');
+
+    const cur = list.find(p => p.itemKey === activeItemKey) || list[0];
+    if (cur) {
+      const saved = customEdits[cur.itemKey];
+      const fromInp = document.getElementById('agencyFromInput');
+      const toInp = document.getElementById('agencyToInput');
+      const ccInp = document.getElementById('agencyCcInput');
+      const subjInp = document.getElementById('m3SubjectInput');
+      const bodyInp = document.getElementById('m3BodyInput');
+      const lbl = document.getElementById('m3PreviewDocLabel');
+
+      if (fromInp) fromInp.value = AdminAgencyMailData.AGENCY_FROM_CC;
+      if (toInp) toInp.value = cur.toEmail;
+      if (ccInp) ccInp.value = AdminAgencyMailData.AGENCY_FROM_CC;
+      if (subjInp) subjInp.value = (saved && saved.subject !== undefined) ? saved.subject : AdminAgencyMailData.getDefaultSubject(cur);
+      if (bodyInp) bodyInp.value = (saved && saved.body !== undefined) ? saved.body : AdminAgencyMailData.buildDefaultBody(cur);
+      if (lbl) lbl.textContent = `${cur.agency}（${cur.targetArea}） ／ ${cur.name} 先生（採用 ${cur.confirmedCount}枠）`;
+    }
+  }
+
+  async function unlockAgencyItem(itemKey) {
+    AdminCore.setLoading(true, '紹介会社転送メールの送信ロックを解除しています...');
+    try {
+      const res = await runServer('admin_resetAgencyLock', [itemKey], false);
+      if (res && res.ok) {
+        const [licPart, areaPart] = String(itemKey).split('__');
+        const inv = (data.invitedDoctors || []).find(d => String(d.licenseNo) === String(licPart));
+        (data.entries || []).forEach(e => {
+          if (String(e.licenseNo) !== String(licPart)) return;
+          if (areaPart === '関東' || areaPart === '関西') {
+            if (AdminAgencyMailData.resolveEntryRegion(e, inv && inv.area) !== areaPart) return;
+          }
+          e.agencyMailStatus = '未送信';
+        });
+        delete customEdits[itemKey];
+        selectedKeys.add(itemKey);
+        activeItemKey = itemKey;
+        render();
+        AdminCore.showNotice('紹介会社転送メールのロックを解除しました（再レビュー・再送可能です）。');
+      }
+    } finally {
+      AdminCore.setLoading(false);
+    }
+  }
+
+  async function sendSelectedAgency() {
+    cacheCurrentEdit();
+    const targets = AdminAgencyMailData.getAllAgencyPackages().filter(p => selectedKeys.has(p.itemKey) && p.isSendable);
+    if (targets.length === 0) {
+      AdminCore.showNotice('送信する対象行（左のチェックボックス）を選択し、右側の文面をレビューしてから送信ボタンを押してください。');
+      return;
+    }
+
+    const fromCc = AdminAgencyMailData.AGENCY_FROM_CC;
+    const summaryLines = targets.map(t => `・[${t.agency}] ${t.name} 先生（採用${t.confirmedCount}枠） → ${t.toEmail}`).join('\n');
+    if (!window.confirm(`レビュー済みの以下の紹介会社転送メール（${targets.length}件）を送信し、二重送信防止ロックをかけます。\n\n${summaryLines}\n\n発信元/CC：${fromCc}\n担当署名：${data.selectedStaff || '事務局担当'}\n\n送信してよろしいですか？`)) {
+      return;
+    }
+
+    const payload = targets.map(t => {
+      const saved = customEdits[t.itemKey];
+      return {
+        itemKey: t.itemKey,
+        licenseNo: t.licenseNo,
+        name: t.name,
+        agency: t.agency,
+        targetArea: t.agency === '民間医局' ? t.targetArea : '',
+        staffName: data.selectedStaff || '',
+        subject: (saved && saved.subject) ? saved.subject : AdminAgencyMailData.getDefaultSubject(t),
+        body: (saved && saved.body) ? saved.body : AdminAgencyMailData.buildDefaultBody(t)
+      };
+    });
+
+    AdminCore.setLoading(true, '紹介会社へ転送メールを送信しています...');
+    try {
+      const res = await runServer('admin_sendAgencyMails', [payload], false);
+      if (res && res.ok) {
+        const sentKeySet = new Set(res.sentItemKeys || []);
+        targets.forEach(t => {
+          if (!sentKeySet.has(t.itemKey)) return;
+          const inv = (data.invitedDoctors || []).find(d => String(d.licenseNo) === t.licenseNo);
+          (data.entries || []).forEach(e => {
+            if (String(e.licenseNo) !== t.licenseNo || e.status === '取り下げ') return;
+            if (t.agency === '民間医局' && t.targetArea) {
+              if (AdminAgencyMailData.resolveEntryRegion(e, inv && inv.area) !== t.targetArea) return;
+            }
+            e.agencyMailStatus = '送信済';
+            e.agencyMailAt = res.sentAt || '';
+          });
+          selectedKeys.delete(t.itemKey);
+        });
+
+        const allChk = document.getElementById('m3SelectAllChk');
+        if (allChk) allChk.checked = false;
+        render();
+
+        const fromNote = res.usedAliasDirectly ? `From/CC: ${fromCc}` : `Reply-To/CC: ${fromCc}`;
+        AdminCore.showNotice(`✅ 紹介会社へ ${res.sentCount} 件の転送メールを送信しロックしました（${fromNote}）。`);
+      }
+    } finally {
+      AdminCore.setLoading(false);
+    }
+  }
+
+  return {
+    getMode: () => 'm3',
+    updateM3CountBadge,
+    setAgencyFilter,
+    jumpToDoctorAgencyReview,
+    findSendableDoctorInfoByName,
+    cacheCurrentEdit,
+    cacheCurrentM3Edit: cacheCurrentEdit,
+    resetCurrentToDefault,
+    resetCurrentM3ToDefault: resetCurrentToDefault,
+    selectItem,
+    toggleCheck,
+    toggleSelectAll,
+    onStaffChanged,
+    unlockAgencyItem,
+    unlockM3Doctor: unlockAgencyItem,
+    sendSelectedAgency,
+    sendSelectedM3: sendSelectedAgency,
+    render
+  };
+})();
+</script>

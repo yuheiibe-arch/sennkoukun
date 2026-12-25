@@ -2,7 +2,7 @@
  * 役割: スプレッドシートのカスタムメニュー・トリガー・管理画面API窓口
  * 依存するファイル: 00_Config.gs, 10_Repo_*.gs, 15_Repo_SlotExclusions.gs, 30_Svc_Slots.gs,
  *                 30_Svc_Transfer.gs, 30_Svc_Mail.gs, 30_Svc_Admin.gs, 30_Svc_Admin_Board.gs,
- *                 30_Svc_NewYearPrep.gs, 31_Svc_SlotPublish.gs, 41_AdminWeb.gs
+ *                 30_Svc_NewYearPrep.gs, 31_Svc_SlotPublish.gs, 32_Svc_InviteMail.gs, 33_Svc_AgencyMail.gs, 41_AdminWeb.gs
  */
 
 const ADMIN_TEST_MAIL = 'yuhei.ibe@mnys.jp';
@@ -184,6 +184,30 @@ function admin_sendApprovedDrafts(staffOrItems, adminKey) {
 function admin_sendResultMails(staffOrItems, adminKey) {
   AdminWeb.assertAdminAccess(adminKey);
   return SvcMail.sendApprovedDraftsViaCaps(staffOrItems);
+}
+function admin_sendInviteMails(items, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcInviteMail.sendInviteMails(items);
+}
+function admin_resetInviteLock(licenseNo, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcInviteMail.resetInviteSentLock(licenseNo);
+}
+function admin_sendAgencyMails(items, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcAgencyMail.sendAgencyMails(items);
+}
+function admin_resetAgencyLock(keyOrLicenseNo, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcAgencyMail.resetAgencyMailLock(keyOrLicenseNo);
+}
+function admin_sendM3AgencyMails(items, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcAgencyMail.sendAgencyMails(items);
+}
+function admin_resetM3AgencyLock(keyOrLicenseNo, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcAgencyMail.resetAgencyMailLock(keyOrLicenseNo);
 }
 function admin_archiveBoard(adminKey) {
   AdminWeb.assertAdminAccess(adminKey);

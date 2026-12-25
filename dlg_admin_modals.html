@@ -1,31 +1,78 @@
 <!-- dlg_admin_modals.html -->
 <div id="deadlineConfigModal" class="pop-backdrop" onclick="if(event.target===this)AdminCore.closeDeadlineModal()">
-  <div class="pop-dialog" role="dialog" aria-modal="true" style="max-width:500px;">
+  <div class="pop-dialog" role="dialog" aria-modal="true" style="max-width:680px;">
     <div class="pop-header">
-      <strong style="font-size:14px;">⏰ 回答期限・応募受付ロック設定</strong>
+      <strong style="font-size:14px;">⏰ エリア別 公開範囲・回答期限・受付ロック設定</strong>
       <button type="button" class="btn btn-light btn-xs" onclick="AdminCore.closeDeadlineModal()">✕ 閉じる</button>
     </div>
-    <div class="pop-body" style="display:flex;flex-direction:column;gap:12px;">
-      <div style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;padding:12px;">
-        <label class="lbl-bold" for="admDeadlineDtInput" style="display:block;margin-bottom:6px;">
-          回答期限日時（この日時を過ぎると自動的に応募受付をロック）
+    <div class="pop-body" style="display:flex;flex-direction:column;gap:12px;overflow-y:auto;">
+      <div style="background:#F0F9FF;border:1.5px solid #BAE6FD;border-radius:8px;padding:11px 13px;">
+        <label class="lbl-bold" for="admPublishScopeSel" style="display:block;margin-bottom:5px;color:#0C4A6E;">
+          1. 公開対象エリア（対象外のエリアは医師画面で「🛠 準備中」になり他エリア枠は表示されません）
         </label>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-          <input id="admDeadlineDtInput" type="datetime-local"
-            style="flex:1;min-width:210px;padding:7px 10px;border:1.5px solid #64748B;border-radius:6px;font-size:13px;font-weight:700;">
-          <button type="button" class="btn btn-xs" onclick="AdminCore.setDeadlineTime2359()">23:59に揃える</button>
-          <button type="button" class="btn btn-xs" onclick="AdminCore.clearDeadlineInput()">クリア（期限なし）</button>
+        <select id="admPublishScopeSel" style="width:100%;font-weight:800;font-size:13px;padding:7px 10px;border:1.5px solid #0284C7;border-radius:6px;">
+          <option value="すべて">全国公開（関東 ＋ 関西 とも公開）</option>
+          <option value="関西">関西版のみ公開（関東医師の画面は「準備中」にする）</option>
+          <option value="関東">関東版のみ公開（関西医師の画面は「準備中」にする）</option>
+        </select>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(285px,1fr));gap:10px;">
+        <div style="background:#FFF8FA;border:1.5px solid #FBCFE8;border-top:4px solid #BE123C;border-radius:8px;padding:11px 12px;display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:13px;color:#881337;">関西版（大阪）の設定</strong>
+            <span id="admKansaiStatePill" class="st-pill">確認中</span>
+          </div>
+          <div>
+            <label class="lbl-bold" for="admKansaiDeadlineInp" style="display:block;margin-bottom:4px;font-size:11.5px;">回答期限（関西専用）</label>
+            <input id="admKansaiDeadlineInp" type="datetime-local"
+              style="width:100%;padding:6px 8px;border:1px solid #94A3B8;border-radius:6px;font-size:12.5px;font-weight:700;">
+            <div style="display:flex;gap:5px;margin-top:5px;">
+              <button type="button" class="btn btn-xs" onclick="AdminCore.setDeadlineTime2359('admKansaiDeadlineInp')">23:59に揃える</button>
+              <button type="button" class="btn btn-xs" onclick="AdminCore.clearDeadlineInput('admKansaiDeadlineInp')">クリア</button>
+            </div>
+          </div>
+          <label style="display:flex;align-items:center;gap:7px;padding:8px 10px;border-radius:6px;border:1px solid #FDA4AF;background:#FFFFFF;cursor:pointer;font-weight:800;font-size:12px;color:#9F1239;">
+            <input id="admKansaiStopChk" type="checkbox" style="width:16px;height:16px;accent-color:#BE123C;">
+            <span>関西のみ新規応募を停止（ロック）</span>
+          </label>
         </div>
-        <div style="font-size:11.5px;color:#475569;margin-top:6px;line-height:1.5;">
-          ※設定すると医師応募画面の<strong>右上ヘッダー</strong>に回答期限と残り日数が表示されます。<br>
-          ※スプレッドシートの「設定」シート（<code>回答期限（日時を過ぎると自動ロック）</code>）と双方向で同期されます。
+
+        <div style="background:#F8FAFC;border:1.5px solid #BFDBFE;border-top:4px solid #1D4ED8;border-radius:8px;padding:11px 12px;display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:13px;color:#1E3A8A;">関東版（東京・神奈川・埼玉・千葉・茨城）</strong>
+            <span id="admKantoStatePill" class="st-pill">確認中</span>
+          </div>
+          <div>
+            <label class="lbl-bold" for="admKantoDeadlineInp" style="display:block;margin-bottom:4px;font-size:11.5px;">回答期限（関東専用）</label>
+            <input id="admKantoDeadlineInp" type="datetime-local"
+              style="width:100%;padding:6px 8px;border:1px solid #94A3B8;border-radius:6px;font-size:12.5px;font-weight:700;">
+            <div style="display:flex;gap:5px;margin-top:5px;">
+              <button type="button" class="btn btn-xs" onclick="AdminCore.setDeadlineTime2359('admKantoDeadlineInp')">23:59に揃える</button>
+              <button type="button" class="btn btn-xs" onclick="AdminCore.clearDeadlineInput('admKantoDeadlineInp')">クリア</button>
+            </div>
+          </div>
+          <label style="display:flex;align-items:center;gap:7px;padding:8px 10px;border-radius:6px;border:1px solid #93C5FD;background:#FFFFFF;cursor:pointer;font-weight:800;font-size:12px;color:#1E3A8A;">
+            <input id="admKantoStopChk" type="checkbox" style="width:16px;height:16px;accent-color:#1D4ED8;">
+            <span>関東のみ新規応募を停止（ロック）</span>
+          </label>
         </div>
       </div>
 
-      <label style="display:flex;align-items:center;gap:9px;padding:11px 12px;border-radius:8px;border:1.5px solid #FDA4AF;background:#FFF1F2;cursor:pointer;font-weight:800;color:#9F1239;">
-        <input id="admManualStopChk" type="checkbox" style="width:17px;height:17px;accent-color:#BE123C;">
-        <span>期限前でも今すぐ新規応募の受付を強制ロック（停止）する</span>
-      </label>
+      <div style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span class="lbl-bold" style="font-size:11.5px;color:#475569;">共通期限（エリア専用が空欄のときに適用）：</span>
+          <input id="admDeadlineDtInput" type="datetime-local" style="padding:4px 8px;border:1px solid #CBD5E1;border-radius:5px;font-size:12px;">
+          <button type="button" class="btn btn-xs" onclick="AdminCore.clearDeadlineInput('admDeadlineDtInput')">クリア</button>
+        </div>
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:800;color:#475569;cursor:pointer;">
+          <input id="admManualStopChk" type="checkbox" style="width:15px;height:15px;">
+          <span>全国一括で受付停止</span>
+        </label>
+      </div>
+      <div style="font-size:11px;color:#64748B;">
+        ※スプレッドシートの「設定」シート（<code>公開対象エリア</code>・<code>回答期限_関東/関西</code>・<code>受付停止_関東/関西</code>）と双方向で即時同期されます。
+      </div>
     </div>
     <div class="pop-footer" style="justify-content:flex-end;">
       <button type="button" class="btn" onclick="AdminCore.closeDeadlineModal()">キャンセル</button>
@@ -37,12 +84,12 @@
 <div id="mailUnlockModal" class="pop-backdrop" onclick="if(event.target===this)AdminMailActions.closeUnlockPopup()">
   <div class="pop-dialog" role="dialog" aria-modal="true" style="max-width:440px;">
     <div class="pop-header">
-      <strong style="font-size:14px;">送信済みロック解除の確認</strong>
+      <strong id="mailUnlockTitle" style="font-size:14px;">送信済みロック解除の確認</strong>
       <button type="button" class="btn btn-light btn-xs" onclick="AdminMailActions.closeUnlockPopup()">✕</button>
     </div>
     <div class="pop-body">
       <p id="mailUnlockMessage" style="margin:6px 0;font-size:13px;font-weight:700;color:#0F172A;">ロック解除しますか？</p>
-      <p style="margin:4px 0 0;font-size:11.5px;color:#64748B;">解除すると、再度メール送信の対象として選択できるようになります。</p>
+      <p id="mailUnlockSubNote" style="margin:4px 0 0;font-size:11.5px;color:#64748B;">解除すると、再度メール送信の対象として選択できるようになります。</p>
     </div>
     <div class="pop-footer" style="justify-content:flex-end;">
       <button type="button" class="btn" onclick="AdminMailActions.closeUnlockPopup()">キャンセル</button>

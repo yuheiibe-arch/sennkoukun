@@ -1,0 +1,125 @@
+<!-- dlg_admin_css_tabs.html -->
+<style>
+  .nav-tabs {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 18px;
+    background: #E2E8F0;
+    border-bottom: 2px solid #CBD5E1;
+    flex-wrap: wrap;
+    overflow-x: auto;
+  }
+
+  .tab-btn {
+    position: relative;
+    top: 0 !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 8px 14px;
+    border-radius: 9px !important;
+    border: 1.5px solid #CBD5E1 !important;
+    border-top-width: 3.5px !important;
+    background: #FFFFFF !important;
+    color: #334155 !important;
+    font-size: 12.5px;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+    transition: all 0.14s ease;
+  }
+
+  .tab-btn:hover:not(.active) {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 10px rgba(15, 23, 42, 0.1);
+  }
+
+  /* 機能ごとの独立カラーアクセント（非選択時は上部ライン＋淡色ホバー、選択時はソリッド反転） */
+  .tab-btn.t-review { border-top-color: #1D4ED8 !important; }
+  .tab-btn.t-review:hover:not(.active) { background: #EFF6FF !important; border-color: #93C5FD !important; border-top-color: #1D4ED8 !important; }
+  .tab-btn.t-review.active {
+    background: #1E3A8A !important;
+    border-color: #1E3A8A !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 4px 12px rgba(30, 58, 138, 0.28);
+  }
+
+  .tab-btn.t-invite { border-top-color: #0D9488 !important; }
+  .tab-btn.t-invite:hover:not(.active) { background: #F0FDFA !important; border-color: #5EEAD4 !important; border-top-color: #0D9488 !important; }
+  .tab-btn.t-invite.active {
+    background: #0F766E !important;
+    border-color: #0F766E !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 4px 12px rgba(15, 118, 110, 0.28);
+  }
+
+  .tab-btn.t-doctor-mail { border-top-color: #E11D48 !important; }
+  .tab-btn.t-doctor-mail:hover:not(.active) { background: #FFF1F2 !important; border-color: #FDA4AF !important; border-top-color: #E11D48 !important; }
+  .tab-btn.t-doctor-mail.active {
+    background: #BE123C !important;
+    border-color: #BE123C !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 4px 12px rgba(190, 18, 60, 0.28);
+  }
+
+  .tab-btn.t-m3-mail { border-top-color: #4F46E5 !important; }
+  .tab-btn.t-m3-mail:hover:not(.active) { background: #EEF2FF !important; border-color: #A5B4FC !important; border-top-color: #4F46E5 !important; }
+  .tab-btn.t-m3-mail.active {
+    background: #4338CA !important;
+    border-color: #4338CA !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 4px 12px rgba(67, 56, 202, 0.28);
+  }
+
+  .tab-btn.t-stats { border-top-color: #475569 !important; }
+  .tab-btn.t-stats:hover:not(.active) { background: #F8FAFC !important; border-color: #94A3B8 !important; border-top-color: #475569 !important; }
+  .tab-btn.t-stats.active {
+    background: #1E293B !important;
+    border-color: #1E293B !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 4px 12px rgba(30, 41, 59, 0.28);
+  }
+
+  .tab-btn.t-slots {
+    border-top-color: #0284C7 !important;
+    margin-left: auto;
+  }
+  .tab-btn.t-slots:hover:not(.active) { background: #F0F9FF !important; border-color: #7DD3FC !important; border-top-color: #0284C7 !important; }
+  .tab-btn.t-slots.active {
+    background: #0369A1 !important;
+    border-color: #0369A1 !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 4px 12px rgba(3, 105, 161, 0.28);
+  }
+
+  @media (max-width: 1280px) {
+    .tab-btn.t-slots { margin-left: 0; }
+  }
+
+  /* 選択中タブ内のカウントピルも視認性を確保 */
+  .tab-btn .tab-cnt {
+    min-width: 58px;
+    padding: 2px 8px;
+    font-size: 11px;
+    border: 1px solid #CBD5E1;
+    background: #F1F5F9;
+    color: #334155;
+  }
+  .tab-btn .tab-cnt.warn {
+    background: #FEF3C7;
+    color: #92400E;
+    border-color: #F59E0B;
+  }
+  .tab-btn.active .tab-cnt {
+    background: rgba(255, 255, 255, 0.2);
+    color: #FFFFFF;
+    border-color: rgba(255, 255, 255, 0.38);
+  }
+  .tab-btn.active .tab-cnt.warn {
+    background: #FEF08A;
+    color: #78350F;
+    border-color: #FACC15;
+  }
+</style>

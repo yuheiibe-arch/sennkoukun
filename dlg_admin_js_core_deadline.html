@@ -1,0 +1,176 @@
+<!-- dlg_admin_js_core_deadline.html -->
+<script>
+const AdminCoreDeadline = (() => {
+  function summarizeSingleArea(st) {
+    if (!st) return '未設定';
+    if (st.isPreparing) return '🛠準備中';
+    if (st.stopAccept) return '🔒停止中';
+    if (st.deadline && st.deadline.hasDeadline) return `${st.deadline.shortLabel}`;
+    return '受付中';
+  }
+
+  function syncTopDeadlineButton() {
+    const btn = document.getElementById('topDeadlineConfigBtn');
+    if (!btn || typeof AdminCore === 'undefined') return;
+    const data = AdminCore.data;
+    const kt = data.areaStates && data.areaStates['関東'];
+    const ks = data.areaStates && data.areaStates['関西'];
+
+    if (kt && ks) {
+      const bothStopped = kt.stopAccept && ks.stopAccept;
+      btn.style.background = bothStopped ? '#BE123C' : '#0F766E';
+      btn.style.borderColor = bothStopped ? '#FDA4AF' : '#5EEAD4';
+      btn.style.color = '#FFFFFF';
+      btn.textContent = `⏰ 関西:${summarizeSingleArea(ks)} ／ 関東:${summarizeSingleArea(kt)}`;
+      return;
+    }
+
+    const dl = data.deadline;
+    const hasDl = Boolean(dl && dl.hasDeadline);
+    if (data.stopAccept) {
+      btn.style.background = '#BE123C';
+      btn.style.borderColor = '#FDA4AF';
+      btn.style.color = '#FFFFFF';
+      btn.textContent = hasDl ? `🔒 受付ロック中（${dl.shortLabel}）` : '🔒 受付ロック中';
+    } else if (hasDl) {
+      btn.style.background = '#0F766E';
+      btn.style.borderColor = '#5EEAD4';
+      btn.style.color = '#FFFFFF';
+      btn.textContent = `⏰ 回答期限：${dl.shortLabel}（${dl.remainText || '受付中'}）`;
+    } else {
+      btn.style.background = '';
+      btn.style.borderColor = '';
+      btn.style.color = '';
+      btn.textContent = '⏰ 公開・期限・ロック設定';
+    }
+  }
+
+  function applyStatePill(elId, st) {
+    const el = document.getElementById(elId);
+    if (!el || !st) return;
+    if (st.isPreparing) {
+      el.style.cssText = 'background:#FEF3C7;color:#92400E;border:1px solid #F59E0B;';
+      el.textContent = '🛠 準備中（医師非公開）';
+    } else if (st.stopAccept) {
+      el.style.cssText = 'background:#FFE4E6;color:#9F1239;border:1px solid #FB7185;';
+      el.textContent = '🔒 受付ロック中';
+    } else {
+      el.style.cssText = 'background:#CCFBF1;color:#115E59;border:1px solid #5EEAD4;';
+      el.textContent = '✓ 公開・受付中';
+    }
+  }
+
+  function openDeadlineModal() {
+    const data = AdminCore.data;
+    const modal = document.getElementById('deadlineConfigModal');
+    const scopeSel = document.getElementById('admPublishScopeSel');
+    const commonInp = document.getElementById('admDeadlineDtInput');
+    const commonChk = document.getElementById('admManualStopChk');
+    const ktInp = document.getElementById('admKantoDeadlineInp');
+    const ktChk = document.getElementById('admKantoStopChk');
+    const ksInp = document.getElementById('admKansaiDeadlineInp');
+    const ksChk = document.getElementById('admKansaiStopChk');
+
+    const kt = (data.areaStates && data.areaStates['関東']) || {};
+    const ks = (data.areaStates && data.areaStates['関西']) || {};
+
+    if (scopeSel) scopeSel.value = data.publishScope || 'すべて';
+    if (commonInp) {
+      const cDl = data.commonDeadline || data.deadline;
+      commonInp.value = (cDl && cDl.isoLocal) ? cDl.isoLocal : '';
+    }
+    if (commonChk) commonChk.checked = Boolean(data.manualStop);
+
+    if (ktInp) ktInp.value = (kt.dedicatedDeadline && kt.dedicatedDeadline.isoLocal) ? kt.dedicatedDeadline.isoLocal : '';
+    if (ktChk) ktChk.checked = Boolean(kt.areaManualStop);
+    if (ksInp) ksInp.value = (ks.dedicatedDeadline && ks.dedicatedDeadline.isoLocal) ? ks.dedicatedDeadline.isoLocal : '';
+    if (ksChk) ksChk.checked = Boolean(ks.areaManualStop);
+
+    applyStatePill('admKantoStatePill', kt);
+    applyStatePill('admKansaiStatePill', ks);
+
+    if (modal) modal.classList.add('open');
+  }
+
+  function closeDeadlineModal() {
+    const modal = document.getElementById('deadlineConfigModal');
+    if (modal) modal.classList.remove('open');
+  }
+
+  function setDeadlineTime2359(targetIdOpt) {
+    const inp = document.getElementById(targetIdOpt || 'admDeadlineDtInput');
+    if (!inp) return;
+    let datePart = inp.value ? inp.value.split('T')[0] : '';
+    if (!datePart) {
+      const d = new Date();
+      d.setDate(d.getDate() + 14);
+      datePart = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    inp.value = `${datePart}T23:59`;
+  }
+
+  function clearDeadlineInput(targetIdOpt) {
+    const inp = document.getElementById(targetIdOpt || 'admDeadlineDtInput');
+    if (inp) inp.value = '';
+  }
+
+  async function saveDeadlineAndLock() {
+    const data = AdminCore.data;
+    const scopeSel = document.getElementById('admPublishScopeSel');
+    const commonInp = document.getElementById('admDeadlineDtInput');
+    const commonChk = document.getElementById('admManualStopChk');
+    const ktInp = document.getElementById('admKantoDeadlineInp');
+    const ktChk = document.getElementById('admKantoStopChk');
+    const ksInp = document.getElementById('admKansaiDeadlineInp');
+    const ksChk = document.getElementById('admKansaiStopChk');
+
+    const payload = {
+      publishScope: scopeSel ? scopeSel.value : (data.publishScope || 'すべて'),
+      deadlineInput: commonInp ? commonInp.value.trim() : '',
+      manualStop: Boolean(commonChk && commonChk.checked),
+      kantoDeadlineInput: ktInp ? ktInp.value.trim() : '',
+      kantoManualStop: Boolean(ktChk && ktChk.checked),
+      kansaiDeadlineInput: ksInp ? ksInp.value.trim() : '',
+      kansaiManualStop: Boolean(ksChk && ksChk.checked)
+    };
+
+    AdminCoreActions.setLoading(true, 'エリア別の公開範囲・回答期限・ロック設定を保存しています...');
+    try {
+      const res = await AdminCore.runServer('admin_updateEntryDeadlineAndLock', [payload], false);
+
+      if (res && res.ok) {
+        data.publishScope = res.publishScope || payload.publishScope;
+        data.deadline = res.deadline || null;
+        data.commonDeadline = res.commonDeadline || null;
+        data.manualStop = Boolean(res.manualStop);
+        data.stopAccept = Boolean(res.stopAccept);
+        data.areaStates = res.areaStates || data.areaStates;
+
+        const slotsPubSel = document.getElementById('slotsPublishScopeSel');
+        if (slotsPubSel) slotsPubSel.value = data.publishScope;
+        if (typeof AdminSlotsState !== 'undefined' && typeof AdminSlotsState.updateTabBadge === 'function') {
+          AdminSlotsState.updateTabBadge(data.publishScope);
+        }
+
+        syncTopDeadlineButton();
+        closeDeadlineModal();
+        const ksInfo = summarizeSingleArea(data.areaStates && data.areaStates['関西']);
+        const ktInfo = summarizeSingleArea(data.areaStates && data.areaStates['関東']);
+        AdminCoreActions.showNotice(`✅ 更新完了（公開範囲：${data.publishScope} ／ 関西：${ksInfo} ／ 関東：${ktInfo}）。設定シートにも反映済みです。`);
+      }
+    } finally {
+      AdminCoreActions.setLoading(false);
+    }
+  }
+
+  return {
+    summarizeSingleArea,
+    syncTopDeadlineButton,
+    openDeadlineModal,
+    closeDeadlineModal,
+    setDeadlineTime2359,
+    clearDeadlineInput,
+    saveDeadlineAndLock
+  };
+})();
+</script>

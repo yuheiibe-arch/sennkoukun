@@ -1,3 +1,4 @@
+<!-- dlg_admin_js_core_actions.html -->
 <script>
 const AdminCoreActions = (() => {
   function setLoading(isLoading, msg) {
@@ -58,6 +59,13 @@ const AdminCoreActions = (() => {
       mBadge.textContent = `送信可 ${readyDocs.length}名`;
       mBadge.className = readyDocs.length > 0 ? 'tab-cnt warn' : 'tab-cnt';
     }
+
+    if (typeof AdminInviteMail !== 'undefined' && typeof AdminInviteMail.updateTabBadge === 'function') {
+      AdminInviteMail.updateTabBadge();
+    }
+    if (typeof AdminAgencyMail !== 'undefined' && typeof AdminAgencyMail.updateM3CountBadge === 'function') {
+      AdminAgencyMail.updateM3CountBadge();
+    }
   }
 
   async function load(ymdOpt, skipOverlay) {
@@ -90,25 +98,34 @@ const AdminCoreActions = (() => {
     const kpiStrip = document.querySelector('.kpi-strip');
     const overBanner = document.getElementById('overLimitBanner');
 
-    ['timetable', 'mail', 'stats', 'slots'].forEach(t => {
+    ['timetable', 'invite', 'mail', 'm3', 'stats', 'slots'].forEach(t => {
       const tabEl = document.getElementById('tab-' + t);
       const panelEl = document.getElementById('panel-' + t);
       if (tabEl) tabEl.classList.toggle('active', t === tab);
       if (panelEl) panelEl.style.display = t === tab ? 'block' : 'none';
     });
 
-    // 応募審査に関係するKPIカードと80h超過バナーは「応募審査・シフト確認」タブのときだけ表示する
     if (kpiStrip) kpiStrip.style.display = (tab === 'timetable') ? 'grid' : 'none';
     if (overBanner && tab !== 'timetable') overBanner.style.display = 'none';
-
     if (focusCard && (tab !== 'timetable' || !keepFocus)) focusCard.style.display = 'none';
-    if (tab === 'mail') AdminMailStats.renderMail();
+
+    if (tab === 'invite' && typeof AdminInviteMail !== 'undefined') {
+      AdminInviteMail.render();
+    }
+    if (tab === 'mail') {
+      AdminMailStats.renderMail();
+    }
+    if (tab === 'm3' && typeof AdminAgencyMail !== 'undefined') {
+      AdminAgencyMail.render();
+    }
     if (tab === 'stats') AdminMailStats.renderStats();
     if (tab === 'slots' && typeof AdminSlotsConfig !== 'undefined') AdminSlotsConfig.onTabOpened();
   }
 
   async function saveDraft(silent) {
     AdminMailStats.cacheEdit();
+    if (typeof AdminInviteMail !== 'undefined') AdminInviteMail.cacheCurrentEdit();
+    if (typeof AdminAgencyMail !== 'undefined') AdminAgencyMail.cacheCurrentM3Edit();
     setLoading(true, '一時保存しています...');
     try {
       const res = await AdminCore.runServer('admin_saveWorkbenchDraft', [{

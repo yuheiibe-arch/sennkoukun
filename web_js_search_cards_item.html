@@ -1,0 +1,242 @@
+<!-- web_js_search_cards_item.html -->
+<script>
+const SearchCardItem = (() => {
+  const MAX_CONSECUTIVE_DAYS = 11;
+  const DOW_JA = ['日', '月', '火', '水', '木', '金', '土'];
+
+  function parseYmdDate(ymd) {
+    const p = String(ymd || '').split('-');
+    if (p.length !== 3) return null;
+    return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+  }
+
+  function resolveDowJa(card) {
+    if (card && card.dowJa) return String(card.dowJa).trim();
+    const d = parseYmdDate(card && card.ymd);
+    return d ? DOW_JA[d.getDay()] : '';
+  }
+
+  function resolvePrefClass(card) {
+    const raw = String((card && card.pref) || '').trim();
+    const area = String((card && card.area) || '').trim();
+    const label = raw || area || 'その他';
+
+    if (raw.indexOf('東京') !== -1) return { key: label, cls: 'pref-tokyo' };
+    if (raw.indexOf('神奈川') !== -1) return { key: label, cls: 'pref-kanagawa' };
+    if (raw.indexOf('千葉') !== -1) return { key: label, cls: 'pref-chiba' };
+    if (raw.indexOf('埼玉') !== -1) return { key: label, cls: 'pref-saitama' };
+    if (raw.indexOf('茨城') !== -1) return { key: label, cls: 'pref-ibaraki' };
+    if (raw.indexOf('大阪') !== -1 || area === '関西') return { key: label, cls: 'pref-osaka' };
+
+    return { key: label, cls: 'pref-other' };
+  }
+
+  function calcMaxConsecutiveDays(ymdList) {
+    const sorted = Array.from(new Set(ymdList)).sort();
+    if (sorted.length === 0) return 0;
+
+    let maxRun = 1;
+    let curRun = 1;
+    for (let i = 1; i < sorted.length; i++) {
+      const prev = parseYmdDate(sorted[i - 1]);
+      const cur = parseYmdDate(sorted[i]);
+      if (!prev || !cur) continue;
+      const diffDays = Math.round((cur.getTime() - prev.getTime()) / 86400000);
+      if (diffDays === 1) {
+        curRun++;
+        if (curRun > maxRun) maxRun = curRun;
+      } else if (diffDays > 1) {
+        curRun = 1;
+      }
+    }
+    return maxRun;
+  }
+
+  function getOwnAndCartYmds(excludeCardId) {
+    const set = new Set();
+    const ownMap = (typeof CartState !== 'undefined' && typeof CartState.getOwnSlotsMap === 'function')
+      ? CartState.getOwnSlotsMap()
+      : {};
+    Object.keys(ownMap).forEach(ymd => {
+      if (Array.isArray(ownMap[ymd]) && ownMap[ymd].length > 0) set.add(ymd);
+    });
+    (App.state.cart || []).forEach(it => {
+      if (!it || !it.ymd) return;
+      if (excludeCardId && it.cardId === excludeCardId) return;
+      set.add(it.ymd);
+    });
+    return Array.from(set);
+  }
+
+  function isConsecutiveLocked(card) {
+    if (!card || !card.ymd) return false;
+    const isAlreadyPicked = (App.state.cart || []).some(it => it.cardId === card.cardId);
+    if (isAlreadyPicked) return false;
+
+    const baseDays = getOwnAndCartYmds(card.cardId);
+    const simDays = baseDays.concat([card.ymd]);
+    return calcMaxConsecutiveDays(simDays) > MAX_CONSECUTIVE_DAYS;
+  }
+
+  function syncPreparingViewVisibility(isPreparing) {
+    const searchPanel = document.querySelector('#step-search .search-panel');
+    const resultsToolbar = document.querySelector('#step-search .results-toolbar');
+    const distBox = document.getElementById('distanceInputBox');
+    const sideCartCard = document.querySelector('#step-search .side-cart-card');
+    if (searchPanel) searchPanel.style.display = isPreparing ? 'none' : '';
+    if (resultsToolbar) resultsToolbar.style.display = isPreparing ? 'none' : '';
+    if (isPreparing && distBox) distBox.style.display = 'none';
+    if (sideCartCard) sideCartCard.style.display = isPreparing ? 'none' : '';
+  }
+
+  function buildPreparingPanelHtml() {
+    const docArea = (App.state.doctor && App.state.doctor.area) || '対象';
+    const periodLabel = (App.state.period && App.state.period.periodLabel) || '次期';
+    return `
+      <div class="preparing-area-panel">
+        <span class="preparing-area-badge">🛠 公開準備中（${App.esc(docArea)}版）</span>
+        <h2 class="preparing-area-title">現在、${App.esc(docArea)}エリアの先行応募（${App.esc(periodLabel)}）は公開準備中です</h2>
+        <p class="preparing-area-desc">
+          募集枠の集計および公開設定が完了次第、事務局より改めてご案内いたします。<br>
+          ※右上の「ご契約シフト」または「マイページ」からご登録情報をご確認いただけます。
+        </p>
+      </div>`;
+  }
+
+  function buildSingleSlotCardHtml(card, visibleOpts, sfState, ownSlotsMap, showWage, isAcceptLocked) {
+    const prefInfo = resolvePrefClass(card);
+    const dowStr = resolveDowJa(card);
+    const holName = card.holidayName || (App.state.holidayMap && App.state.holidayMap[card.ymd]) || '';
+    const isHol = Boolean(card.isHoliday || holName);
+    const extraLabel = holName || (isHol ? '祝日' : '');
+    const dateLabel = extraLabel
+      ? `${App.esc(card.ymd)}（${App.esc(dowStr ? `${dowStr}・${extraLabel}` : extraLabel)}）`
+      : `${App.esc(card.ymd)}${dowStr ? `（${App.esc(dowStr)}）` : ''}`;
+    const dateCls = (isHol || Number(card.dow) === 0) ? 'slot-date-line hol' : 'slot-date-line';
+    const distKm = sfState.distanceKmMap[card.baseKey];
+    const distBadge = (distKm !== undefined) ? `<span class="badge-dist">約${distKm.toFixed(1)}km</span>` : '';
+    const newBadge = card.isNewOpen ? '<span class="badge-new">新規開院</span>' : '';
+    const provBadge = (showWage && card.isProvisional) ? '<span class="badge-prov">仮時給対象</span>' : '';
+
+    const ownToday = ownSlotsMap[card.ymd] || [];
+    const ownPartialNote = ownToday.length > 0
+      ? `<span class="badge-dist" style="background:#E0F2FE;color:#0369A1;border:1px solid #7DD3FC;">ご自身の勤務外（当日：${App.esc(ownToday.map(s => `${s.displayName}${s.startHour}-${s.endHour}`).join('・'))}）</span>`
+      : '';
+
+    const renderList = (visibleOpts && visibleOpts.length > 0)
+      ? visibleOpts
+      : (card.options || []).filter(o => o && o.available !== false);
+    const isSingle = renderList.length === 1;
+    const anySelectedOnCard = renderList.some(o => CartView.isSelected(card.cardId, o.id));
+    const consecLocked = isConsecutiveLocked(card);
+
+    const optStates = renderList.map(opt => {
+      const isPicked = CartView.isSelected(card.cardId, opt.id);
+      const blk = isPicked
+        ? { blocked: false, reason: '' }
+        : CartView.isOptionBlocked(card.ymd, opt.startHour, opt.endHour, card.cardId, opt.id, card.baseKey);
+      const isLocked = isAcceptLocked || (!isPicked && (Boolean(blk && blk.blocked) || consecLocked));
+      const reasonText = isAcceptLocked
+        ? '受付終了'
+        : (consecLocked ? '12連勤超ロック' : (blk && blk.reason) || '');
+      return { opt, isPicked, blocked: isLocked, reason: reasonText };
+    });
+
+    const singleBlocked = isSingle && (!optStates[0].isPicked || isAcceptLocked) && optStates[0].blocked;
+
+    const hourlyText = (showWage && card.minHourlyWage !== null)
+      ? (card.minHourlyWage === card.maxHourlyWage
+          ? `${App.fmtYen(card.minHourlyWage)}円`
+          : `${App.fmtYen(card.minHourlyWage)}〜${App.fmtYen(card.maxHourlyWage)}円`)
+      : '';
+    const maxDailyText = (showWage && card.maxDailyWage !== null) ? `${App.fmtYen(card.maxDailyWage)}円` : '';
+    const provRefNote = (showWage && card.isProvisional)
+      ? `<div class="prov-ref-note">年末年始・土曜祝日のため仮計算（昨年度実績：時給${App.fmtYen(card.area === '関西' ? 18000 : 20000)}円）</div>`
+      : '';
+
+    const btnsHtml = optStates.map(({ opt, isPicked, blocked, reason }) => {
+      const wagePart = (showWage && opt.dailyWage !== null && opt.dailyWage !== undefined)
+        ? `${App.fmtYen(opt.dailyWage)}円（${opt.hours}時間）`
+        : `${opt.hours}時間`;
+      const clsNames = ['time-opt-btn'];
+      if (isSingle) clsNames.push('single-choice-tab');
+      if (isPicked) clsNames.push('is-selected');
+      if (blocked && !isPicked) clsNames.push('is-disabled-slot');
+
+      let btnLabel = opt.label;
+      if (blocked && !isPicked) {
+        btnLabel = `${opt.label}（${reason || '選択不可'}）`;
+      } else if (isPicked) {
+        btnLabel = `選択中（外す）：${opt.label}`;
+      } else if (isSingle) {
+        btnLabel = `この枠を選択（${opt.label}）`;
+      }
+
+      const disAttr = blocked ? ' disabled' : '';
+
+      return `<button type="button" class="${clsNames.join(' ')}"${disAttr}
+        data-card-id="${App.esc(card.cardId)}"
+        data-option-id="${App.esc(opt.id)}"
+        aria-pressed="${isPicked ? 'true' : 'false'}"
+        onclick="SearchCards.onOptionButtonClick(event, this)">
+        <span class="opt-label-main">${App.esc(btnLabel)}</span>
+        <span class="opt-wage-mini">${App.esc(wagePart)}</span>
+      </button>`;
+    }).join('');
+
+    const accessHtml = card.accessUrl
+      ? `<a href="${App.esc(card.accessUrl)}" target="_blank" rel="noopener noreferrer" class="access-link">拠点アクセス・注意事項</a>`
+      : '<span class="access-muted">アクセス情報準備中</span>';
+
+    const availSkipBtn = (sfState.finderMode === 'available')
+      ? `<button type="button" class="btn-ghost-sm danger" onclick="SearchFilter.excludeSpecificDate('${App.esc(card.ymd)}')">この日を外す</button>`
+      : '';
+
+    const cardClasses = ['slot-card', prefInfo.cls];
+    if (isSingle) cardClasses.push('single-card-selectable');
+    if (anySelectedOnCard) cardClasses.push('card-has-selected');
+    if (singleBlocked || consecLocked || isAcceptLocked) cardClasses.push('card-disabled-gray');
+
+    const singleAttrs = isSingle
+      ? ` data-card-id="${App.esc(card.cardId)}" data-single-option-id="${App.esc(renderList[0].id)}" data-disabled="${(singleBlocked || isAcceptLocked) ? 'true' : 'false'}" onclick="SearchCards.onSingleCardClick(event, this)"`
+      : '';
+
+    const summaryBlockHtml = (!showWage || isSingle || !maxDailyText)
+      ? ''
+      : `<div class="wage-summary-box" style="margin-top:10px;">
+          <div class="wage-main">${card.isProvisional ? '仮日給目安（最大）' : '日給目安（最大）'}：${maxDailyText} ／ ${card.isProvisional ? '仮時給' : '時給'}：${hourlyText}</div>
+          <div class="wage-sub">ご希望の時間枠を押すとカートに追加されます</div>
+          ${provRefNote}
+        </div>`;
+
+    return `<article class="${cardClasses.join(' ')}"${singleAttrs}>
+      <div>
+        <div class="slot-card-top">
+          <div>
+            <div class="${dateCls}">${dateLabel}</div>
+            <div class="slot-base-title">【${App.esc(card.displayName)}】</div>
+            <div class="slot-meta-line">
+              <span class="pref-tag">${App.esc(prefInfo.key)}</span>
+              <span class="free-time-highlight">空き：${App.esc(card.freeSummary || '')}</span>
+              ${ownPartialNote}${newBadge}${distBadge}${provBadge}
+            </div>
+          </div>
+          ${availSkipBtn}
+        </div>
+        ${summaryBlockHtml}
+        <div class="time-btn-grid" style="margin-top:12px;">${btnsHtml}</div>
+      </div>
+      <div class="slot-card-foot">
+        ${accessHtml}
+        <span>${App.esc(card.dept || '')}</span>
+      </div>
+    </article>`;
+  }
+
+  return {
+    syncPreparingViewVisibility,
+    buildPreparingPanelHtml,
+    buildSingleSlotCardHtml
+  };
+})();
+</script>

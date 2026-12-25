@@ -4,7 +4,7 @@
  * 依存: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_Doctor.gs
  */
 const SvcContractSummary = (() => {
-  const SRC_CACHE_PREFIX = 'DOC_CONTRACT_SRC_V2_';
+  const SRC_CACHE_PREFIX = 'DOC_CONTRACT_SRC_V3_';
   const CACHE_TTL_SEC = 900;
 
   function normalizeMedId(val) {
@@ -46,10 +46,6 @@ const SvcContractSummary = (() => {
     });
   }
 
-  /**
-   * 1. 当該年度の「医師情報」シート（Config.DEFAULT_URLS.DOCTOR_INFO）を最優先で照会
-   * 2. 該当がない場合は設定シートの参照URLおよび「移行シート」（Config.DEFAULT_URLS.MIGRATION_2027）へフォールバック
-   */
   function resolveMatchedDoctorRecords(normLic, period, ssOpt) {
     if (!normLic || !period) return [];
     const primaryUrl = Config.DEFAULT_URLS.DOCTOR_INFO;

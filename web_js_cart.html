@@ -1,3 +1,4 @@
+<!-- web_js_cart.html -->
 <script>
 const CartView = (() => {
   function isFullTime() {
@@ -20,6 +21,20 @@ const CartView = (() => {
 
   function isOptionBlocked(ymd, startHour, endHour, ignoreCardId, ignoreOptionId, targetBaseKey) {
     return CartState.isOptionBlocked(ymd, startHour, endHour, ignoreCardId, ignoreOptionId, targetBaseKey);
+  }
+
+  function saveDraftAutoSilent() {
+    CartState.saveDraftNow();
+    if (typeof CartFeedback !== 'undefined') {
+      CartFeedback.notifyAutoSaved();
+    }
+  }
+
+  function saveDraftNow(forceFeedbackOpt) {
+    CartState.saveDraftNow();
+    if (typeof CartFeedback !== 'undefined') {
+      CartFeedback.notifyManualOrAutoSave(forceFeedbackOpt);
+    }
   }
 
   function addOptionSilent(cardId, optionId) {
@@ -67,7 +82,7 @@ const CartView = (() => {
     }
 
     addOptionSilent(cardId, optionId);
-    CartState.saveDraftNow();
+    saveDraftAutoSilent();
     renderFloatingCart();
     if (App.state.step === 'search') SearchCards.render(false);
   }
@@ -76,7 +91,7 @@ const CartView = (() => {
     const idx = App.state.cart.findIndex(item => item.cardId === cardId && item.optionId === optionId);
     if (idx >= 0) {
       App.state.cart.splice(idx, 1);
-      CartState.saveDraftNow();
+      saveDraftAutoSilent();
       renderFloatingCart();
       if (App.state.step === 'search') SearchCards.render(false);
       if (App.state.step === 'confirm') CartConfirm.render();
@@ -87,7 +102,7 @@ const CartView = (() => {
 
   function removeAt(index) {
     App.state.cart.splice(index, 1);
-    CartState.saveDraftNow();
+    saveDraftAutoSilent();
     renderFloatingCart();
     if (App.state.step === 'search') SearchCards.render(false);
     if (App.state.step === 'confirm') CartConfirm.render();
@@ -96,7 +111,10 @@ const CartView = (() => {
   function clearAllCart() {
     if (App.state.cart.length === 0) return;
     App.state.cart = [];
-    CartState.saveDraftNow();
+    CartState.clearSavedDraft();
+    if (typeof CartFeedback !== 'undefined') {
+      CartFeedback.notifyClearedAll();
+    }
     renderFloatingCart();
     if (App.state.step === 'search') SearchCards.render(false);
     if (App.state.step === 'confirm') CartConfirm.render();
@@ -151,10 +169,10 @@ const CartView = (() => {
 
   return {
     setCircularLoading: (msg, loading) => CircleLoader.setCircularLoading(msg, loading),
-    clearSavedDraft: CartState.clearSavedDraft,
-    saveDraftNow: CartState.saveDraftNow,
-    restoreDraftIfAvailable: CartState.restoreDraftIfAvailable,
-    calcMonthlyProjection: CartState.calcMonthlyProjection,
+    clearSavedDraft: () => CartState.clearSavedDraft(),
+    saveDraftNow,
+    restoreDraftIfAvailable: () => CartState.restoreDraftIfAvailable(),
+    calcMonthlyProjection: () => CartState.calcMonthlyProjection(),
     isSelected,
     isOptionBlocked,
     addOptionSilent,

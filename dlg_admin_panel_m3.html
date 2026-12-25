@@ -1,0 +1,60 @@
+<!-- dlg_admin_panel_m3.html -->
+<section id="panel-m3" style="display:none;">
+  <div class="card" style="border-top:4px solid #4338CA;">
+    <div class="mail-lock-note" style="background:#EEF2FF;border-color:#A5B4FC;color:#1E1B4B;">
+      <strong>連動・送信フロー：</strong>「招待医師」シートの<strong>所属元が「エムスリー」または「民間医局」</strong>の医師について、応募審査（確定／見送り）が全件完了すると「✓ レビュー・送信可能」になります。右側の文面をレビュー確認してから送信してください（自動送信はされません）。<br>
+      <strong>発信元（From／Reply-To）＆ CC（両社共通）：</strong><code>dr.saiyo@mnys.jp</code> ／
+      <strong>宛先（自動切替）：</strong>エムスリー <code>career_spot@m3career.com</code> ・ 民間医局［関東］<code>cc-hkt@medical-principle.co.jp</code> ・ 民間医局［関西］<code>cc-onw@medical-principle.co.jp</code>
+    </div>
+
+    <div class="toolbar">
+      <div class="btn-group">
+        <button type="button" id="agFilter-ALL" class="btn btn-confirm btn-xs" onclick="AdminAgencyMail.setAgencyFilter('')">すべて表示</button>
+        <button type="button" id="agFilter-M3" class="btn btn-xs" onclick="AdminAgencyMail.setAgencyFilter('エムスリー')">エムスリーのみ</button>
+        <button type="button" id="agFilter-MINKAN" class="btn btn-xs" onclick="AdminAgencyMail.setAgencyFilter('民間医局')">民間医局のみ</button>
+        <span style="margin-left:6px;" class="lbl-bold">担当（本文・署名に反映）：</span>
+        <select id="m3StaffSelect" onchange="AdminAgencyMail.onStaffChanged(this.value)"></select>
+      </div>
+      <button type="button" class="btn btn-confirm" style="background:#4338CA;border-color:#3730A3;" onclick="AdminAgencyMail.sendSelectedAgency()">
+        🏢 レビュー完了した紹介会社メールを一括送信
+      </button>
+    </div>
+
+    <div class="mail-split">
+      <div class="grid-scroll">
+        <table class="shift-grid-tbl">
+          <thead>
+            <tr>
+              <th style="width:36px;"><input type="checkbox" id="m3SelectAllChk" onchange="AdminAgencyMail.toggleSelectAll(this.checked)"></th>
+              <th>医師名</th>
+              <th>所属元（宛先エリア）</th>
+              <th>採用／見送り</th>
+              <th>転送状態・ロック</th>
+            </tr>
+          </thead>
+          <tbody id="m3DoctorTableBody"></tbody>
+        </table>
+      </div>
+
+      <div class="mail-editor">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+          <span id="agencyEditorHeaderTitle" style="font-weight:800;font-size:13px;color:#312E81;">紹介会社転送メール レビュー・編集</span>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <span id="m3PreviewDocLabel" style="font-size:12px;font-weight:800;color:#4338CA;"></span>
+            <button type="button" class="btn btn-xs" onclick="AdminAgencyMail.resetCurrentToDefault()">初期文面に戻す</button>
+          </div>
+        </div>
+        <label>発信元（From / Reply-To）</label>
+        <input id="agencyFromInput" type="text" readonly value="dr.saiyo@mnys.jp">
+        <label>宛先（To・所属元＆エリア自動判定）</label>
+        <input id="agencyToInput" type="text" readonly value="">
+        <label>CC（固定）</label>
+        <input id="agencyCcInput" type="text" readonly value="dr.saiyo@mnys.jp">
+        <label>件名</label>
+        <input id="m3SubjectInput" type="text" oninput="AdminAgencyMail.cacheCurrentEdit()">
+        <label for="m3BodyInput">本文（レビュー・加筆修正可）</label>
+        <textarea id="m3BodyInput" style="min-height:300px;" oninput="AdminAgencyMail.cacheCurrentEdit()"></textarea>
+      </div>
+    </div>
+  </div>
+</section>

@@ -131,6 +131,37 @@ const CartConfirmSummaryView = (() => {
     return buildLegendHtml(fullTime) + `<div class="cf-month-tabs">${btns}</div>`;
   }
 
+  function buildWagePillHtml(m, fullTime) {
+    if (fullTime) return '';
+    const showWage = (typeof CartState !== 'undefined' && typeof CartState.shouldShowWage === 'function')
+      ? CartState.shouldShowWage()
+      : true;
+    if (!showWage) return '';
+
+    const cartHours = Number(m.cart || 0);
+    const existingHours = Number(
+      m.existingHours !== undefined
+        ? m.existingHours
+        : (Number(m.contractHours || 0) + Number(m.confirmed || 0) + Number(m.pending || 0))
+    );
+
+    const cartWageText = cartHours === 0
+      ? '0円'
+      : (m.hasWage ? `${App.fmtYen(m.cartWage)}円` : '別途ご案内');
+
+    const existingWageText = existingHours === 0
+      ? '0円'
+      : (m.hasExistingWage ? `${App.fmtYen(m.existingWage)}円` : '別途ご案内');
+
+    return `
+      <div class="cf-wage-pill">
+        <span class="cf-wage-pill-tag">目安月給</span>
+        <span class="cf-wage-pill-add">今回選択分：<strong>${App.esc(cartWageText)}</strong></span>
+        <span class="cf-wage-pill-sep">／</span>
+        <span class="cf-wage-pill-ex">既存分：<strong>${App.esc(existingWageText)}</strong></span>
+      </div>`;
+  }
+
   function buildMonthDetailCardHtml(m, fullTime, partTime) {
     const extraTotal = (m.confirmed || 0) + (m.pending || 0) + (m.cart || 0);
 
@@ -166,7 +197,7 @@ const CartConfirmSummaryView = (() => {
       ? `定期契約 ${m.contractHours}h（${totalCapLabel} − 契約${m.contractHours}h ＝ 当月スポット上限 <strong style="color:#0F172A;">${limitNum}時間</strong>）`
       : `当月スポット上限（${totalCapLabel}）：<strong style="color:#0F172A;">${limitNum}時間</strong>`;
 
-    const wageText = m.hasWage ? `${App.fmtYen(m.cartWage)}円` : '別途ご案内';
+    const wagePillHtml = buildWagePillHtml(m, fullTime);
 
     const totalIfChecked = Number(m.contractHours || 0) + extraTotal;
     const canSolveByException = isCurOver && !m.isReleasedMonth && !m.lockedByAdjacent && totalIfChecked < 86;
@@ -183,7 +214,7 @@ const CartConfirmSummaryView = (() => {
     const lockNoticeHtml = m.lockedByAdjacent
       ? `<div style="font-size:11.5px;color:#475569;font-weight:700;margin-top:3px;">🔒 ${App.esc(m.lockedReason)}（例外枠への変更はできません）</div>`
       : (isCurOver && m.isReleasedMonth
-          ? '<div style="font-size:11.5px;color:#BE123C;font-weight:700;margin-top:3px;">※すでに例外枠（最大85h）を適用中ですが上限を超えています。日程を外して調整してください。</div>'
+          ? `<div style="font-size:11.5px;color:#BE123C;font-weight:700;margin-top:3px;">※すでに例外枠（最大85h）を適用中ですが上限を超えています。日程を外して調整してください。</div>`
           : '');
 
     const statusStripHtml = isCurOver
@@ -221,7 +252,7 @@ const CartConfirmSummaryView = (() => {
           <span>${App.esc(m.label)} の選択内訳</span>
           ${modeBadgeHtml}
         </div>
-        <span class="cf-wage-pill">目安月給（今回選択分）：${App.esc(wageText)}</span>
+        ${wagePillHtml}
       </div>
       <div class="cf-summary-meta">
         <span>${contractLine}</span>

@@ -1,5 +1,5 @@
 /**
- * 役割: 応募送信・審査中枠取り下げのトランザクション制御（排他ロック・回答期限自動ロック検証・80h以内／指定月86h未満検証・集計同期）
+ * 役割: 応募送信・審査中枠取り下げのトランザクション制御（エリア別準備中・回答期限・受付停止の厳密ブロック、80h/86h未満検証、集計同期）
  * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_Entry.gs, 20_Domain_Overlap.gs, 25_Svc_EntryRules.gs, 30_Svc_Auth.gs, 30_Svc_Slots.gs
  */
 const SvcEntry = (() => {
@@ -29,10 +29,22 @@ const SvcEntry = (() => {
     try {
       const ctx = SvcSlots.getCurrentContext();
       if (!ctx.period.isOpen) throw new Error('現在は先行応募の公開期間外です。');
-      if (ctx.deadline && ctx.deadline.isExpired) {
-        throw new Error(`回答期限（${ctx.deadline.displayLabel}）を過ぎたため、応募の受付は終了いたしました。`);
+
+      const docArea = SvcSlots.normalizeDoctorArea(doctor.area);
+      const areaState = docArea ? ctx.areaStates[docArea] : null;
+      if (areaState) {
+        if (areaState.isPreparing) {
+          throw new Error(areaState.lockReason || `${docArea}エリアは現在準備中のため応募できません。`);
+        }
+        if (areaState.deadline && areaState.deadline.isExpired) {
+          throw new Error(`${docArea}エリアの回答期限（${areaState.deadline.displayLabel}）を過ぎたため、応募の受付は終了いたしました。`);
+        }
+        if (areaState.stopAccept) {
+          throw new Error(areaState.lockReason || `現在、${docArea}エリアの新規応募受付を停止しております。`);
+        }
+      } else if (ctx.stopAccept) {
+        throw new Error('現在、新規応募の受付を停止しております。');
       }
-      if (ctx.stopAccept) throw new Error('現在、新規応募の受付を停止しております。');
 
       const existingEntries = RepoEntry.getAllEntries(ctx.ss);
       const slotData = SvcSlots.getSlotsForDoctor(doctor.area, doctor.dept);

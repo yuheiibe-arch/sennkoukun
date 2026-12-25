@@ -1,31 +1,60 @@
+<!-- dlg_admin_js_mail_actions.html -->
 <script>
 const AdminMailActions = (() => {
   const { data, esc, runServer } = AdminCore;
   const setLoading = (f, m) => AdminCore.setLoading(f, m);
   const showNotice = m => AdminCore.showNotice(m);
   let pendingUnlockKey = '';
+  let pendingUnlockKind = 'result'; // 'result' | 'invite' | 'agency'
 
-  function openUnlockPopup(licOrName, docName) {
-    pendingUnlockKey = String(licOrName || '').trim();
+  function openUnlockPopup(licOrKey, docLabel, kindOpt) {
+    pendingUnlockKey = String(licOrKey || '').trim();
+    pendingUnlockKind = (kindOpt === 'm3' ? 'agency' : kindOpt) || 'result';
+
     const modal = document.getElementById('mailUnlockModal');
+    const titleEl = document.getElementById('mailUnlockTitle');
     const msgEl = document.getElementById('mailUnlockMessage');
-    if (msgEl) {
-      const label = docName ? `${docName} 先生` : pendingUnlockKey;
-      msgEl.textContent = `${label} の送信済みロックを解除しますか？`;
+    const subEl = document.getElementById('mailUnlockSubNote');
+    const label = docLabel ? `${docLabel}` : pendingUnlockKey;
+
+    if (pendingUnlockKind === 'invite') {
+      if (titleEl) titleEl.textContent = '招待案内メールの再送ロック解除';
+      if (msgEl) msgEl.textContent = `${label} 先生の招待案内メール送信済みロックを解除しますか？`;
+      if (subEl) subEl.textContent = '※誤って同じ医師へ何度も招待メールを送らないための保護ロックです。再送が必要な場合のみ解除してください。';
+    } else if (pendingUnlockKind === 'agency') {
+      if (titleEl) titleEl.textContent = '紹介会社転送メールの送信済みロック解除';
+      if (msgEl) msgEl.textContent = `${label} の紹介会社転送済みロックを解除しますか？`;
+      if (subEl) subEl.textContent = '解除すると、再度文面をレビューして紹介会社（エムスリー／民間医局）へ送信できるようになります。';
+    } else {
+      if (titleEl) titleEl.textContent = '送信済みロック解除の確認';
+      if (msgEl) msgEl.textContent = `${label} 先生の結果メール送信済みロックを解除しますか？`;
+      if (subEl) subEl.textContent = '解除すると、再度メール送信の対象として選択できるようになります。';
     }
+
     if (modal) modal.classList.add('open');
   }
 
   function closeUnlockPopup() {
     pendingUnlockKey = '';
+    pendingUnlockKind = 'result';
     const modal = document.getElementById('mailUnlockModal');
     if (modal) modal.classList.remove('open');
   }
 
-  function confirmUnlockDoctor() {
+  async function confirmUnlockDoctor() {
     const key = pendingUnlockKey;
+    const kind = pendingUnlockKind;
     closeUnlockPopup();
     if (!key) return;
+
+    if (kind === 'invite' && typeof AdminInviteMail !== 'undefined') {
+      await AdminInviteMail.unlockInviteDoctor(key);
+      return;
+    }
+    if (kind === 'agency' && typeof AdminAgencyMail !== 'undefined') {
+      await AdminAgencyMail.unlockAgencyItem(key);
+      return;
+    }
     AdminMailComposer.unlockDoctor(key);
     showNotice('送信済みロックを解除しました。');
   }
@@ -40,11 +69,24 @@ const AdminMailActions = (() => {
     if (!noticeEl) return;
 
     if (remainingForDoc === 0 && docEntries.length > 0) {
+      const agencyHit = (typeof AdminAgencyMail !== 'undefined' && typeof AdminAgencyMail.findSendableDoctorInfoByName === 'function')
+        ? AdminAgencyMail.findSendableDoctorInfoByName(cleanName)
+        : null;
+      const agencyBtnHtml = agencyHit
+        ? ` <button type="button" class="btn btn-confirm btn-xs" style="margin-left:6px;background:#4338CA;border-color:#3730A3;" onclick="AdminAgencyMail.jumpToDoctorAgencyReview('${esc(cleanName)}')">🏢 紹介会社転送レビューへ（${esc(agencyHit.agency)}） ▶</button>`
+        : '';
+
       noticeEl.style.display = 'block';
-      noticeEl.innerHTML = `<span>すべての ${esc(cleanName)} 先生の未処理を確定しました。</span> <button type="button" class="btn btn-success btn-xs" style="margin-left:8px;" onclick="AdminMailStats.jumpToDoctorMail('${esc(cleanName)}')">メール作成へ進む ▶</button>`;
+      noticeEl.innerHTML =
+        `<span>すべての <strong>${esc(cleanName)} 先生</strong> の採否が完了しました。</span> ` +
+        `<button type="button" class="btn btn-success btn-xs" style="margin-left:8px;" onclick="AdminMailStats.jumpToDoctorMail('${esc(cleanName)}')">👨‍⚕️ 医師本人メールへ ▶</button>` +
+        agencyBtnHtml;
     } else if (remainingAll === 0 && (data.entries || []).length > 0) {
       noticeEl.style.display = 'block';
-      noticeEl.innerHTML = '<span>すべての未処理を確定しました。</span> <button type="button" class="btn btn-success btn-xs" style="margin-left:8px;" onclick="AdminMailStats.jumpToDoctorMail(\'\')">メール作成へ進む ▶</button>';
+      noticeEl.innerHTML =
+        '<span>すべての未処理を確定しました。</span> ' +
+        '<button type="button" class="btn btn-success btn-xs" style="margin-left:8px;" onclick="AdminMailStats.jumpToDoctorMail(\'\')">👨‍⚕️ 医師本人メールへ ▶</button> ' +
+        '<button type="button" class="btn btn-confirm btn-xs" style="margin-left:6px;background:#4338CA;border-color:#3730A3;" onclick="AdminCore.switchTab(\'m3\')">🏢 紹介会社転送タブを確認 ▶</button>';
     }
   }
 

@@ -1,5 +1,5 @@
 /**
- * 役割: マイページ表示用の応募一覧・月別稼働集計・例外月警告データの整形
+ * 役割: マイページ表示用の応募一覧・月別稼働集計・既存分目安給与（定期契約＋申請済）・例外月警告データの整形
  * 依存するファイル: 00_Config.gs, 10_Repo_Entry.gs, 30_Svc_Slots.gs, 25_Svc_EntryRules_Overtime.gs
  */
 const SvcEntryRulesMyPage = (() => {
@@ -33,6 +33,15 @@ const SvcEntryRulesMyPage = (() => {
       const contractHours = isPartTime && profile && profile.contractHoursByMonth
         ? Number(profile.contractHoursByMonth[ym] || 0)
         : 0;
+      const contractWage = (showWage && isPartTime && profile && profile.contractWageByMonth)
+        ? Number(profile.contractWageByMonth[ym] || 0)
+        : 0;
+      const hasContractWage = Boolean(
+        showWage && isPartTime && (
+          (profile && profile.contractWageHasAnyByMonth && profile.contractWageHasAnyByMonth[ym]) ||
+          contractWage > 0
+        )
+      );
 
       monthStatsMap[ym] = {
         ym,
@@ -41,6 +50,14 @@ const SvcEntryRulesMyPage = (() => {
         confirmedHours: 0,
         pendingHours: 0,
         contractHours,
+        contractWage: showWage ? contractWage : null,
+        hasContractWage,
+        confirmedWage: 0,
+        pendingWage: 0,
+        submittedWage: showWage ? 0 : null,
+        existingWage: showWage ? contractWage : null,
+        hasSubmittedWage: false,
+        hasExistingWage: hasContractWage,
         remainHours: monthLimit,
         remainingHours: monthLimit,
         limit: monthLimit,
@@ -52,9 +69,22 @@ const SvcEntryRulesMyPage = (() => {
     const formattedEntries = myEntries.map(e => {
       const visStatus = toDoctorVisibleStatus(e);
       const st = monthStatsMap[e.ym];
+      const hasEntryWage = showWage && e.dailyWage !== null && e.dailyWage !== undefined && e.dailyWage !== '' && !isNaN(Number(e.dailyWage));
+
       if (st) {
-        if (visStatus === '確定') st.confirmedHours += Number(e.hours || 0);
-        else if (visStatus === '審査中') st.pendingHours += Number(e.hours || 0);
+        if (visStatus === '確定') {
+          st.confirmedHours += Number(e.hours || 0);
+          if (hasEntryWage) {
+            st.confirmedWage += Number(e.dailyWage);
+            st.hasSubmittedWage = true;
+          }
+        } else if (visStatus === '審査中') {
+          st.pendingHours += Number(e.hours || 0);
+          if (hasEntryWage) {
+            st.pendingWage += Number(e.dailyWage);
+            st.hasSubmittedWage = true;
+          }
+        }
       }
 
       const displayName = Config.RULES.DUAL_DEPT_BASES.includes(e.base) ? `${e.base}（${e.dept}）` : e.base;
@@ -69,6 +99,7 @@ const SvcEntryRulesMyPage = (() => {
           startHour: e.startHour,
           endHour: e.endHour,
           hours: e.hours,
+          dailyWage: hasEntryWage ? Number(e.dailyWage) : null,
           status: visStatus,
           visibleStatus: visStatus
         });
@@ -87,8 +118,8 @@ const SvcEntryRulesMyPage = (() => {
         startHour: e.startHour,
         endHour: e.endHour,
         hours: e.hours,
-        dailyWage: showWage ? e.dailyWage : null,
-        dailyLabel: (showWage && e.dailyWage !== null && e.dailyWage !== undefined && e.dailyWage !== '')
+        dailyWage: hasEntryWage ? Number(e.dailyWage) : null,
+        dailyLabel: hasEntryWage
           ? `${e.isProvisional ? '仮日給' : '日給'}：${Number(e.dailyWage).toLocaleString('ja-JP')}円`
           : '',
         wageDetail: showWage ? e.wageDetail : '',
@@ -103,6 +134,17 @@ const SvcEntryRulesMyPage = (() => {
     Object.values(monthStatsMap).forEach(st => {
       const totalUsed = st.confirmedHours + st.pendingHours;
       monthTotalsForRules[st.ym] = totalUsed;
+      if (isFullTime || !showWage) {
+        st.contractWage = null;
+        st.submittedWage = null;
+        st.existingWage = null;
+        st.hasExistingWage = false;
+      } else {
+        st.submittedWage = st.confirmedWage + st.pendingWage;
+        st.existingWage = Number(st.contractWage || 0) + st.submittedWage;
+        st.hasExistingWage = Boolean(st.hasContractWage || st.hasSubmittedWage);
+      }
+
       if (isFullTime) {
         st.remainHours = null;
         st.remainingHours = null;

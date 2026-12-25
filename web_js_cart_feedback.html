@@ -1,0 +1,225 @@
+<!-- web_js_cart_feedback.html -->
+<script>
+const CartFeedback = (() => {
+  let lastManualSaveClick = null;
+  let toastHideTimer = null;
+
+  // 「一時保存」「一時保存して退出」ボタンの直接クリックを検知（自動保存時のトースト連発を防止）
+  document.addEventListener('click', ev => {
+    const btn = ev && ev.target && ev.target.closest
+      ? ev.target.closest('button[onclick*="saveDraftNow"]')
+      : null;
+    if (!btn) return;
+    const onclickAttr = btn.getAttribute('onclick') || '';
+    lastManualSaveClick = {
+      ts: Date.now(),
+      btn,
+      isLogout: /logout/i.test(onclickAttr)
+    };
+  }, true);
+
+  function ensureStyle() {
+    if (document.getElementById('capsDraftFeedbackStyle')) return;
+    const st = document.createElement('style');
+    st.id = 'capsDraftFeedbackStyle';
+    st.textContent = `
+      .caps-draft-toast {
+        position: fixed;
+        top: 84px;
+        left: 50%;
+        transform: translate(-50%, -12px);
+        z-index: 10050;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 11px 18px;
+        border-radius: 10px;
+        background: #FFFFFF;
+        border: 1.5px solid #6EE7B7;
+        border-left: 5px solid #059669;
+        box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18);
+        color: #0F172A;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.18s ease, transform 0.18s ease;
+        max-width: 92vw;
+      }
+      .caps-draft-toast.is-visible {
+        opacity: 1;
+        transform: translate(-50%, 0);
+        pointer-events: auto;
+      }
+      .caps-draft-toast-ico {
+        width: 22px;
+        height: 22px;
+        border-radius: 999px;
+        background: #059669;
+        color: #FFFFFF;
+        font-size: 13px;
+        font-weight: 900;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .caps-draft-toast-main {
+        font-size: 13px;
+        font-weight: 800;
+        color: #065F46;
+        line-height: 1.35;
+      }
+      .caps-draft-toast-sub {
+        font-size: 11.5px;
+        color: #475569;
+        font-weight: 600;
+        margin-top: 1px;
+      }
+      .btn-draft-saved-flash {
+        background: #ECFDF5 !important;
+        border-color: #059669 !important;
+        color: #065F46 !important;
+        font-weight: 800 !important;
+      }
+      .side-draft-status {
+        margin-top: 8px;
+        font-size: 11.5px;
+        font-weight: 700;
+        color: #065F46;
+        line-height: 1.4;
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function formatNowHm() {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function updateStatusLabels(labelText, isManual) {
+    const bottomStatus = document.getElementById('draftSaveStatus');
+    if (bottomStatus) {
+      bottomStatus.textContent = labelText;
+      bottomStatus.style.color = isManual ? '#065F46' : '#64748B';
+    }
+
+    const sideActions = document.querySelector('#step-search .side-cart-actions');
+    if (sideActions && sideActions.parentNode) {
+      let sideStatus = document.getElementById('sideDraftSaveStatus');
+      if (!sideStatus) {
+        sideStatus = document.createElement('div');
+        sideStatus.id = 'sideDraftSaveStatus';
+        sideStatus.className = 'side-draft-status';
+        sideActions.insertAdjacentElement('afterend', sideStatus);
+      }
+      sideStatus.textContent = labelText;
+      sideStatus.style.color = isManual ? '#065F46' : '#64748B';
+    }
+  }
+
+  function flashButton(btn) {
+    if (!btn) return;
+    ensureStyle();
+    if (!btn.getAttribute('data-orig-label')) {
+      btn.setAttribute('data-orig-label', btn.textContent || '一時保存');
+    }
+    if (btn.__draftFlashTimer) {
+      clearTimeout(btn.__draftFlashTimer);
+    }
+    btn.classList.add('btn-draft-saved-flash');
+    btn.textContent = '✓ 一時保存しました';
+    btn.__draftFlashTimer = setTimeout(() => {
+      btn.classList.remove('btn-draft-saved-flash');
+      btn.textContent = btn.getAttribute('data-orig-label') || '一時保存';
+      btn.__draftFlashTimer = null;
+    }, 2200);
+  }
+
+  function showToast(mainText, subText) {
+    ensureStyle();
+    let toast = document.getElementById('capsDraftSavedToast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'capsDraftSavedToast';
+      toast.className = 'caps-draft-toast';
+      toast.setAttribute('role', 'status');
+      toast.setAttribute('aria-live', 'polite');
+      toast.onclick = () => toast.classList.remove('is-visible');
+      document.body.appendChild(toast);
+    }
+    const esc = (typeof App !== 'undefined' && typeof App.esc === 'function')
+      ? App.esc
+      : s => String(s || '');
+    toast.innerHTML = `
+      <span class="caps-draft-toast-ico">✓</span>
+      <div>
+        <div class="caps-draft-toast-main">${esc(mainText)}</div>
+        ${subText ? `<div class="caps-draft-toast-sub">${esc(subText)}</div>` : ''}
+      </div>
+    `;
+    if (toastHideTimer) clearTimeout(toastHideTimer);
+    requestAnimationFrame(() => toast.classList.add('is-visible'));
+    toastHideTimer = setTimeout(() => toast.classList.remove('is-visible'), 2800);
+  }
+
+  function notifyAutoSaved() {
+    const hm = formatNowHm();
+    const cart = (typeof App !== 'undefined' && App.state && Array.isArray(App.state.cart)) ? App.state.cart : [];
+    updateStatusLabels(cart.length > 0 ? `（${hm} 自動保存済み）` : '', false);
+  }
+
+  function notifyClearedAll() {
+    updateStatusLabels(`✓ ${formatNowHm()} 選択をすべて解除しました`, false);
+  }
+
+  function notifyManualOrAutoSave(forceFeedbackOpt) {
+    const clickCtx = (lastManualSaveClick && (Date.now() - lastManualSaveClick.ts < 500))
+      ? lastManualSaveClick
+      : null;
+    lastManualSaveClick = null;
+
+    const showFeedback = Boolean(forceFeedbackOpt || clickCtx);
+    const hm = formatNowHm();
+    const cart = (typeof App !== 'undefined' && App.state && Array.isArray(App.state.cart)) ? App.state.cart : [];
+    const cnt = cart.length;
+    const totalHours = cart.reduce((s, it) => s + Number(it.hours || 0), 0);
+
+    if (!showFeedback) {
+      updateStatusLabels(cnt > 0 ? `（${hm} 自動保存済み）` : '', false);
+      return;
+    }
+
+    if (clickCtx && clickCtx.isLogout) {
+      showToast(
+        cnt > 0 ? `一時保存して退出しました（${cnt}枠・計${totalHours}時間 ／ ${hm}）` : `現在の状態を保存して退出しました（${hm}）`,
+        '次回ログイン時に同じブラウザから続きを再開できます'
+      );
+      return;
+    }
+
+    if (clickCtx && clickCtx.btn) {
+      flashButton(clickCtx.btn);
+    }
+
+    if (cnt > 0) {
+      updateStatusLabels(`✓ ${hm} に一時保存しました（${cnt}枠・${totalHours}h）`, true);
+      showToast(
+        `一時保存しました（選択中 ${cnt}枠・計${totalHours}時間 ／ ${hm}）`,
+        '次回このブラウザで開くと選択した続きから再開できます'
+      );
+    } else {
+      updateStatusLabels(`✓ ${hm} に一時保存しました（選択 0枠）`, true);
+      showToast(
+        `一時保存しました（選択中 0枠 ／ ${hm}）`,
+        '選択なし（クリア済み）の状態を保存しました'
+      );
+    }
+  }
+
+  return {
+    notifyAutoSaved,
+    notifyClearedAll,
+    notifyManualOrAutoSave
+  };
+})();
+</script>

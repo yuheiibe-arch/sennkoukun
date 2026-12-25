@@ -1,6 +1,6 @@
 /**
- * 役割: 管理者ワークベンチの統括（担当者連動、回答期限設定行補完、初期データ取得、一時保存、採否一括反映、アーカイブ実行）
- * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_*.gs, 20_Domain_*.gs, 30_Svc_Slots.gs, 30_Svc_Transfer.gs, 30_Svc_Mail.gs, 30_Svc_Admin_Board.gs
+ * 役割: 管理者ワークベンチの統括（担当者連動、招待医師一覧・応募URL配信、エリア別回答期限配信、一時保存、採否一括反映、アーカイブ実行）
+ * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_*.gs, 20_Domain_*.gs, 30_Svc_Slots.gs, 30_Svc_Transfer.gs, 30_Svc_Mail.gs, 30_Svc_Admin_Board.gs, 32_Svc_InviteMail.gs, 41_AdminWeb.gs
  */
 const SvcAdmin = (() => {
   const PROP_ADMIN_DRAFT = 'ADMIN_WORKBENCH_DRAFT_V1';
@@ -14,8 +14,11 @@ const SvcAdmin = (() => {
     if (sh && sh.getLastRow() >= 2) {
       const vals = sh.getRange(2, 1, sh.getLastRow() - 1, Math.max(1, sh.getLastColumn())).getDisplayValues();
       vals.forEach(row => {
-        const candidate = UtilText.cleanText(row[1] || row[0]);
-        if (candidate && names.indexOf(candidate) === -1) {
+        const nameCol = UtilText.cleanText(row[0]);
+        const activeRaw = row[1];
+        const isActive = !(activeRaw === false || String(activeRaw).toUpperCase() === 'FALSE');
+        const candidate = nameCol || UtilText.cleanText(row[1]);
+        if (candidate && candidate !== 'TRUE' && candidate !== 'FALSE' && isActive && names.indexOf(candidate) === -1) {
           names.push(candidate);
         }
       });
@@ -33,7 +36,10 @@ const SvcAdmin = (() => {
       RepoSheetInit.ensureDeadlineSettingRow(ss);
     }
     const ctx = SvcSlots.getCurrentContext(ss);
-    const invited = RepoEntry.getInvitedDoctors(ctx.ss);
+    const invited = (typeof SvcInviteMail !== 'undefined' && typeof SvcInviteMail.getEnrichedInvitedDoctors === 'function')
+      ? SvcInviteMail.getEnrichedInvitedDoctors(ctx.ss)
+      : RepoEntry.getInvitedDoctors(ctx.ss);
+
     const evaluated = DomainOverlap.evaluateEntries(
       DomainOverlap.sortEntriesForReview(RepoEntry.getAllEntries(ctx.ss)),
       invited,
@@ -58,6 +64,10 @@ const SvcAdmin = (() => {
       mailTargets.selectedStaff = staffList[0] || '';
     }
 
+    const applicantUrl = (typeof AdminWeb !== 'undefined' && typeof AdminWeb.getApplicantUrl === 'function')
+      ? AdminWeb.getApplicantUrl()
+      : '';
+
     const rawDraft = PropertiesService.getScriptProperties().getProperty(PROP_ADMIN_DRAFT);
     let savedDraft = null;
     if (rawDraft) {
@@ -66,10 +76,15 @@ const SvcAdmin = (() => {
 
     return {
       period: ctx.period,
+      publishScope: ctx.publishScope,
       deadline: ctx.deadline,
+      commonDeadline: ctx.commonDeadline,
       manualStop: ctx.manualStop,
       stopAccept: ctx.stopAccept,
+      areaStates: ctx.areaStates,
       monthlyLimit: ctx.monthlyLimit,
+      applicantUrl,
+      invitedDoctors: invited,
       selectedYmd: defaultYmd,
       staffList,
       overLimitAlerts: evaluated.overLimitAlerts,

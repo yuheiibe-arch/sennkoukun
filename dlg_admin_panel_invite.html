@@ -1,0 +1,71 @@
+<!-- dlg_admin_panel_invite.html -->
+<section id="panel-invite" style="display:none;">
+  <div class="card">
+    <div class="mail-lock-note">
+      <strong>二重送信防止ロック：</strong>一度案内メールを送信した医師は自動的に <strong>🔒 送信済ロック</strong> となり、「招待医師」シートに<strong>招待日</strong>が記録されます。再送が必要な場合のみ「ロック解除」を押してください。<br>
+      <strong>件名（自動連動）：</strong><span id="inviteFixedSubjectPreview">〇〇年度先行ご応募の案内について</span> ／
+      <strong>CC（固定）：</strong><code>doctor-support@caps365.jp</code>
+    </div>
+
+    <div class="toolbar">
+      <div class="btn-group" id="inviteAreaFilterTabs">
+        <button type="button" id="invTab-ALL" class="btn btn-confirm btn-xs" onclick="AdminInviteMail.setAreaFilter('')">すべて</button>
+        <button type="button" id="invTab-KANSAI" class="btn btn-xs" onclick="AdminInviteMail.setAreaFilter('関西')">関西のみ</button>
+        <button type="button" id="invTab-KANTO" class="btn btn-xs" onclick="AdminInviteMail.setAreaFilter('関東')">関東のみ</button>
+      </div>
+
+      <div class="btn-group">
+        <select id="inviteStatusFilter" onchange="AdminInviteMail.render()">
+          <option value="">状態：すべて表示</option>
+          <option value="unsent">未送信（送信可能）のみ</option>
+          <option value="sent">送信済（ロック中）のみ</option>
+        </select>
+        <input id="inviteSearchInput" type="text" placeholder="氏名・医籍番号・所属元で検索..." oninput="AdminInviteMail.render()" style="min-width:190px;">
+        <button type="button" class="btn btn-xs" onclick="AdminInviteMail.selectUnsentInCurrentArea()">表示中の未送信を全選択</button>
+        <button type="button" class="btn btn-success" onclick="AdminInviteMail.sendSelectedInvites()">✉️ 選択した招待医師へ案内メールを送信</button>
+      </div>
+    </div>
+
+    <div style="margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#F8FAFC;border:1px solid #CBD5E1;border-radius:6px;padding:7px 10px;">
+      <span class="lbl-bold" style="font-size:11.5px;color:#334155;">メール記載の応募画面URL：</span>
+      <input id="inviteAppUrlInput" type="text" style="flex:1;min-width:280px;font-size:12px;" oninput="AdminInviteMail.onApplicantUrlEdited(this.value)">
+      <span id="inviteCountSummary" style="font-size:11.5px;font-weight:800;color:#0F172A;"></span>
+    </div>
+
+    <div class="mail-split">
+      <div class="grid-scroll" style="max-height:540px;overflow-y:auto;">
+        <table class="shift-grid-tbl">
+          <thead style="position:sticky;top:0;z-index:5;">
+            <tr>
+              <th style="width:36px;"><input type="checkbox" id="inviteSelectAllChk" onchange="AdminInviteMail.toggleSelectAll(this.checked)"></th>
+              <th>医師名（医籍番号）</th>
+              <th>エリア・科</th>
+              <th>所属元</th>
+              <th>招待日</th>
+              <th>送信状態・ロック</th>
+            </tr>
+          </thead>
+          <tbody id="inviteDoctorTableBody"></tbody>
+        </table>
+      </div>
+
+      <div class="mail-editor">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+          <span style="font-weight:800;font-size:13px;">招待案内メール プレビュー・個別編集</span>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <span id="invitePreviewDocLabel" style="font-size:12px;font-weight:800;color:#1E3A8A;"></span>
+            <button type="button" class="btn btn-xs" onclick="AdminInviteMail.resetCurrentBodyToDefault()">初期文面に戻す</button>
+          </div>
+        </div>
+        <label>宛先（To）</label>
+        <input id="inviteToInput" type="text" readonly>
+        <label>CC（固定）</label>
+        <input type="text" readonly value="doctor-support@caps365.jp">
+        <label>件名</label>
+        <input id="inviteSubjectInput" type="text" oninput="AdminInviteMail.cacheCurrentEdit()">
+        <label for="inviteBodyInput">本文</label>
+        <textarea id="inviteBodyInput" style="min-height:310px;" oninput="AdminInviteMail.cacheCurrentEdit()"></textarea>
+      </div>
+    </div>
+  </div>
+</section>

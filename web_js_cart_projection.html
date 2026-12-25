@@ -24,6 +24,7 @@ const CartProjection = (() => {
     const months = Array.isArray(period.months) ? period.months : [];
     const mp = (App && App.state && App.state.myPage) || {};
     const mpMonths = Array.isArray(mp.months) ? mp.months : [];
+    const mpEntries = Array.isArray(mp.entries) ? mp.entries : [];
     const prof = (App && App.state && App.state.doctorWorkdayProfile) || {};
     const ownMap = prof.ownSlotsByDate || {};
     const fullTime = CartGuard.isFullTimeDoctor();
@@ -74,19 +75,61 @@ const CartProjection = (() => {
         });
       }
 
+      const confirmed = Number(mStat.confirmedHours || 0);
+      const pending = Number(mStat.pendingHours || 0);
+      const existingHours = contractH + confirmed + pending;
+
+      let contractWage = 0;
+      let hasContractWage = false;
+      let submittedWage = 0;
+      let hasSubmittedWage = false;
+
+      if (showWage && !fullTime) {
+        if (mStat.contractWage !== undefined && mStat.contractWage !== null) {
+          contractWage = Number(mStat.contractWage || 0);
+          hasContractWage = Boolean(mStat.hasContractWage || contractWage > 0);
+        } else if (prof.contractWageByMonth && prof.contractWageByMonth[ym] !== undefined) {
+          contractWage = Number(prof.contractWageByMonth[ym] || 0);
+          hasContractWage = Boolean((prof.contractWageHasAnyByMonth && prof.contractWageHasAnyByMonth[ym]) || contractWage > 0);
+        }
+
+        if (mStat.submittedWage !== undefined && mStat.submittedWage !== null) {
+          submittedWage = Number(mStat.submittedWage || 0);
+          hasSubmittedWage = Boolean(mStat.hasSubmittedWage || submittedWage > 0);
+        } else {
+          mpEntries.forEach(en => {
+            if (!en || en.ym !== ym) return;
+            const st = String(en.visibleStatus || en.status || '');
+            if (st !== '確定' && st !== '審査中') return;
+            if (en.dailyWage !== null && en.dailyWage !== undefined && !isNaN(Number(en.dailyWage))) {
+              submittedWage += Number(en.dailyWage);
+              hasSubmittedWage = true;
+            }
+          });
+        }
+      }
+
+      const existingWage = (showWage && !fullTime) ? (contractWage + submittedWage) : null;
+      const hasExistingWage = Boolean(showWage && !fullTime && (hasContractWage || hasSubmittedWage));
+
       const monthCart = cart.filter(it => (it.ym || String(it.ymd || '').slice(0, 7)) === ym);
       const cartHours = monthCart.reduce((s, it) => s + Number(it.hours || 0), 0);
       const cartWage = monthCart.reduce((s, it) => s + Number(it.dailyWage || 0), 0);
-      const hasWage = showWage && monthCart.some(it => it.dailyWage !== null && it.dailyWage !== undefined);
+      const hasWage = showWage && !fullTime && monthCart.some(it => it.dailyWage !== null && it.dailyWage !== undefined);
 
       return {
         ym,
         monthNum: mNum,
         label,
         monthLabel: mStat.monthLabel || label,
-        confirmed: Number(mStat.confirmedHours || 0),
-        pending: Number(mStat.pendingHours || 0),
+        confirmed,
+        pending,
         contractHours: contractH,
+        existingHours,
+        contractWage: (showWage && !fullTime) ? contractWage : null,
+        submittedWage: (showWage && !fullTime) ? submittedWage : null,
+        existingWage,
+        hasExistingWage,
         ownHours,
         ownDays,
         cart: cartHours,

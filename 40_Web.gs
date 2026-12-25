@@ -7,6 +7,10 @@ function includeHtml(filename) {
   return HtmlService.createHtmlOutputFromFile(filename).getContent();
 }
 
+function getCurrentAuthEpoch() {
+  return PropertiesService.getScriptProperties().getProperty('CAPS_AUTH_SESSION_EPOCH_V1') || 'init';
+}
+
 function getLogoDataUrlFromDrive() {
   const candidateIds = [
     '1nbCfWbK5GAZuBSUtYBLnAxhdzJrqYAqG',
@@ -54,17 +58,17 @@ function doGet(e) {
 
 function api_getPublicBootstrap() {
   const ctx = SvcSlots.getCurrentContext();
-  const authEpoch = PropertiesService.getScriptProperties().getProperty('CAPS_AUTH_SESSION_EPOCH_V1') || 'init';
   return {
     ok: true,
     appTitle: Config.APP_TITLE,
     branding: Config.BRANDING,
     period: ctx.period,
     publishScope: ctx.publishScope,
-    authEpoch,
+    authEpoch: getCurrentAuthEpoch(),
     deadline: ctx.deadline,
     manualStop: ctx.manualStop,
     stopAccept: ctx.stopAccept,
+    areaStates: ctx.areaStates,
     monthlyLimit: ctx.monthlyLimit,
     rules: {
       prefOrder: Config.RULES.PREF_ORDER,
@@ -75,9 +79,13 @@ function api_getPublicBootstrap() {
 
 function api_login(licenseNo, clientToken) {
   try {
-    return SvcAuth.loginWithLicenseNo(licenseNo, clientToken);
+    const res = SvcAuth.loginWithLicenseNo(licenseNo, clientToken);
+    if (res && typeof res === 'object') {
+      res.authEpoch = getCurrentAuthEpoch();
+    }
+    return res;
   } catch (err) {
-    return { ok: false, message: err.message || '認証処理中にエラーが発生しました。' };
+    return { ok: false, authEpoch: getCurrentAuthEpoch(), message: err.message || '認証処理中にエラーが発生しました。' };
   }
 }
 
@@ -98,11 +106,17 @@ function api_getDoctorPortalData(sessionToken, clientToken) {
       slotRes.period,
       slotRes.holidayMap
     );
-    const guardedCards = SvcDoctorWorkdayGuard.applyToCandidateCards(slotRes.cards, workdayProfile);
+    const guardedCards = slotRes.isPreparing
+      ? []
+      : SvcDoctorWorkdayGuard.applyToCandidateCards(slotRes.cards, workdayProfile);
     const myPage = SvcEntry.buildMyPageData(doctor, undefined, workdayProfile);
+    if (myPage) {
+      myPage.stopAccept = slotRes.stopAccept;
+    }
 
     return {
       ok: true,
+      authEpoch: getCurrentAuthEpoch(),
       doctor: {
         licenseNo: doctor.licenseNo,
         name: doctor.name,
@@ -118,6 +132,9 @@ function api_getDoctorPortalData(sessionToken, clientToken) {
       doctorWorkdayProfile: workdayProfile,
       period: slotRes.period,
       publishScope: slotRes.publishScope,
+      areaAccess: slotRes.areaAccess,
+      isPreparing: Boolean(slotRes.isPreparing),
+      lockReason: slotRes.lockReason || '',
       deadline: slotRes.deadline,
       manualStop: slotRes.manualStop,
       stopAccept: slotRes.stopAccept,
@@ -141,6 +158,12 @@ function api_getWageOverviewData(sessionToken, clientToken) {
       return { ok: false, forbiddenForFullTime: true, cards: [], message: '常勤医師さまは時給表示の対象外です。' };
     }
 
+    const docArea = SvcSlots.normalizeDoctorArea(doctor.area);
+    const areaState = docArea ? ctx.areaStates[docArea] : null;
+    if (areaState && areaState.isPreparing) {
+      return { ok: true, periodLabel: ctx.period ? ctx.period.periodLabel : '', cards: [] };
+    }
+
     let payload = null;
     if (typeof CacheService !== 'undefined') {
       const cache = CacheService.getScriptCache();
@@ -162,20 +185,22 @@ function api_getWageOverviewData(sessionToken, clientToken) {
       }
     }
     const allCards = (payload && Array.isArray(payload.cards)) ? payload.cards : [];
-    const slimCards = allCards.map(c => ({
-      area: c.area || '',
-      pref: c.pref || '',
-      baseKey: c.baseKey || '',
-      canonical: c.canonical || '',
-      displayName: c.displayName || c.canonical || '',
-      dept: c.dept || '',
-      minHourlyWage: c.minHourlyWage,
-      maxHourlyWage: c.maxHourlyWage,
-      hourlyWage: c.hourlyWage,
-      maxDailyWage: c.maxDailyWage,
-      hourlyLabel: c.hourlyLabel || '',
-      showWage: c.showWage
-    }));
+    const slimCards = allCards
+      .filter(c => !docArea || c.area === docArea)
+      .map(c => ({
+        area: c.area || '',
+        pref: c.pref || '',
+        baseKey: c.baseKey || '',
+        canonical: c.canonical || '',
+        displayName: c.displayName || c.canonical || '',
+        dept: c.dept || '',
+        minHourlyWage: c.minHourlyWage,
+        maxHourlyWage: c.maxHourlyWage,
+        hourlyWage: c.hourlyWage,
+        maxDailyWage: c.maxDailyWage,
+        hourlyLabel: c.hourlyLabel || '',
+        showWage: c.showWage
+      }));
     return {
       ok: true,
       periodLabel: ctx.period ? ctx.period.periodLabel : '',

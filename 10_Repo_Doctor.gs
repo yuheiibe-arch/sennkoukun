@@ -54,6 +54,7 @@ const RepoDoctor = (() => {
       const holidayIdx = rawHeadersNorm.findIndex(h => h === '祝日' || h.includes('祝日'));
       const yearEndIdx = rawHeadersNorm.findIndex(h => h === '年末年始' || h.includes('年末年始'));
       const empTypeIdx = rawHeadersNorm.findIndex(h => h.includes('雇用形態') || h === '区分');
+      const contractHourlyIdx = rawHeadersNorm.findIndex(h => h.includes('契約時給'));
 
       for (let r = res.layout.headerRowIndex + 1; r < vals.length; r++) {
         const row = vals[r];
@@ -78,6 +79,7 @@ const RepoDoctor = (() => {
         const mainDuty = mainDutyIdx >= 0 ? UtilText.cleanText(row[mainDutyIdx]) : '';
         const holidayRule = holidayIdx >= 0 ? UtilText.cleanText(row[holidayIdx]) : '';
         const yearEndRule = yearEndIdx >= 0 ? UtilText.cleanText(row[yearEndIdx]) : '';
+        const contractHourlyRaw = contractHourlyIdx >= 0 ? UtilText.cleanText(row[contractHourlyIdx]) : '';
 
         records.push({
           sourceSheet: allowedAreaLabel ? `${res.sheetName}(${allowedAreaLabel})` : res.sheetName,
@@ -92,6 +94,7 @@ const RepoDoctor = (() => {
           mainDuty,
           holidayRule,
           yearEndRule,
+          contractHourlyRaw,
           note,
           displayNote: noteWithBreak || note
         });

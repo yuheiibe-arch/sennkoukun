@@ -13,7 +13,7 @@
     flex-shrink: 0;
   }
 
-  /* 右上の回答期限ステータスカード（3状態：通常／締切間近／ロック中） */
+  /* 右上の回答期限ステータスカード（4状態：通常／締切間近／準備中／ロック中） */
   .dl-badge-card {
     display: inline-flex;
     align-items: center;
@@ -30,6 +30,11 @@
     background: #FFF8F9;
     border-color: #FDA4AF;
     border-left-color: #E11D48;
+  }
+  .dl-badge-card.is-preparing {
+    background: #FFFBEB;
+    border-color: #FCD34D;
+    border-left-color: #D97706;
   }
   .dl-badge-card.is-locked {
     background: #F1F5F9;
@@ -51,11 +56,17 @@
   .dl-badge-card.is-urgent .dl-kicker {
     color: #BE123C;
   }
+  .dl-badge-card.is-preparing .dl-kicker {
+    color: #B45309;
+  }
   .dl-date-text {
     font-size: 13.5px;
     font-weight: 900;
     color: #0F172A;
     white-space: nowrap;
+  }
+  .dl-badge-card.is-preparing .dl-date-text {
+    color: #78350F;
   }
   .dl-badge-card.is-locked .dl-date-text {
     color: #334155;
@@ -78,10 +89,51 @@
     color: #FFFFFF;
     border-color: #BE123C;
   }
+  .dl-badge-card.is-preparing .dl-remain-pill {
+    background: #D97706;
+    color: #FFFFFF;
+    border-color: #B45309;
+  }
   .dl-badge-card.is-locked .dl-remain-pill {
     background: #334155;
     color: #FFFFFF;
     border-color: #1E293B;
+  }
+
+  /* 準備中エリア医師向けの案内ボックス */
+  .preparing-area-panel {
+    grid-column: 1 / -1;
+    background: #FFFDF7;
+    border: 1.5px solid #FCD34D;
+    border-left: 6px solid #D97706;
+    border-radius: 12px;
+    padding: 24px 22px;
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.05);
+  }
+  .preparing-area-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 11px;
+    border-radius: 999px;
+    background: #FEF3C7;
+    border: 1px solid #F59E0B;
+    color: #92400E;
+    font-size: 12px;
+    font-weight: 800;
+    margin-bottom: 10px;
+  }
+  .preparing-area-title {
+    margin: 0 0 8px;
+    font-size: 17px;
+    font-weight: 800;
+    color: #0F172A;
+  }
+  .preparing-area-desc {
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 1.7;
+    color: #334155;
   }
 
   @media (max-width: 760px) {

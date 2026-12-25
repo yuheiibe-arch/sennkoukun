@@ -27,6 +27,15 @@ const Config = Object.freeze({
     DUAL_DEPT_BASES: ['北葛西', '亀有'],
     AREAS: ['関東', '関西'],
     DEPARTMENTS: ['小児科', '内科'],
+    AGENCIES: ['', 'エムスリー', '民間医局'],
+    M3_AGENCY_NAME: 'エムスリー',
+    MINKAN_AGENCY_NAME: '民間医局',
+    M3_SPOT_EMAIL: 'career_spot@m3career.com',
+    MINKAN_KANTO_EMAIL: 'cc-hkt@medical-principle.co.jp',
+    MINKAN_KANSAI_EMAIL: 'cc-onw@medical-principle.co.jp',
+    AGENCY_FROM_EMAIL: 'dr.saiyo@mnys.jp',
+    AGENCY_CC_EMAIL: 'dr.saiyo@mnys.jp',
+    FIXED_CC_EMAIL: 'doctor-support@caps365.jp',
     MONTHLY_LIMIT_HOURS: 80,
     AUTH_MAX_FAILS: 5,
     AUTH_LOCK_MINUTES: 30,
@@ -90,7 +99,11 @@ const Config = Object.freeze({
     PUBLISH_SCOPE:          '公開対象エリア（すべて／関西／関東）',
     FORCE_OPEN:             '期間外テスト公開（ONで公開期間外も閲覧可）',
     ENTRY_DEADLINE:         '回答期限（日時を過ぎると自動ロック）',
+    ENTRY_DEADLINE_KANTO:   '回答期限_関東（日時を過ぎると自動ロック）',
+    ENTRY_DEADLINE_KANSAI:  '回答期限_関西（日時を過ぎると自動ロック）',
     STOP_ACCEPT:            '受付停止（ONで新規送信を停止）',
+    STOP_ACCEPT_KANTO:      '受付停止_関東（ONで関東のみ新規送信を停止）',
+    STOP_ACCEPT_KANSAI:     '受付停止_関西（ONで関西のみ新規送信を停止）',
     SHOW_OVERLAP:           '被り表示（ONで医師画面に希望者あり表示）',
     MONTHLY_LIMIT:          '月間上限時間',
     PROV_WAGE_KANTO:        '仮時給_昨年度実績_関東（円）',
@@ -110,12 +123,13 @@ const Config = Object.freeze({
 
   LOCAL_HEADERS: Object.freeze({
     SETTINGS: ['項目', '設定値', '説明'],
-    INVITED:  ['医籍番号', '氏名', 'エリア', '診療科', 'メールアドレス', '招待日', '有効'],
+    INVITED:  ['医籍番号', '氏名', 'エリア', '診療科', 'メールアドレス', '招待日', '有効', '所属元', '案内送信状態'],
     ENTRIES:  [
       '明細ID', '受付ID', '送信日時', '医籍番号', '氏名', 'メールアドレス',
       'エリア', '拠点', '診療科', '日付', '曜日', '開始', '終了', '時間',
       '日給', '時給内訳', '仮時給フラグ', 'ステータス', '被りフラグ',
-      '当月確定累計', 'メール状態', 'メール日時', '下書きID', '担当者'
+      '当月確定累計', 'メール状態', 'メール日時', '下書きID', '担当者',
+      '紹介会社メール状態', '紹介会社メール日時'
     ],
     MONTHLY:  ['医籍番号', '氏名', 'エリア', '診療科', '対象月', '確定時間', '審査中時間', '残り時間', '80h超過'],
     ACCESS:   ['正規拠点名', '読み仮名', 'アクセスURL', '備考'],

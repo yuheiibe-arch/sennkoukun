@@ -1,0 +1,160 @@
+<!-- web_js_api_deadline.html -->
+<script>
+const AppDeadline = (() => {
+  let watcherStarted = false;
+
+  function getDocAreaPrefix() {
+    if (typeof App === 'undefined' || !App.state) return '';
+    const state = App.state;
+    const ar = String((state.doctor && state.doctor.area) || '').trim();
+    if (ar === '関西' || ar === '関東') return `${ar}版 `;
+    if (state.publishScope === '関西' || state.publishScope === '関東') return `${state.publishScope}版 `;
+    return '';
+  }
+
+  /** 右上ヘッダーの回答期限・準備中・受付ロック表示を描画する */
+  function renderDeadlineBadge() {
+    const slot = document.getElementById('headerDeadlineSlot');
+    if (!slot || typeof App === 'undefined' || !App.state) return;
+
+    const state = App.state;
+    const esc = App.esc;
+    const areaPrefix = getDocAreaPrefix();
+
+    if (state.isPreparing) {
+      const docArea = (state.doctor && state.doctor.area) || '対象';
+      slot.style.display = 'block';
+      slot.innerHTML = `
+        <div class="dl-badge-card is-preparing" role="status">
+          <div class="dl-main-col">
+            <span class="dl-kicker">${esc(docArea)}エリア 公開ステータス</span>
+            <span class="dl-date-text">現在、募集枠の公開準備中です</span>
+          </div>
+          <span class="dl-remain-pill">🛠 準備中</span>
+        </div>`;
+      return;
+    }
+
+    const dl = state.deadline;
+    const hasDl = Boolean(dl && dl.hasDeadline);
+    const isExpired = Boolean(hasDl && (dl.isExpired || (dl.deadlineMs && Date.now() > Number(dl.deadlineMs))));
+    if (isExpired && dl) {
+      dl.isExpired = true;
+      state.stopAccept = true;
+    }
+
+    const isLocked = Boolean(state.stopAccept || isExpired);
+
+    if (!hasDl && !isLocked) {
+      slot.style.display = 'none';
+      slot.innerHTML = '';
+      return;
+    }
+
+    slot.style.display = 'block';
+    if (isLocked) {
+      const subDate = hasDl
+        ? `${esc(areaPrefix)}回答期限：${esc(dl.displayLabel)}`
+        : `${esc(areaPrefix)}現在、新規ご応募の受付を停止しております`;
+      slot.innerHTML = `
+        <div class="dl-badge-card is-locked" role="status">
+          <div class="dl-main-col">
+            <span class="dl-kicker">${esc(areaPrefix)}応募受付ステータス</span>
+            <span class="dl-date-text">${subDate}</span>
+          </div>
+          <span class="dl-remain-pill">🔒 受付終了</span>
+        </div>`;
+      return;
+    }
+
+    const urgentCls = dl.isUrgent ? 'is-urgent' : '';
+    slot.innerHTML = `
+      <div class="dl-badge-card ${urgentCls}" role="status">
+        <div class="dl-main-col">
+          <span class="dl-kicker">${esc(areaPrefix)}先行応募 回答期限（期限後は自動ロック）</span>
+          <span class="dl-date-text">${esc(dl.displayLabel)} まで</span>
+        </div>
+        <span class="dl-remain-pill">${esc(dl.remainText || '受付中')}</span>
+      </div>`;
+  }
+
+  function updateBanner() {
+    renderDeadlineBadge();
+    const b = document.getElementById('globalBanner');
+    if (!b || typeof App === 'undefined' || !App.state) return;
+
+    const state = App.state;
+    if (!state.period) {
+      b.style.display = 'none';
+      return;
+    }
+
+    const dl = state.deadline;
+    const isExpired = Boolean(dl && dl.hasDeadline && dl.isExpired);
+    const areaPrefix = getDocAreaPrefix();
+    const msgs = [];
+
+    if (!state.period.isOpen) {
+      msgs.push(`現在は先行応募の公開期間外です（対象：${state.period.periodLabel}）。`);
+    } else if (state.isPreparing) {
+      const docArea = (state.doctor && state.doctor.area) || '該当';
+      msgs.push(`🛠 ${docArea}エリアの先行応募は現在準備中です。公開開始のご案内まで今しばらくお待ちください。`);
+    } else if (isExpired) {
+      msgs.push(`${areaPrefix}回答期限（${dl.displayLabel}）を過ぎたため、新規応募の受付はロックされました（マイページから応募履歴のご確認は可能です）。`);
+    } else if (state.stopAccept) {
+      msgs.push(state.lockReason || `現在、${areaPrefix}新規応募の受付を停止（ロック）しております。`);
+    }
+
+    if (msgs.length > 0) {
+      b.style.display = 'block';
+      b.textContent = msgs.join(' ／ ');
+    } else {
+      b.style.display = 'none';
+    }
+  }
+
+  function restorePublicDeadlineOnLogout() {
+    if (typeof App === 'undefined' || !App.state) return;
+    const state = App.state;
+    if (state.areaStates && state.publishScope === '関西' && state.areaStates['関西']) {
+      state.deadline = state.areaStates['関西'].deadline;
+      state.stopAccept = state.areaStates['関西'].stopAccept;
+    } else if (state.areaStates && state.publishScope === '関東' && state.areaStates['関東']) {
+      state.deadline = state.areaStates['関東'].deadline;
+      state.stopAccept = state.areaStates['関東'].stopAccept;
+    }
+    updateBanner();
+  }
+
+  function startDeadlineWatcher() {
+    if (watcherStarted) return;
+    watcherStarted = true;
+    setInterval(() => {
+      if (typeof App === 'undefined' || !App.state) return;
+      const state = App.state;
+      const dl = state.deadline;
+      if (!dl || !dl.hasDeadline || state.stopAccept || state.isPreparing) return;
+      if (dl.deadlineMs && Date.now() > Number(dl.deadlineMs)) {
+        dl.isExpired = true;
+        state.stopAccept = true;
+        updateBanner();
+        if (typeof CartView !== 'undefined' && typeof CartView.renderFloatingCart === 'function') {
+          CartView.renderFloatingCart();
+        }
+        if (state.step === 'search' && typeof SearchCards !== 'undefined') {
+          SearchCards.render(false);
+        } else if (state.step === 'confirm' && typeof CartConfirm !== 'undefined') {
+          CartConfirm.render();
+        }
+      }
+    }, 20000);
+  }
+
+  return {
+    renderDeadlineBadge,
+    updateBanner,
+    restorePublicDeadlineOnLogout,
+    startDeadlineWatcher
+  };
+})();
+</script>

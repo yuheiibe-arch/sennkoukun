@@ -1,11 +1,12 @@
 /**
- * 役割: 医師ごとの契約レコード・勤務備考・勤怠シートを統合し、期間内の日別勤務スケジュール（ownSlotsByDate）、
- *       契約シフト表示情報（contractBlocks / contractText）、月別契約時間・スポット上限を構築・キャッシュする
+ * 役割: 医師ごとの契約レコード・勤務備考・勤怠シートを統合し、日別勤務スケジュール（ownSlotsByDate）、
+ *       契約シフト表示情報、月別契約時間・スポット上限・定期非常勤の月別契約目安給与（contractWageByMonth）を構築する
  * 依存: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_Doctor.gs, 10_Repo_Master.gs,
- *       10_Repo_Calendar.gs, 20_Domain_NoteParser.gs, 22_Svc_WorkdayAttendance.gs, 24_Svc_ContractSummary.gs, 30_Svc_Slots.gs
+ *       10_Repo_Calendar.gs, 20_Domain_NoteParser.gs, 20_Domain_Wage.gs, 22_Svc_WorkdayAttendance.gs,
+ *       24_Svc_ContractSummary.gs, 30_Svc_Slots.gs
  */
 const SvcWorkdayProfile = (() => {
-  const PROFILE_CACHE_PREFIX = 'DOC_WD_PROF_V9_';
+  const PROFILE_CACHE_PREFIX = 'DOC_WD_PROF_V10_';
   const CACHE_TTL_SEC = 900;
 
   function normalizeMedId(val) {
@@ -32,6 +33,16 @@ const SvcWorkdayProfile = (() => {
     return diffDays >= 0 && (diffDays % 14 === 0);
   }
 
+  /** 契約時給欄に単一の金額（例: "18,000", "18000円", "時給18,000円"）が明記されている場合のみ数値単価を返す */
+  function parseCustomHourlyRate(raw) {
+    const s = UtilText.cleanText(raw);
+    if (!s || s.includes('時給表')) return null;
+    const m = s.match(/^(?:時給|一律)?\s*[¥￥]?\s*(\d{1,3}(?:,\d{3})+|\d{4,5})\s*円?$/);
+    if (!m) return null;
+    const num = Number(m[1].replace(/,/g, ''));
+    return (!isNaN(num) && num >= 3000 && num <= 100000) ? num : null;
+  }
+
   function buildEmptyProfile(normLic) {
     return {
       licenseNo: normLic || '',
@@ -44,6 +55,8 @@ const SvcWorkdayProfile = (() => {
       contractText: '',
       ownSlotsByDate: {},
       contractHoursByMonth: {},
+      contractWageByMonth: {},
+      contractWageHasAnyByMonth: {},
       spotLimitByMonth: {}
     };
   }
@@ -133,6 +146,7 @@ const SvcWorkdayProfile = (() => {
         if (!matchedEmpTypes.includes('定期非常勤')) matchedEmpTypes.push('定期非常勤');
       }
 
+      const customHourly = recIsPart ? parseCustomHourlyRate(rec.contractHourlyRaw) : null;
       const recForParse = Object.assign({}, rec, { allowedArea: '' });
       const parsed = NoteParser.parseDoctorRecord(recForParse, safeResolveBaseKey, baseInfo.baseByKey);
 
@@ -168,7 +182,8 @@ const SvcWorkdayProfile = (() => {
 
             remarksSlotsByDate[ymd] = mergeSlotListUnique(remarksSlotsByDate[ymd], [slotItem]);
             if (recIsPart) {
-              partTimeContractSlotsByDate[ymd] = mergeSlotListUnique(partTimeContractSlotsByDate[ymd], [slotItem]);
+              const partItem = Object.assign({}, slotItem, { customHourly });
+              partTimeContractSlotsByDate[ymd] = mergeSlotListUnique(partTimeContractSlotsByDate[ymd], [partItem]);
             }
           });
         });
@@ -196,19 +211,46 @@ const SvcWorkdayProfile = (() => {
     }
 
     const contractHoursByMonth = {};
+    const contractWageByMonth = {};
+    const contractWageHasAnyByMonth = {};
     const spotLimitByMonth = {};
     const targetMonths = Array.isArray(period.months) ? period.months : [];
 
     if (!isFullTime && isPartTime) {
-      targetMonths.forEach(ym => { contractHoursByMonth[ym] = 0; });
+      const wageTable = RepoMaster.loadWageTable(period, baseInfo, ctx.ss);
+
+      targetMonths.forEach(ym => {
+        contractHoursByMonth[ym] = 0;
+        contractWageByMonth[ym] = 0;
+        contractWageHasAnyByMonth[ym] = false;
+      });
+
       Object.keys(partTimeContractSlotsByDate).forEach(ymd => {
         const ym = String(ymd).slice(0, 7);
+        const dm = UtilDate.getDayMeta(ymd);
         const daySlots = partTimeContractSlotsByDate[ymd] || [];
+
         daySlots.forEach(sl => {
-          const hrs = UtilDate.expandWorkHours(Number(sl.startHour), Number(sl.endHour)).length;
+          const sH = Number(sl.startHour);
+          const eH = Number(sl.endHour);
+          const hrs = UtilDate.expandWorkHours(sH, eH).length;
           contractHoursByMonth[ym] = (contractHoursByMonth[ym] || 0) + hrs;
+
+          if (sl.customHourly && hrs > 0) {
+            contractWageByMonth[ym] = (contractWageByMonth[ym] || 0) + (hrs * Number(sl.customHourly));
+            contractWageHasAnyByMonth[ym] = true;
+          } else if (dm && baseInfo.baseByKey[sl.baseKey] && typeof DomainWage !== 'undefined') {
+            const w = DomainWage.calculateSlotWage(
+              baseInfo.baseByKey[sl.baseKey], dm, sH, eH, wageTable, holidayMap, ctx.provRefMap
+            );
+            if (w && w.dailyWage !== null && !isNaN(Number(w.dailyWage))) {
+              contractWageByMonth[ym] = (contractWageByMonth[ym] || 0) + Number(w.dailyWage);
+              contractWageHasAnyByMonth[ym] = true;
+            }
+          }
         });
       });
+
       Object.keys(contractHoursByMonth).forEach(ym => {
         spotLimitByMonth[ym] = Math.max(0, monthlyCap - Number(contractHoursByMonth[ym] || 0));
       });
@@ -228,6 +270,8 @@ const SvcWorkdayProfile = (() => {
       contractText: contractSummary.rawText,
       ownSlotsByDate,
       contractHoursByMonth,
+      contractWageByMonth,
+      contractWageHasAnyByMonth,
       spotLimitByMonth
     };
 

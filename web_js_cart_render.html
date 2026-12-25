@@ -25,6 +25,31 @@ const CartRender = (() => {
     });
   }
 
+  function buildSidebarWageHtml(m, fullTime, showWage) {
+    if (fullTime || !showWage) return '';
+    const cartHours = Number(m.cart || 0);
+    const existingHours = Number(
+      m.existingHours !== undefined
+        ? m.existingHours
+        : (Number(m.contractHours || 0) + Number(m.confirmed || 0) + Number(m.pending || 0))
+    );
+    const cartWageText = cartHours === 0
+      ? '0円'
+      : (m.hasWage ? `${App.fmtYen(m.cartWage)}円` : '別途ご案内');
+    const existingWageText = existingHours === 0
+      ? '0円'
+      : (m.hasExistingWage ? `${App.fmtYen(m.existingWage)}円` : '別途ご案内');
+
+    return `
+      <div style="margin-top:5px;padding-top:5px;border-top:1px dashed #E2E8F0;font-size:11px;color:#334155;line-height:1.45;">
+        <div style="font-weight:800;color:#0F2942;margin-bottom:1px;">目安月給</div>
+        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:2px 8px;">
+          <span style="white-space:nowrap;">今回選択分：<strong style="color:#0369A1;">${App.esc(cartWageText)}</strong></span>
+          <span style="white-space:nowrap;">既存分：<strong style="color:#0F172A;">${App.esc(existingWageText)}</strong></span>
+        </div>
+      </div>`;
+  }
+
   function buildSubmittedCardHtml(submittedMonths, fullTime) {
     const monthRowsHtml = submittedMonths.map(m => {
       const submitted = (m.confirmed || 0) + (m.pending || 0);
@@ -116,9 +141,7 @@ const CartRender = (() => {
           const cap = Number(m.effectiveLimit !== undefined ? m.effectiveLimit : m.limit);
           const isOver = total > cap;
           const excess = total - cap;
-          const wageLine = (showWage && m.hasWage)
-            ? `<div style="color:#334155;font-weight:700;margin-top:3px;">目安：${App.fmtYen(m.cartWage)}円</div>`
-            : '';
+          const wageLine = buildSidebarWageHtml(m, fullTime, showWage);
 
           let borderLeftColor = '#0D9488';
           let borderColor = '#CBD5E1';
@@ -156,7 +179,7 @@ const CartRender = (() => {
         listEl.innerHTML = '<div class="helper-inline" style="margin:8px 0;">今回新しく選択した枠はまだありません。気になる時間枠を押すとここに追加されます。</div>';
       } else {
         listEl.innerHTML = App.state.cart.map((it, idx) => {
-          const wageRow = (showWage && it.dailyLabel)
+          const wageRow = (!fullTime && showWage && it.dailyLabel)
             ? `<div style="font-size:11px;color:#0369A1;font-weight:600;">${App.esc(it.dailyLabel)}</div>`
             : '';
           return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;margin-top:6px;background:#FFFFFF;border:1px solid #E2E8F0;border-left:3.5px solid #0F2942;border-radius:8px;">
@@ -223,7 +246,7 @@ const CartRender = (() => {
         ? '<div class="helper-inline">今回新しく選択した枠はありません。</div>'
         : `<div style="font-size:11.5px;font-weight:800;color:#1E3A8A;margin-bottom:4px;">今回の選択枠（${App.state.cart.length}件）</div>` +
           App.state.cart.map((it, idx) => {
-            const wageSuffix = (showWage && it.dailyLabel) ? ` ／ ${App.esc(it.dailyLabel)}` : '';
+            const wageSuffix = (!fullTime && showWage && it.dailyLabel) ? ` ／ ${App.esc(it.dailyLabel)}` : '';
             return `<div class="cart-item-row">
               <span><strong>${App.esc(it.ymd)}（${App.esc(it.dowJa)}）</strong> 【${App.esc(it.displayName)}】 ${App.esc(it.optionLabel)}（${it.hours}時間）${wageSuffix}</span>
               <button type="button" class="link-small" onclick="CartView.removeAt(${idx})">選択解除</button>

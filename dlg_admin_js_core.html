@@ -1,3 +1,4 @@
+<!-- dlg_admin_js_core.html -->
 <script>
 const AdminCore = (() => {
   const initCfg = window.__ADMIN_INIT__ || {};
@@ -8,7 +9,15 @@ const AdminCore = (() => {
 
   const data = {
     period: null,
+    publishScope: 'すべて',
+    deadline: null,
+    commonDeadline: null,
+    manualStop: false,
+    stopAccept: false,
+    areaStates: null,
     monthlyLimit: 80,
+    applicantUrl: initCfg.applicantUrl || '',
+    invitedDoctors: [],
     selectedYmd: '',
     selectedStaff: '',
     staffList: [],
@@ -91,7 +100,7 @@ const AdminCore = (() => {
       data.selectedStaff = (data.mailTargets && data.mailTargets.selectedStaff) || list[0];
     }
 
-    ['globalStaffSelect', 'adminStaffSelect'].forEach(id => {
+    ['globalStaffSelect', 'adminStaffSelect', 'm3StaffSelect'].forEach(id => {
       const sel = document.getElementById(id);
       if (!sel) return;
       sel.innerHTML = list.map(s =>
@@ -108,6 +117,7 @@ const AdminCore = (() => {
     syncStaffSelectors();
     AdminTimetable.render();
     AdminMailStats.renderMail();
+    if (typeof AdminAgencyMail !== 'undefined') AdminAgencyMail.render();
   }
 
   function runServer(fn, args, silentError) {
@@ -127,7 +137,15 @@ const AdminCore = (() => {
 
   function applyPayloadToState(res, meta) {
     data.period = res.period;
+    data.publishScope = res.publishScope || 'すべて';
+    data.deadline = res.deadline || null;
+    data.commonDeadline = res.commonDeadline || null;
+    data.manualStop = Boolean(res.manualStop);
+    data.stopAccept = Boolean(res.stopAccept);
+    data.areaStates = res.areaStates || null;
     data.monthlyLimit = res.monthlyLimit || 80;
+    if (res.applicantUrl) data.applicantUrl = res.applicantUrl;
+    if (Array.isArray(res.invitedDoctors)) data.invitedDoctors = res.invitedDoctors;
     data.selectedYmd = res.selectedYmd;
     data.entries = res.entries || [];
     data.timetable = res.timetable || [];
@@ -142,9 +160,13 @@ const AdminCore = (() => {
     }
 
     syncStaffSelectors();
+    if (typeof AdminCoreDeadline !== 'undefined') {
+      AdminCoreDeadline.syncTopDeadlineButton();
+    }
     if (res.period && res.period.periodLabel) {
+      const scopeInfo = `公開：${data.publishScope}`;
       document.getElementById('wbPeriodLabel').textContent =
-        `対象期間：${res.period.periodLabel} ／ 月間上限：${data.monthlyLimit}時間 ／ CC: ${CC_ADDRESS}`;
+        `対象期間：${res.period.periodLabel} ／ ${scopeInfo} ／ 月間上限：${data.monthlyLimit}時間 ／ CC: ${CC_ADDRESS}`;
     }
 
     const banner = document.getElementById('overLimitBanner');
@@ -160,6 +182,8 @@ const AdminCore = (() => {
     AdminTimetable.rebuildDoctorDropdown();
     AdminTimetable.render();
     AdminMailStats.renderMail();
+    if (typeof AdminAgencyMail !== 'undefined') AdminAgencyMail.render();
+    if (typeof AdminInviteMail !== 'undefined') AdminInviteMail.render();
     AdminMailStats.renderStats();
   }
 
@@ -181,8 +205,13 @@ const AdminCore = (() => {
   return {
     data, CC_ADDRESS, esc, getFixedSubject,
     resolveAreaLabel, getAreaOrderIndex, compareRowsByAreaAndAccess,
-    syncStaffSelectors, onStaffChanged, runServer,
-    applyPayloadToState, readSessionCache, writeSessionCache,
+    syncStaffSelectors, onStaffChanged,
+    openDeadlineModal: () => AdminCoreDeadline.openDeadlineModal(),
+    closeDeadlineModal: () => AdminCoreDeadline.closeDeadlineModal(),
+    setDeadlineTime2359: id => AdminCoreDeadline.setDeadlineTime2359(id),
+    clearDeadlineInput: id => AdminCoreDeadline.clearDeadlineInput(id),
+    saveDeadlineAndLock: () => AdminCoreDeadline.saveDeadlineAndLock(),
+    runServer, applyPayloadToState, readSessionCache, writeSessionCache,
     getDowJaFromEntry: e => AdminCoreWeekly.getDowJaFromEntry(e),
     formatHourRangeSlash: (s, e) => AdminCoreWeekly.formatHourRangeSlash(s, e),
     formatSlashYmd: y => AdminCoreWeekly.formatSlashYmd(y),

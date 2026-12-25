@@ -9,6 +9,7 @@
       : '{}' ?>;
   </script>
   <?!= includeHtml('dlg_admin_css') ?>
+  <?!= includeHtml('dlg_admin_css_tabs') ?>
 </head>
 <body>
   <header class="topbar">
@@ -34,18 +35,24 @@
     <div id="adminLoadingText" class="full-loading-text">データを読み込んでいます...</div>
   </div>
 
-  <nav class="nav-tabs">
-    <button type="button" id="tab-timetable" class="tab-btn active" onclick="AdminCore.switchTab('timetable')">
-      <span>応募審査・シフト確認</span> <span id="badgePendingCount" class="tab-cnt">未処理 0件</span>
+  <nav class="nav-tabs" aria-label="管理機能ナビゲーション">
+    <button type="button" id="tab-timetable" class="tab-btn t-review active" onclick="AdminCore.switchTab('timetable')">
+      <span>📋 応募審査・シフト確認</span> <span id="badgePendingCount" class="tab-cnt">未処理 0件</span>
     </button>
-    <button type="button" id="tab-mail" class="tab-btn" onclick="AdminCore.switchTab('mail')">
-      <span>結果メール送信</span> <span id="badgeMailCount" class="tab-cnt">送信可 0名</span>
+    <button type="button" id="tab-invite" class="tab-btn t-invite" onclick="AdminCore.switchTab('invite')">
+      <span>✉️ 招待案内メール</span> <span id="badgeInviteCount" class="tab-cnt">未送信 0名</span>
     </button>
-    <button type="button" id="tab-stats" class="tab-btn" onclick="AdminCore.switchTab('stats')">
-      <span>年度・エリア別ダッシュボード</span>
+    <button type="button" id="tab-mail" class="tab-btn t-doctor-mail" onclick="AdminCore.switchTab('mail')">
+      <span>👨‍⚕️ 結果メール（医師本人）</span> <span id="badgeMailCount" class="tab-cnt">送信可 0名</span>
     </button>
-    <button type="button" id="tab-slots" class="tab-btn" onclick="AdminCore.switchTab('slots')">
-      <span>募集枠生成・公開除外設定</span> <span id="badgeSlotsScope" class="tab-cnt">公開設定</span>
+    <button type="button" id="tab-m3" class="tab-btn t-m3-mail" onclick="AdminCore.switchTab('m3')">
+      <span>🏢 紹介会社転送（M3・民間医局）</span> <span id="badgeM3Count" class="tab-cnt">送信可 0件</span>
+    </button>
+    <button type="button" id="tab-stats" class="tab-btn t-stats" onclick="AdminCore.switchTab('stats')">
+      <span>📊 実績ダッシュボード</span>
+    </button>
+    <button type="button" id="tab-slots" class="tab-btn t-slots" onclick="AdminCore.switchTab('slots')">
+      <span>⚙️ 募集枠・公開除外設定</span> <span id="badgeSlotsScope" class="tab-cnt">公開設定</span>
     </button>
   </nav>
 
@@ -77,7 +84,9 @@
     <div id="statusNotice" class="notice-ok"></div>
 
     <?!= includeHtml('dlg_admin_panel_timetable') ?>
+    <?!= includeHtml('dlg_admin_panel_invite') ?>
     <?!= includeHtml('dlg_admin_panel_mail') ?>
+    <?!= includeHtml('dlg_admin_panel_m3') ?>
     <?!= includeHtml('dlg_admin_panel_stats') ?>
     <?!= includeHtml('dlg_admin_panel_slots') ?>
   </main>
@@ -86,15 +95,19 @@
   <?!= includeHtml('dlg_admin_modal_slots_copy') ?>
 
   <?!= includeHtml('dlg_admin_js_core') ?>
+  <?!= includeHtml('dlg_admin_js_core_deadline') ?>
   <?!= includeHtml('dlg_admin_js_core_weekly') ?>
   <?!= includeHtml('dlg_admin_js_core_actions') ?>
   <?!= includeHtml('dlg_admin_js_timetable') ?>
   <?!= includeHtml('dlg_admin_js_timetable_save') ?>
   <?!= includeHtml('dlg_admin_js_timetable_doctor') ?>
   <?!= includeHtml('dlg_admin_js_timetable_popup') ?>
+  <?!= includeHtml('dlg_admin_js_invite') ?>
   <?!= includeHtml('dlg_admin_js_mail_stats') ?>
   <?!= includeHtml('dlg_admin_js_mail_composer') ?>
   <?!= includeHtml('dlg_admin_js_mail_actions') ?>
+  <?!= includeHtml('dlg_admin_js_mail_agency_data') ?>
+  <?!= includeHtml('dlg_admin_js_mail_m3') ?>
   <?!= includeHtml('dlg_admin_js_archive_render') ?>
   <?!= includeHtml('dlg_admin_js_archive_dashboard') ?>
   <?!= includeHtml('dlg_admin_js_slots_state') ?>

@@ -1,5 +1,5 @@
 /**
- * 役割: 空き枠計算結果の分割キャッシュ保存・高速取得（公開対象エリア・回答期限自動ロック・除外設定連動）、および直線距離計算
+ * 役割: 空き枠計算結果の分割キャッシュ保存・高速取得（関東/関西の独立した公開・準備中・回答期限・受付停止制御）、および直線距離計算
  * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 10_Repo_*.gs, 15_Repo_SlotExclusions.gs, 20_Domain_*.gs
  */
 const SvcSlots = (() => {
@@ -7,6 +7,60 @@ const SvcSlots = (() => {
   const CACHE_CHUNK_PREFIX = 'SLOTS_CACHE_CHUNK_V1_';
   const CACHE_TTL_SEC = 21600;
   const CHUNK_CHAR_SIZE = 85000;
+
+  function normalizeDoctorArea(areaRaw) {
+    const s = UtilText.cleanText(areaRaw);
+    if (s === '関西' || /^(大阪|兵庫|京都|奈良|滋賀|和歌山)/.test(s)) return '関西';
+    if (s === '関東' || /^(東京|神奈川|埼玉|千葉|茨城|栃木|群馬)/.test(s)) return '関東';
+    return '';
+  }
+
+  /** 指定エリア（関東／関西）の公開可否・準備中・回答期限・受付停止を独立解決する */
+  function resolveAreaAccessState(cfg, areaRaw, publishScope, period, nowOpt) {
+    const now = nowOpt || new Date();
+    const K = Config.SETTING_KEYS;
+    const area = normalizeDoctorArea(areaRaw) || '関東';
+    const isKansai = area === '関西';
+
+    const dedicatedRaw = isKansai ? cfg[K.ENTRY_DEADLINE_KANSAI] : cfg[K.ENTRY_DEADLINE_KANTO];
+    const hasDedicated = dedicatedRaw !== undefined && dedicatedRaw !== null && String(dedicatedRaw).trim() !== '';
+    const effectiveRawDeadline = hasDedicated ? dedicatedRaw : cfg[K.ENTRY_DEADLINE];
+
+    const deadline = UtilDate.parseDeadlineInfo(effectiveRawDeadline, now);
+    const dedicatedDeadline = UtilDate.parseDeadlineInfo(dedicatedRaw, now);
+
+    const globalStop = Boolean(cfg[K.STOP_ACCEPT]);
+    const areaManualStop = Boolean(isKansai ? cfg[K.STOP_ACCEPT_KANSAI] : cfg[K.STOP_ACCEPT_KANTO]);
+    const manualStop = Boolean(globalStop || areaManualStop);
+
+    const isAreaPublished = (publishScope === 'すべて') || (publishScope === area);
+    const isPreparing = Boolean(period && period.isOpen && !isAreaPublished);
+    const stopAccept = Boolean(!isAreaPublished || manualStop || deadline.isExpired);
+
+    let lockReason = '';
+    if (isPreparing) {
+      lockReason = `${area}エリアの先行応募は現在準備中です。公開開始まで今しばらくお待ちください。`;
+    } else if (deadline.isExpired) {
+      lockReason = `${area}エリアの回答期限（${deadline.displayLabel}）を過ぎたため、新規応募の受付は終了いたしました。`;
+    } else if (areaManualStop && !globalStop) {
+      lockReason = `現在、${area}エリアの新規応募受付を停止（ロック）しております。`;
+    } else if (globalStop) {
+      lockReason = '現在、新規応募の受付を停止（ロック）しております。';
+    }
+
+    return {
+      area,
+      isAreaPublished,
+      isPreparing,
+      deadline,
+      dedicatedDeadline,
+      globalStop,
+      areaManualStop,
+      manualStop,
+      stopAccept,
+      lockReason
+    };
+  }
 
   function getCurrentContext(ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
@@ -18,18 +72,38 @@ const SvcSlots = (() => {
     );
     const rawScope = UtilText.cleanText(cfg[K.PUBLISH_SCOPE]);
     const publishScope = (rawScope === '関西' || rawScope === '関東') ? rawScope : 'すべて';
-    const deadline = UtilDate.parseDeadlineInfo(cfg[K.ENTRY_DEADLINE], now);
-    const manualStop = Boolean(cfg[K.STOP_ACCEPT]);
-    const stopAccept = Boolean(manualStop || deadline.isExpired);
+
+    const commonDeadline = UtilDate.parseDeadlineInfo(cfg[K.ENTRY_DEADLINE], now);
+    const globalStop = Boolean(cfg[K.STOP_ACCEPT]);
+    const kantoState = resolveAreaAccessState(cfg, '関東', publishScope, period, now);
+    const kansaiState = resolveAreaAccessState(cfg, '関西', publishScope, period, now);
+
+    // 未ログイン初期画面用の代表ステータス（片方のみ公開中ならその公開中エリアの状態を代表表示）
+    let primaryDeadline = commonDeadline;
+    let primaryStop = Boolean(globalStop || commonDeadline.isExpired);
+    if (publishScope === '関西') {
+      primaryDeadline = kansaiState.deadline;
+      primaryStop = kansaiState.stopAccept;
+    } else if (publishScope === '関東') {
+      primaryDeadline = kantoState.deadline;
+      primaryStop = kantoState.stopAccept;
+    } else {
+      primaryStop = Boolean(kantoState.stopAccept && kansaiState.stopAccept);
+    }
 
     return {
       ss,
       cfg,
       period,
       publishScope,
-      deadline,
-      manualStop,
-      stopAccept,
+      deadline: primaryDeadline,
+      commonDeadline,
+      manualStop: globalStop,
+      stopAccept: primaryStop,
+      areaStates: {
+        '関東': kantoState,
+        '関西': kansaiState
+      },
       showOverlap: Boolean(cfg[K.SHOW_OVERLAP]),
       monthlyLimit: Number(cfg[K.MONTHLY_LIMIT]) || Config.RULES.MONTHLY_LIMIT_HOURS,
       provRefMap: {
@@ -165,24 +239,46 @@ const SvcSlots = (() => {
 
   function getSlotsForDoctor(area, dept) {
     const ctx = getCurrentContext();
+    const docArea = normalizeDoctorArea(area);
+    const areaAccess = docArea
+      ? ctx.areaStates[docArea]
+      : {
+          area: '',
+          isAreaPublished: true,
+          isPreparing: false,
+          deadline: ctx.deadline,
+          manualStop: ctx.manualStop,
+          stopAccept: ctx.stopAccept,
+          lockReason: ''
+        };
+
     const cacheKey = buildCachePeriodKey(ctx.period, ctx.publishScope);
     let payload = loadPayloadFromCache(cacheKey);
     if (!payload) {
       rebuildSlotsCache({ refreshHolidays: false, refreshCoords: false });
       payload = loadPayloadFromCache(cacheKey);
     }
-    const filteredCards = (payload ? payload.cards : []).filter(c => {
-      if (c.dept !== dept) return false;
-      if (ctx.publishScope === '関西' && c.area !== '関西') return false;
-      if (ctx.publishScope === '関東' && c.area !== '関東') return false;
-      return (!area || c.area === area || c.area === '関東' || c.area === '関西');
-    });
+
+    // 医師の所属エリアが未公開（準備中）の場合は他エリアのカードを混ぜず空配列を返す
+    const filteredCards = areaAccess.isPreparing
+      ? []
+      : (payload ? payload.cards : []).filter(c => {
+          if (dept && c.dept !== dept) return false;
+          if (ctx.publishScope === '関西' && c.area !== '関西') return false;
+          if (ctx.publishScope === '関東' && c.area !== '関東') return false;
+          if (docArea && c.area !== docArea) return false;
+          return true;
+        });
+
     return {
       period: ctx.period,
       publishScope: ctx.publishScope,
-      deadline: ctx.deadline,
-      manualStop: ctx.manualStop,
-      stopAccept: ctx.stopAccept,
+      areaAccess,
+      isPreparing: Boolean(areaAccess.isPreparing),
+      lockReason: areaAccess.lockReason || '',
+      deadline: areaAccess.deadline,
+      manualStop: areaAccess.manualStop,
+      stopAccept: areaAccess.stopAccept,
       monthlyLimit: ctx.monthlyLimit,
       builtAt: payload ? payload.builtAt : UtilDate.nowTimestamp(),
       holidayMap: payload ? payload.holidayMap : {},
@@ -203,6 +299,8 @@ const SvcSlots = (() => {
   }
 
   return Object.freeze({
+    normalizeDoctorArea,
+    resolveAreaAccessState,
     getCurrentContext,
     rebuildSlotsCache,
     getSlotsForDoctor,

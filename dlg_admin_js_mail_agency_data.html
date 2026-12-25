@@ -1,0 +1,255 @@
+<!-- dlg_admin_js_mail_agency_data.html -->
+<script>
+const AdminAgencyMailData = (() => {
+  const { data } = AdminCore;
+  const AGENCY_FROM_CC = 'dr.saiyo@mnys.jp';
+  const M3_TO = 'career_spot@m3career.com';
+  const MINKAN_KANTO_TO = 'cc-hkt@medical-principle.co.jp';
+  const MINKAN_KANSAI_TO = 'cc-onw@medical-principle.co.jp';
+
+  function getFiscalYearNum() {
+    if (data.period && data.period.fiscalYear) return Number(data.period.fiscalYear);
+    return new Date().getFullYear() + 1;
+  }
+
+  function resolveEntryRegion(entry, fallbackDocArea) {
+    const raw = String((entry && entry.area) || fallbackDocArea || '').trim();
+    const base = String((entry && entry.base) || '').trim();
+    if (raw === '関西' || /^(大阪|兵庫|京都|奈良|滋賀|和歌山)/.test(raw)) return '関西';
+    if (/東岸和田|阿波座|天美|堺鉄砲町|長吉長原|鶴見緑地|豊中|今里|千里丘|あべの/.test(base)) return '関西';
+    return '関東';
+  }
+
+  function resolveToAddress(agency, targetArea) {
+    if (agency === 'エムスリー') return M3_TO;
+    return targetArea === '関西' ? MINKAN_KANSAI_TO : MINKAN_KANTO_TO;
+  }
+
+  function getDefaultSubject(item) {
+    if (item && item.agency === '民間医局') {
+      return 'スポット医師勤務追加のお知らせ';
+    }
+    return `${getFiscalYearNum()}年度先行応募の件 採否`;
+  }
+
+  function formatJapaneseDateWithDow(ymd, dowJaOpt) {
+    const parts = String(ymd || '').split('-').map(Number);
+    if (parts.length !== 3) return ymd || '';
+    const [y, m, d] = parts;
+    let dow = String(dowJaOpt || '').replace(/曜日?$/, '');
+    if (!dow) {
+      const dt = new Date(y, m - 1, d);
+      dow = ['日', '月', '火', '水', '木', '金', '土'][dt.getDay()] || '';
+    }
+    return `${y}年${m}月${d}日 (${dow})`;
+  }
+
+  function formatPadTime(h) {
+    return `${String(Number(h || 0)).padStart(2, '0')}:00`;
+  }
+
+  function formatWageM3(dailyWage) {
+    if (dailyWage === null || dailyWage === undefined || dailyWage === '' || isNaN(Number(dailyWage))) {
+      return '別途ご案内';
+    }
+    return `${Number(dailyWage).toLocaleString('ja-JP')}円`;
+  }
+
+  function formatWageMinkan(dailyWage) {
+    if (dailyWage === null || dailyWage === undefined || dailyWage === '' || isNaN(Number(dailyWage))) {
+      return '別途ご案内';
+    }
+    return `${Math.round(Number(dailyWage))}円`;
+  }
+
+  /**
+   * 所属元が「エムスリー」または「民間医局」の応募医師から紹介会社転送パッケージ一覧を動的生成する
+   * ・エムスリー：医師ごとに1パッケージ
+   * ・民間医局：採用枠の関東／関西ごとに宛先が変わるため、（医師 × エリア）単位でパッケージ生成
+   */
+  function getAllAgencyPackages() {
+    const invMap = {};
+    (data.invitedDoctors || []).forEach(inv => {
+      if (inv && (inv.agency === 'エムスリー' || inv.agency === '民間医局')) {
+        invMap[String(inv.licenseNo)] = inv;
+      }
+    });
+
+    const entriesByLic = {};
+    (data.entries || []).forEach(e => {
+      if (!e || e.status === '取り下げ') return;
+      const lic = String(e.licenseNo || '').trim();
+      if (!invMap[lic]) return;
+      if (!entriesByLic[lic]) entriesByLic[lic] = [];
+      entriesByLic[lic].push(e);
+    });
+
+    const packages = [];
+
+    Object.keys(entriesByLic).forEach(lic => {
+      const inv = invMap[lic];
+      const docEntries = entriesByLic[lic];
+      const docPendingTotal = docEntries.filter(e => e.status === '未処理').length;
+
+      if (inv.agency === 'エムスリー') {
+        const confirmed = docEntries
+          .filter(e => e.status === '確定')
+          .sort((a, b) => String(a.ymd).localeCompare(String(b.ymd)) || (Number(a.startHour) - Number(b.startHour)));
+        const rejectedCnt = docEntries.filter(e => e.status === '見送り').length;
+        const totalReviewed = confirmed.length + rejectedCnt;
+        const allSent = docEntries.every(e => e.agencyMailStatus === '送信済');
+        const lastSentAt = docEntries.reduce((mx, e) => (e.agencyMailAt && String(e.agencyMailAt) > mx ? String(e.agencyMailAt) : mx), '');
+        const isLocked = Boolean(totalReviewed > 0 && allSent);
+
+        packages.push({
+          itemKey: `${lic}__M3`,
+          licenseNo: lic,
+          name: inv.name || (docEntries[0] && docEntries[0].name) || lic,
+          agency: 'エムスリー',
+          targetArea: inv.area || (docEntries[0] && docEntries[0].area) || '',
+          dept: inv.dept || (docEntries[0] && docEntries[0].dept) || '小児科',
+          toEmail: M3_TO,
+          pendingCount: docPendingTotal,
+          confirmedEntries: confirmed,
+          confirmedCount: confirmed.length,
+          rejectedCount: rejectedCnt,
+          isLocked,
+          lastAgencySentAt: lastSentAt,
+          isSendable: Boolean(!isLocked && docPendingTotal === 0 && confirmed.length > 0)
+        });
+        return;
+      }
+
+      // 民間医局：エリア別（関東・関西）に振り分け
+      const byRegion = {};
+      docEntries.forEach(e => {
+        const reg = resolveEntryRegion(e, inv.area);
+        if (!byRegion[reg]) byRegion[reg] = [];
+        byRegion[reg].push(e);
+      });
+
+      Object.keys(byRegion).sort().forEach(reg => {
+        const regEntries = byRegion[reg];
+        const confirmed = regEntries
+          .filter(e => e.status === '確定')
+          .sort((a, b) => String(a.ymd).localeCompare(String(b.ymd)) || (Number(a.startHour) - Number(b.startHour)));
+        const rejectedCnt = regEntries.filter(e => e.status === '見送り').length;
+        const totalReviewed = confirmed.length + rejectedCnt;
+        const allSent = regEntries.every(e => e.agencyMailStatus === '送信済');
+        const lastSentAt = regEntries.reduce((mx, e) => (e.agencyMailAt && String(e.agencyMailAt) > mx ? String(e.agencyMailAt) : mx), '');
+        const isLocked = Boolean(totalReviewed > 0 && allSent);
+
+        packages.push({
+          itemKey: `${lic}__${reg}`,
+          licenseNo: lic,
+          name: inv.name || (regEntries[0] && regEntries[0].name) || lic,
+          agency: '民間医局',
+          targetArea: reg,
+          dept: inv.dept || (regEntries[0] && regEntries[0].dept) || '小児科',
+          toEmail: resolveToAddress('民間医局', reg),
+          pendingCount: docPendingTotal,
+          confirmedEntries: confirmed,
+          confirmedCount: confirmed.length,
+          rejectedCount: rejectedCnt,
+          isLocked,
+          lastAgencySentAt: lastSentAt,
+          isSendable: Boolean(!isLocked && docPendingTotal === 0 && confirmed.length > 0)
+        });
+      });
+    });
+
+    return packages;
+  }
+
+  function buildM3Body(item) {
+    const staff = data.selectedStaff || '事務局担当';
+    const blocks = (item.confirmedEntries || []).map(ce => [
+      '---------------------',
+      formatJapaneseDateWithDow(ce.ymd, ce.dowJa),
+      `勤務時間：${formatPadTime(ce.startHour)}-${formatPadTime(ce.endHour)}`,
+      `【${ce.base}】`,
+      `給与：${formatWageM3(ce.dailyWage)}`,
+      `診療科目：${ce.dept || item.dept || '小児科'}`,
+      `医師名：${item.name}`,
+      '----------------------'
+    ].join('\n')).join('\n\n');
+
+    return [
+      'エムスリーキャリア株式会社 御中',
+      '',
+      '平素よりお世話になっております。',
+      `医療法人社団ナイズ ${staff}でございます。`,
+      '',
+      `この度は貴社よりご紹介いただいております、${item.name}先生の先行応募について採用結果をお伝えさせていただきます。`,
+      '',
+      'ご確認のほどお願い申し上げます。',
+      '',
+      'ご採用先行応募（日程順）',
+      blocks || '（今回ご採用となった枠はございません）',
+      '',
+      '',
+      '大変お手数ですが、ご作成いただきましたら速やかに採用させていただきます。',
+      '－－－－－－－－－－－－－－－－－－－－－－－－CAPS－■',
+      '医療法人社団ナイズ ドクターサポート事務局',
+      staff,
+      '◇CAPS株式会社：https://caps365.jp/',
+      '◇医療法人社団ナイズ：https://www.mnys.jp/?caps365-top-bnr',
+      '住所：東京都港区六本木7-18-18 住友不動産六本木通ビル 2F',
+      'TEL：03-6804-5006 FAX：03-6404-5900',
+      '■－CAPS－－－－－－－－－－－－－－－－－－－－－－－■'
+    ].join('\n');
+  }
+
+  function buildMinkanBody(item) {
+    const staff = data.selectedStaff || '事務局担当';
+    const blocks = (item.confirmedEntries || []).map(ce => [
+      '----------------------',
+      formatJapaneseDateWithDow(ce.ymd, ce.dowJa),
+      `勤務時間：${formatPadTime(ce.startHour)}-${formatPadTime(ce.endHour)}`,
+      `【${ce.base}】`,
+      `給与：${formatWageMinkan(ce.dailyWage)}`,
+      `診療科目：${ce.dept || item.dept || '小児科'}`,
+      `医師名：${item.name}ドクター`,
+      '----------------------'
+    ].join('\n')).join('\n');
+
+    return [
+      'メディカル・プリンシプル社 スポット医師ご採用担当者 様',
+      '',
+      '平素よりお世話になっております。',
+      `医療法人社団ナイズ ドクターサポート事務局の${staff}でございます。`,
+      '',
+      `この度は、貴社よりご応募いただいております${item.name}先生より下記の日程におきまして`,
+      '追加ご勤務のお申し出をいただきました。',
+      '',
+      'お忙しい中恐縮ですが、ご確認のほど何卒よろしくお願い申し上げます。',
+      '',
+      blocks || '（対象枠なし）',
+      '',
+      '',
+      '大変お手数ですが、ご作成いただきましたら速やかに採用させていただきます。',
+      '－－－－－－－－－－－－－－－－－－－－－－－－CAPS－■',
+      '医療法人社団ナイズ  ドクターサポート事務局',
+      staff,
+      '◇CAPS株式会社：https://caps365.jp/',
+      '◇医療法人社団ナイズ：https://www.mnys.jp/?caps365-top-bnr',
+      '住所：東京都港区六本木7-18-18住友不動産六本木通ビル 2F',
+      'TEL：03-6804-5006 FAX：03-6404-5900',
+      '■－CAPS－－－－－－－－－－－－－－－－－－－－－－－■'
+    ].join('\n');
+  }
+
+  function buildDefaultBody(item) {
+    if (!item) return '';
+    return item.agency === '民間医局' ? buildMinkanBody(item) : buildM3Body(item);
+  }
+
+  return {
+    AGENCY_FROM_CC,
+    resolveEntryRegion,
+    getDefaultSubject,
+    getAllAgencyPackages,
+    buildDefaultBody
+  };
+})();
+</script>
