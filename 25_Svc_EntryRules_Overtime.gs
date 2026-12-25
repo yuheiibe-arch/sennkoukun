@@ -54,26 +54,40 @@ const SvcEntryRulesOvertime = (() => {
    * ・原則：月80時間以内（休憩除く）
    * ・指定例外月：半期最大2か月まで、月86時間未満（total < 86）
    * ・例外月の前後の月は必ず80時間以内（連続指定不可）
+   * ・contextOpt.cartHoursByMonth 指定時は、今回新規に応募する枠がある月（cartHours > 0）のみ上限エラーを検証する
    */
-  function evaluateExceptionMonthRules(periodMonths, monthTotalsMap, overtimeConsented, selectedMonthsOpt) {
+  function evaluateExceptionMonthRules(periodMonths, monthTotalsMap, overtimeConsented, selectedMonthsOpt, contextOpt) {
     const months = Array.isArray(periodMonths) && periodMonths.length > 0
       ? periodMonths.slice().sort()
       : Object.keys(monthTotalsMap || {}).sort();
 
+    const hasCartScope = Boolean(contextOpt && contextOpt.cartHoursByMonth);
+    const cartByYm = (contextOpt && contextOpt.cartHoursByMonth) || {};
+    const existingSpotByYm = (contextOpt && contextOpt.existingSpotHoursByMonth) || {};
+    const contractByYm = (contextOpt && contextOpt.contractHoursByMonth) || {};
+
     const rows = months.map(ym => {
       const total = Number((monthTotalsMap && monthTotalsMap[ym]) || 0);
+      const cartH = hasCartScope ? Number(cartByYm[ym] || 0) : total;
+      const exSpotH = Number(existingSpotByYm[ym] || 0);
+      const contractH = Number(contractByYm[ym] || 0);
       return {
         ym,
         total,
+        cartHours: cartH,
+        hasCommittedSpotOver80: hasCartScope && exSpotH > 0 && (contractH + exSpotH) > BASE_LIMIT_HOURS,
         isOver80: total > BASE_LIMIT_HOURS,
         isAtOrOver86: total >= EXCEPTION_LESS_THAN_HOURS
       };
     });
 
-    const over80Months = rows.filter(r => r.isOver80).map(r => r.ym);
+    const activeOver80Months = rows
+      .filter(r => (hasCartScope ? r.cartHours > 0 : true) && r.isOver80)
+      .map(r => r.ym);
+
     const rawSelected = Array.isArray(selectedMonthsOpt)
       ? Array.from(new Set(selectedMonthsOpt.map(s => UtilText.cleanText(s)).filter(Boolean))).sort()
-      : (overtimeConsented ? over80Months : []);
+      : (overtimeConsented ? activeOver80Months : []);
 
     const errors = [];
     let requiresConsent = false;
@@ -89,21 +103,32 @@ const SvcEntryRulesOvertime = (() => {
     }
 
     const releasedSet = new Set(overtimeConsented ? rawSelected : []);
+    const activeExceptionSources = new Set(releasedSet);
+    rows.forEach(r => {
+      if (r.hasCommittedSpotOver80) activeExceptionSources.add(r.ym);
+    });
 
     rows.forEach(r => {
+      // 今回カートで1枠も応募していない月（第5週で定期契約単独80h超の月など）は送信ブロック対象にしない
+      if (hasCartScope && r.cartHours <= 0) return;
+
       const mNum = Number(String(r.ym).split('-')[1] || 0);
       const label = mNum ? `${mNum}月` : r.ym;
 
       if (releasedSet.has(r.ym)) {
-        if (r.isAtOrOver86) {
+        const adjCommitted = Array.from(activeExceptionSources).find(sel => sel !== r.ym && areMonthsAdjacent(sel, r.ym));
+        if (adjCommitted) {
+          const adjNum = Number(String(adjCommitted).split('-')[1] || 0);
+          errors.push(`${label}：隣接する${adjNum}月がすでに80時間超のため例外指定できません（現在${r.total}時間）`);
+        } else if (r.isAtOrOver86) {
           errors.push(`${label}：お申し込み上限の86時間未満を超えています（現在${r.total}時間）。日程を調整いただくか、ご不明な点はドクターサイトよりお問い合わせください`);
         }
       } else if (r.isOver80) {
-        const adj = Array.from(releasedSet).find(sel => areMonthsAdjacent(sel, r.ym));
+        const adj = Array.from(activeExceptionSources).find(sel => sel !== r.ym && areMonthsAdjacent(sel, r.ym));
         if (adj) {
           const adjNum = Number(String(adj).split('-')[1] || 0);
-          errors.push(`${label}：${adjNum}月を例外指定中のため当月は80時間以内の制限対象です（現在${r.total}時間）`);
-        } else if (!overtimeConsented || releasedSet.size < MAX_EXCEPTION_MONTHS) {
+          errors.push(`${label}：${adjNum}月が上限解放（80時間超）中のため当月は80時間以内の制限対象です（現在${r.total}時間）`);
+        } else if (!overtimeConsented || activeExceptionSources.size < MAX_EXCEPTION_MONTHS) {
           requiresConsent = true;
           errors.push(`${label}：月80時間を超えています（現在${r.total}時間）。日程を減らすか例外月（86時間未満）に指定してください`);
         } else {
@@ -113,7 +138,7 @@ const SvcEntryRulesOvertime = (() => {
     });
 
     return {
-      exceptionMonths: over80Months,
+      exceptionMonths: activeOver80Months,
       releasedMonths: Array.from(releasedSet),
       requiresConsent,
       errors

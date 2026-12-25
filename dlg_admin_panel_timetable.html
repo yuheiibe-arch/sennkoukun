@@ -1,3 +1,4 @@
+<!-- dlg_admin_panel_timetable.html -->
 <section id="doctorFocusCard" class="card" style="display:none;border-color:#1D4ED8;background:#F8FAFC;">
   <div class="toolbar">
     <strong class="card-title">先行応募者 専用ビュー（医師名ごとの応募枠状態・確定シフト）</strong>
@@ -18,7 +19,7 @@
         <button type="button" id="regTab-KANSAI" class="btn btn-xs" onclick="AdminTimetable.selectRegionTab('関西')">関西</button>
       </div>
       <div class="btn-group">
-        <button type="button" class="btn btn-confirm" onclick="AdminTimetable.applyBulkStatus('確定')">✓ スポット選択を「確定」</button>
+        <button type="button" class="btn btn-success" onclick="AdminTimetable.applyBulkStatus('確定')">✓ スポット選択を「確定」</button>
         <button type="button" class="btn" onclick="AdminTimetable.applyBulkStatus('見送り')">スポット選択を「見送り」</button>
         <button type="button" class="btn" onclick="AdminTimetable.applyBulkStatus('未処理')">「未処理」に戻す</button>
       </div>
@@ -52,17 +53,20 @@
       <label for="docStatusFilter" class="lbl-bold">状態：</label>
       <select id="docStatusFilter" onchange="AdminTimetable.render()">
         <option value="">すべて</option>
-        <option value="未処理">未処理</option>
+        <option value="未処理">未処理のみ</option>
         <option value="overlap">競合あり</option>
-        <option value="確定">確定</option>
-        <option value="見送り">見送り</option>
+        <option value="確定">✓ 確定済のみ</option>
+        <option value="見送り">見送りのみ</option>
       </select>
       <input id="docSearchInput" type="text" placeholder="拠点・日付で検索..." oninput="AdminTimetable.render()" style="min-width:150px;">
     </div>
 
     <div style="margin-bottom:16px;">
-      <div style="font-weight:800;font-size:12.5px;color:#1E3A8A;margin-bottom:6px;">
-        ① 毎週応募枠（別軸・参照用）
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
+        <div style="font-weight:800;font-size:12.5px;color:#1E3A8A;">
+          ① 毎週応募枠（状態確認・一括採否 ／ 個別日の調整は「シフト確認」から）
+        </div>
+        <span style="font-size:11px;color:#475569;font-weight:700;">※確定済みの行は緑色でハイライトされます</span>
       </div>
       <div class="grid-scroll">
         <table class="shift-grid-tbl">
@@ -73,10 +77,10 @@
               <th>拠点（診療科）</th>
               <th>対象期間・曜日</th>
               <th>時間帯</th>
-              <th>枠数</th>
+              <th>状態（枠数内訳）</th>
               <th>担当</th>
               <th>シフト確認</th>
-              <th>区分</th>
+              <th>毎週一括操作</th>
             </tr>
           </thead>
           <tbody id="weeklyGridBody"></tbody>
@@ -86,7 +90,7 @@
 
     <div>
       <div style="font-weight:800;font-size:12.5px;color:#0F172A;margin-bottom:6px;">
-        ② スポット応募枠（承認対象）
+        ② スポット応募枠（単発日程の承認対象）
       </div>
       <div class="grid-scroll">
         <table class="shift-grid-tbl">

@@ -1,5 +1,5 @@
 /**
- * 役割: 管理者ワークベンチの統括（担当者連動、招待医師一覧・応募URL配信、エリア別回答期限配信、一時保存、採否一括反映、アーカイブ実行）
+ * 役割: 管理者ワークベンチの統括（担当者連動、招待医師一覧・応募URL配信、エリア別回答期限配信、採否一括反映＋競合自動見送り、アーカイブ実行）
  * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_*.gs, 20_Domain_*.gs, 30_Svc_Slots.gs, 30_Svc_Transfer.gs, 30_Svc_Mail.gs, 30_Svc_Admin_Board.gs, 32_Svc_InviteMail.gs, 41_AdminWeb.gs
  */
 const SvcAdmin = (() => {
@@ -108,6 +108,10 @@ const SvcAdmin = (() => {
     return { ok: true, savedAt: payload.savedAt };
   }
 
+  /**
+   * 採否ステータスの一括更新
+   * ・「確定」に更新された枠と同一拠点（baseKey）・同日（ymd）・時間帯重複する他医師の「未処理」枠を自動で「見送り」にする
+   */
   function batchUpdateEntryStatuses(updates, transferMatrixAfter) {
     if (!Array.isArray(updates) || updates.length === 0) {
       throw new Error('更新対象の応募データが選択されていません。');
@@ -128,17 +132,21 @@ const SvcAdmin = (() => {
     try {
       const ctx = SvcSlots.getCurrentContext();
       const updateById = {};
+      let fallbackStaff = '';
       updates.forEach(u => {
         if (!u || !u.entryId) return;
         const validStatus = ['未処理', '確定', '見送り'].includes(u.status) ? u.status : '';
         const staffName = UtilText.cleanText(u.staffName || '');
+        if (staffName && !fallbackStaff) fallbackStaff = staffName;
         if (validStatus || staffName) {
           updateById[u.entryId] = { status: validStatus, staffName };
         }
       });
 
       const currentEntries = RepoEntry.getAllEntries(ctx.ss);
+      const newlyConfirmed = [];
       let changedCount = 0;
+
       currentEntries.forEach(e => {
         const upd = updateById[e.entryId];
         if (!upd || e.status === '取り下げ') return;
@@ -146,10 +154,13 @@ const SvcAdmin = (() => {
         let rowChanged = false;
         if (upd.status && e.status !== upd.status) {
           e.status = upd.status;
-          if (e.status === '確定') {
-            e.mailStatus = '未送信';
+          if (e.status === '確定' || e.status === '見送り') {
+            if (e.mailStatus !== '送信済') e.mailStatus = '未送信';
           }
           rowChanged = true;
+        }
+        if (upd.status === '確定') {
+          newlyConfirmed.push(e);
         }
         if (upd.staffName && e.staffName !== upd.staffName) {
           e.staffName = upd.staffName;
@@ -157,6 +168,31 @@ const SvcAdmin = (() => {
         }
         if (rowChanged) changedCount++;
       });
+
+      // 片方を「確定」にした場合、同一拠点・同日・時間帯重複の他医師の「未処理」枠を自動で「見送り」に連動
+      let autoRejectedCount = 0;
+      if (newlyConfirmed.length > 0) {
+        currentEntries.forEach(other => {
+          if (!other || other.status !== '未処理') return;
+          if (updateById[other.entryId] && updateById[other.entryId].status === '確定') return;
+
+          const otherDocKey = String(other.licenseNo || other.name || '').trim();
+          const hitWinner = newlyConfirmed.find(win => {
+            const winDocKey = String(win.licenseNo || win.name || '').trim();
+            if (!winDocKey || winDocKey === otherDocKey) return false;
+            if (win.ymd !== other.ymd || win.baseKey !== other.baseKey) return false;
+            return UtilDate.hasHourOverlap(win.startHour, win.endHour, other.startHour, other.endHour);
+          });
+
+          if (hitWinner) {
+            other.status = '見送り';
+            other.mailStatus = '未送信';
+            if (fallbackStaff && !other.staffName) other.staffName = fallbackStaff;
+            autoRejectedCount++;
+            changedCount++;
+          }
+        });
+      }
 
       const invited = RepoEntry.getInvitedDoctors(ctx.ss);
       const evaluated = DomainOverlap.evaluateEntries(currentEntries, invited, ctx.period, ctx.monthlyLimit);
@@ -173,6 +209,7 @@ const SvcAdmin = (() => {
       return {
         ok: true,
         changedCount,
+        autoRejectedCount,
         overLimitAlerts: evaluated.overLimitAlerts
       };
     } finally {

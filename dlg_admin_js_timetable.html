@@ -1,7 +1,8 @@
+<!-- dlg_admin_js_timetable.html -->
 <script>
 const AdminTimetable = (() => {
-  const { data, esc, resolveAreaLabel, compareRowsByAreaAndAccess, getWeeklyGroupEntries, getDowJaFromEntry } = AdminCore;
-  let checkedEntryIds = new Set();
+  const { data, esc, resolveAreaLabel, compareRowsByAreaAndAccess, getWeeklyGroupEntries } = AdminCore;
+  const checkedEntryIds = new Set();
   let activeRegionTab = '';
   const timetableCacheByYmd = {};
   const inflightByYmd = {};
@@ -89,55 +90,7 @@ const AdminTimetable = (() => {
   function jumpToConflicts() { jumpToFilter('overlap'); }
   function jumpToConfirmed() { jumpToFilter('確定'); }
 
-  function renderWeeklySection(filteredEntries) {
-    const tbody = document.getElementById('weeklyGridBody');
-    if (!tbody) return;
-
-    const seenKeys = new Set();
-    const weeklyBlocks = [];
-
-    filteredEntries.forEach(e => {
-      const grp = getWeeklyGroupEntries(e);
-      if (grp.length < 2) return;
-      const first = grp[0];
-      const last = grp[grp.length - 1];
-      const dow = getDowJaFromEntry(first);
-      const key = `${String(first.licenseNo || first.name)}__${String(first.base)}__${dow}__${first.startHour}-${first.endHour}`;
-      if (seenKeys.has(key)) return;
-      seenKeys.add(key);
-      weeklyBlocks.push({ first, last, dow, count: grp.length });
-    });
-
-    if (weeklyBlocks.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="9" style="padding:12px;text-align:center;color:#64748B;font-weight:700;">該当する毎週応募枠はありません。</td></tr>';
-      return;
-    }
-
-    tbody.innerHTML = weeklyBlocks.map(wb => {
-      const f = wb.first;
-      const areaLabel = resolveAreaLabel(f.area, f.base);
-      const periodText = `${String(f.ymd || '').replace(/-/g, '/')}〜${String(wb.last.ymd || '').replace(/-/g, '/')}`;
-      const dowText = wb.dow ? `毎週${wb.dow}曜` : '毎週';
-      return `<tr style="background:#F8FAFC;">
-        <td><strong>${esc(f.name)} 先生</strong></td>
-        <td>${esc(areaLabel)}</td>
-        <td><strong>${esc(f.base)}</strong>（${esc(f.dept)}） <span class="conflict-tag" style="background:#EFF6FF;color:#1E40AF;border-color:#93C5FD;">毎週</span></td>
-        <td>${esc(periodText)}（${esc(dowText)}）</td>
-        <td><strong>${f.startHour}:00〜${f.endHour}:00</strong>（${f.hours}h）</td>
-        <td>${wb.count} 枠</td>
-        <td>${esc(f.staffName || data.selectedStaff || '—')}</td>
-        <td><button type="button" class="btn btn-shift btn-xs" onclick="AdminTimetablePopup.openShiftPopup('${esc(f.entryId)}')">シフト確認</button></td>
-        <td><span style="font-size:11px;color:#1E40AF;font-weight:700;">毎週枠（別軸）</span></td>
-      </tr>`;
-    }).join('');
-  }
-
-  function render() {
-    if (data.selectedYmd && Array.isArray(data.timetable) && data.timetable.length > 0) {
-      timetableCacheByYmd[data.selectedYmd] = data.timetable;
-    }
-    syncRegionTabButtons();
-
+  function getFilteredSortedEntries() {
     const areaFilter = document.getElementById('docAreaFilter').value;
     const monthFilter = document.getElementById('docMonthFilter') ? document.getElementById('docMonthFilter').value : '';
     const monthSort = document.getElementById('docMonthSortOrder') ? document.getElementById('docMonthSortOrder').value : 'asc';
@@ -145,7 +98,7 @@ const AdminTimetable = (() => {
     const stFilter = document.getElementById('docStatusFilter').value;
     const kw = (document.getElementById('docSearchInput').value || '').trim().toLowerCase();
 
-    const baseFiltered = (data.entries || [])
+    return (data.entries || [])
       .filter(e => {
         if (!e || e.status === '取り下げ') return false;
         const areaLabel = resolveAreaLabel(e.area, e.base);
@@ -171,49 +124,23 @@ const AdminTimetable = (() => {
         }
         return compareRowsByAreaAndAccess(a, b);
       });
+  }
 
-    renderWeeklySection(baseFiltered);
-
-    // 毎週枠は別軸表示とし、承認対象はスポット枠に絞る
-    const spotRows = baseFiltered.filter(e => getWeeklyGroupEntries(e).length < 2);
-    const tbody = document.getElementById('entriesGridBody');
-    if (!tbody) return;
-
-    if (spotRows.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="10" style="padding:18px;text-align:center;color:#64748B;font-weight:700;">該当するスポット応募枠はありません。</td></tr>';
-      if (typeof AdminTimetableDoctor !== 'undefined') AdminTimetableDoctor.renderDoctorFocusPanel();
-      return;
+  function render() {
+    if (data.selectedYmd && Array.isArray(data.timetable) && data.timetable.length > 0) {
+      timetableCacheByYmd[data.selectedYmd] = data.timetable;
     }
+    syncRegionTabButtons();
 
-    tbody.innerHTML = spotRows.map(e => {
-      const areaLabel = resolveAreaLabel(e.area, e.base);
-      const isChecked = checkedEntryIds.has(String(e.entryId)) ? 'checked' : '';
-      const hasConflict = Boolean(e.hasOverlap && e.status !== '見送り');
-      const staffLabel = e.staffName || data.selectedStaff || '—';
-      const sentBadge = (e.status === '確定' && e.mailStatus === '送信済')
-        ? '<span class="conflict-tag" style="background:#CCFBF1;color:#115E59;border-color:#5EEAD4;">メール送信済</span>'
-        : '';
+    const baseFiltered = getFilteredSortedEntries();
+    AdminTimetableView.renderWeeklySection(baseFiltered);
 
-      return `<tr class="${hasConflict ? 'is-conflict-row' : ''}">
-        <td><input type="checkbox" class="entry-chk" value="${esc(e.entryId)}" ${isChecked} onchange="AdminTimetable.toggleEntryCheck('${esc(e.entryId)}', this.checked)"></td>
-        <td><strong>${esc(e.name)} 先生</strong></td>
-        <td>${esc(areaLabel)}</td>
-        <td><strong>${esc(e.base)}</strong>（${esc(e.dept)}）</td>
-        <td><strong>${esc(e.ymd)}</strong>（${esc(e.dowJa)}）</td>
-        <td><strong>${e.startHour}:00〜${e.endHour}:00</strong>（${e.hours}h）${hasConflict ? '<span class="conflict-tag">競合</span>' : ''}</td>
-        <td><span class="st-pill st-${esc(e.status)}">${esc(e.status)}</span>${sentBadge}</td>
-        <td>${esc(staffLabel)}</td>
-        <td><button type="button" class="btn btn-shift btn-xs" onclick="AdminTimetablePopup.openShiftPopup('${esc(e.entryId)}')">シフト確認</button></td>
-        <td>
-          <div class="btn-group">
-            <button type="button" class="btn btn-confirm btn-xs" onclick="AdminTimetable.decideSingleEntry('${esc(e.entryId)}', '確定')">確定</button>
-            <button type="button" class="btn btn-xs" onclick="AdminTimetable.decideSingleEntry('${esc(e.entryId)}', '見送り')">見送り</button>
-          </div>
-        </td>
-      </tr>`;
-    }).join('');
+    const spotRows = baseFiltered.filter(e => getWeeklyGroupEntries(e).length < 2);
+    AdminTimetableView.renderSpotSection(spotRows, checkedEntryIds);
 
-    if (typeof AdminTimetableDoctor !== 'undefined') AdminTimetableDoctor.renderDoctorFocusPanel();
+    if (typeof AdminTimetableDoctor !== 'undefined') {
+      AdminTimetableDoctor.renderDoctorFocusPanel();
+    }
   }
 
   function toggleEntryCheck(entryId, checked) {
@@ -236,14 +163,23 @@ const AdminTimetable = (() => {
   }
 
   return {
-    timetableCacheByYmd, inflightByYmd,
+    timetableCacheByYmd,
+    inflightByYmd,
     getCheckedEntryIds: () => Array.from(checkedEntryIds),
-    clearCheckedEntries, selectRegionTab, onAreaSelectChanged,
-    rebuildDoctorDropdown, jumpToAll, jumpToPending, jumpToConflicts, jumpToConfirmed,
-    render, toggleEntryCheck, toggleAllEntries,
+    clearCheckedEntries,
+    selectRegionTab,
+    onAreaSelectChanged,
+    rebuildDoctorDropdown,
+    jumpToAll,
+    jumpToPending,
+    jumpToConflicts,
+    jumpToConfirmed,
+    render,
+    toggleEntryCheck,
+    toggleAllEntries,
     isFlushing: () => (typeof AdminTimetableSave !== 'undefined' ? AdminTimetableSave.isFlushing() : false),
-    decideSingleEntry: (id, st) => AdminTimetableSave.decideSingleEntry(id, st),
-    decideWeeklyGroup: (id, st) => AdminTimetableSave.decideWeeklyGroup(id, st),
+    decideSingleEntry: (id, st, btn, swap) => AdminTimetableSave.decideSingleEntry(id, st, btn, swap),
+    decideWeeklyGroup: (id, st, btn) => AdminTimetableSave.decideWeeklyGroup(id, st, btn),
     applyBulkStatus: st => AdminTimetableSave.applyBulkStatus(st),
     openDoctorFocusPanel: () => AdminTimetableDoctor.openDoctorFocusPanel(),
     selectFocusDoctor: name => AdminTimetableDoctor.selectFocusDoctor(name),

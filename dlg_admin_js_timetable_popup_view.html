@@ -1,0 +1,326 @@
+<!-- dlg_admin_js_timetable_popup_view.html -->
+<script>
+const AdminTimetablePopupView = (() => {
+  const {
+    data, esc, resolveAreaLabel, compareRowsByAreaAndAccess,
+    getWeeklyGroupEntries, formatWeeklyMailBlock
+  } = AdminCore;
+
+  function buildWeeklyPopupBoxHtml(entry, weeklyGroup) {
+    if (weeklyGroup.length < 2) return '';
+    const total = weeklyGroup.length;
+    const confCnt = weeklyGroup.filter(g => g.status === '確定').length;
+    const rejCnt = weeklyGroup.filter(g => g.status === '見送り').length;
+    const penCnt = weeklyGroup.filter(g => g.status === '未処理').length;
+    const allConf = confCnt === total;
+    const allRej = rejCnt === total;
+    const cSum = (typeof AdminCoreConflict !== 'undefined')
+      ? AdminCoreConflict.summarizeWeeklyGroupConflicts(weeklyGroup)
+      : { hasConflict: false, pendingAutoRejectPeers: 0 };
+
+    const boxStyle = allConf
+      ? 'border:2px solid #059669;background:#ECFDF5;'
+      : (allRej ? 'border:1.5px solid #94A3B8;background:#F8FAFC;' : 'border:1.5px solid #3B82F6;background:#EFF6FF;');
+
+    const statusBadge = allConf
+      ? `<span class="st-pill st-確定">全${total}件 一括確定済</span>`
+      : (allRej
+          ? `<span class="st-pill st-見送り">全${total}件 見送り済</span>`
+          : `<span class="st-pill" style="background:#DBEAFE;color:#1E3A8A;border:1px solid #93C5FD;">確 ${confCnt} ／ 未処理 ${penCnt} ／ 見送 ${rejCnt}</span>`);
+
+    const autoRejNote = cSum.pendingAutoRejectPeers > 0 ? `（競合${cSum.pendingAutoRejectPeers}件も自動見送り）` : '';
+    const bulkBtnText = (penCnt > 0 && penCnt < total)
+      ? `✓ 残りの未処理（${penCnt}件）を一気に確定${autoRejNote}`
+      : `✓ この毎週分（${total}件）を一気に確定${autoRejNote}`;
+
+    const topActionBtns = allConf
+      ? `<div class="btn-group">
+           <span class="btn btn-xs btn-approve-done" style="cursor:default;">✓ 毎週分（${total}件）確定済</span>
+           <button type="button" class="btn btn-xs" onclick="AdminTimetable.decideWeeklyGroup('${esc(entry.entryId)}', '見送り', this)">一括見送りに変更</button>
+         </div>`
+      : `<div class="btn-group">
+           <button type="button" class="btn btn-success btn-xs" onclick="AdminTimetable.decideWeeklyGroup('${esc(entry.entryId)}', '確定', this)">${esc(bulkBtnText)}</button>
+           <button type="button" class="btn btn-xs" onclick="AdminTimetable.decideWeeklyGroup('${esc(entry.entryId)}', '見送り', this)">毎週分を一括見送り</button>
+         </div>`;
+
+    const dateChips = weeklyGroup.map(g => {
+      const mmdd = String(g.ymd || '').slice(5).replace('-', '/');
+      const cls = g.status === '確定' ? 'is-conf' : (g.status === '見送り' ? 'is-rej' : 'is-pen');
+      const mark = g.status === '確定' ? '✓ ' : (g.hasOverlap && g.status === '未処理' ? '⚠️ ' : (g.status === '未処理' ? '● ' : ''));
+      const curRing = String(g.entryId) === String(entry.entryId) ? 'outline:2px solid #1E293B;' : '';
+      return `<button type="button" class="wk-date-pill ${cls}" style="cursor:pointer;${curRing}"
+        title="クリックして ${esc(g.ymd)} のシフト表を表示（現在：${esc(g.status)}${g.hasOverlap && g.status !== '見送り' ? '・競合あり' : ''}）"
+        onclick="AdminTimetablePopup.openShiftPopup('${esc(g.entryId)}')">${mark}${esc(mmdd)}</button>`;
+    }).join(' ');
+
+    return `<div style="margin-bottom:8px;padding:9px 12px;border-radius:8px;${boxStyle}">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span class="prio-weekly-tag" style="margin-left:0;">★ 毎週優先</span>
+          <strong style="font-size:12.5px;color:#0F172A;">毎週申請グループ（全${total}枠）：${esc(formatWeeklyMailBlock(weeklyGroup).replace(/\n/g, ' / '))}</strong>
+          ${statusBadge}
+        </div>
+        ${topActionBtns}
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;">
+        <span style="font-size:11px;font-weight:700;color:#475569;margin-right:2px;">対象日（⚠️は競合日・クリックで日切替）：</span>
+        ${dateChips}
+      </div>
+    </div>`;
+  }
+
+  function buildDayConflictBoxHtml(entry) {
+    const rawSameDay = (data.entries || []).filter(x =>
+      x.status !== '取り下げ' && x.ymd === entry.ymd && x.base === entry.base && (!entry.dept || x.dept === entry.dept)
+    );
+    if (rawSameDay.length === 0) return '';
+
+    const sameDayApps = (typeof AdminCoreConflict !== 'undefined')
+      ? AdminCoreConflict.sortSameSlotAppsByPriority(rawSameDay)
+      : rawSameDay;
+
+    let hasActiveTimeConflict = false;
+    for (let i = 0; i < sameDayApps.length; i++) {
+      for (let j = i + 1; j < sameDayApps.length; j++) {
+        const a = sameDayApps[i];
+        const b = sameDayApps[j];
+        if (a.status === '見送り' || b.status === '見送り') continue;
+        if (String(a.licenseNo || a.name) === String(b.licenseNo || b.name)) continue;
+        if (typeof AdminCoreConflict !== 'undefined' && AdminCoreConflict.hasHourOverlap(a.startHour, a.endHour, b.startHour, b.endHour)) {
+          hasActiveTimeConflict = true;
+        }
+      }
+    }
+
+    const allDecided = sameDayApps.every(sa => sa.status !== '未処理');
+    const boxStyle = hasActiveTimeConflict
+      ? 'border:2px solid #F59E0B;background:#FFFBEB;'
+      : (allDecided ? 'border:1.5px solid #6EE7B7;background:#F0FDF4;' : 'border:1.5px solid #CBD5E1;background:#F8FAFC;');
+
+    const headRuleBanner = hasActiveTimeConflict
+      ? `<div style="margin-bottom:6px;padding:5px 9px;border-radius:5px;background:#FEF3C7;border:1px solid #F59E0B;color:#92400E;font-size:11.5px;font-weight:800;">
+           ⚠️ 時間帯が競合しています — 基本ルール：<span class="prio-weekly-tag">★ 毎週優先</span> を優先（片方を「確定」すると時間帯が重なる他医師の未処理枠は自動で「見送り」になります）
+         </div>`
+      : '';
+
+    const rowsHtml = sameDayApps.map(sa => {
+      const wkCnt = (typeof AdminCoreConflict !== 'undefined') ? AdminCoreConflict.getWeeklyCount(sa) : getWeeklyGroupEntries(sa).length;
+      const isWk = wkCnt >= 2;
+      const cInfo = (typeof AdminCoreConflict !== 'undefined')
+        ? AdminCoreConflict.analyzeEntryConflict(sa)
+        : { pendingPeers: [], confirmedPeers: [] };
+      const hasConfPeerUnsent = cInfo.confirmedPeers.some(p => p.mailStatus !== '送信済');
+
+      const typeBadge = isWk
+        ? `<span class="prio-weekly-tag">★ 毎週優先（全${wkCnt}週）</span>`
+        : '<span class="auto-rej-tag">単発スポット</span>';
+
+      const overlapsCurrent = String(sa.entryId) !== String(entry.entryId) &&
+        typeof AdminCoreConflict !== 'undefined' &&
+        !AdminCoreConflict.hasHourOverlap(entry.startHour, entry.endHour, sa.startHour, sa.endHour);
+      const bandNote = overlapsCurrent
+        ? ' <span style="font-size:11px;color:#0369A1;font-weight:700;">（※別時間帯・重複なし）</span>'
+        : '';
+
+      const isC = sa.status === '確定';
+      const isR = sa.status === '見送り';
+      let rowBtns = '';
+      if (isC) {
+        rowBtns = `<span class="btn btn-xs btn-approve-done" style="cursor:default;">✓ 確定済</span>
+                   <button type="button" class="btn btn-xs" onclick="AdminTimetable.decideSingleEntry('${esc(sa.entryId)}', '見送り', this)">見送りに変更</button>`;
+      } else if (isR) {
+        rowBtns = hasConfPeerUnsent
+          ? `<button type="button" class="btn btn-confirm btn-xs" onclick="AdminTimetable.decideSingleEntry('${esc(sa.entryId)}', '確定', this, true)">⇄ 確定を入れ替え</button>
+             <span class="btn btn-xs btn-reject-done" style="cursor:default;">見送り済</span>`
+          : `<button type="button" class="btn btn-success btn-xs" onclick="AdminTimetable.decideSingleEntry('${esc(sa.entryId)}', '確定', this)">✓ 確定に変更</button>
+             <span class="btn btn-xs btn-reject-done" style="cursor:default;">見送り済</span>`;
+      } else {
+        const weeklyQuickBtn = isWk
+          ? `<button type="button" class="btn btn-success btn-xs" onclick="AdminTimetable.decideWeeklyGroup('${esc(sa.entryId)}', '確定', this)">★ 毎週全${wkCnt}枠を一括確定</button>`
+          : '';
+        const singleBtnLabel = hasConfPeerUnsent
+          ? '⇄ 確定を入れ替え'
+          : (cInfo.pendingPeers.length > 0 ? '✓ この日を確定（競合を見送り）' : '✓ この日を確定');
+        const singleBtnCls = hasConfPeerUnsent ? 'btn btn-confirm btn-xs' : 'btn btn-success btn-xs';
+        rowBtns = `${weeklyQuickBtn}
+                   <button type="button" class="${singleBtnCls}" onclick="AdminTimetable.decideSingleEntry('${esc(sa.entryId)}', '確定', this, ${hasConfPeerUnsent})">${singleBtnLabel}</button>
+                   <button type="button" class="btn btn-xs" onclick="AdminTimetable.decideSingleEntry('${esc(sa.entryId)}', '見送り', this)">見送り</button>`;
+      }
+
+      return `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 4px;border-top:1px dashed #CBD5E1;${isWk && !isR ? 'background:rgba(239,246,255,0.75);' : ''}">
+          <div style="font-size:12px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+            <span class="st-pill st-${esc(sa.status)}">${esc(sa.status)}</span>
+            <strong>${esc(sa.name)} 先生</strong>
+            <span>${sa.startHour}:00〜${sa.endHour}:00（${sa.hours}h）</span>
+            ${typeBadge}${bandNote}
+          </div>
+          <div class="btn-group">${rowBtns}</div>
+        </div>`;
+    }).join('');
+
+    return `<div style="margin-bottom:8px;padding:8px 11px;border-radius:7px;${boxStyle}">
+      <div style="font-weight:800;font-size:12px;margin-bottom:4px;color:#0F172A;">
+        ${esc(entry.base)}（${esc(entry.ymd)}）の同日応募比較（${sameDayApps.length}件 ／ 優先順表示）
+      </div>
+      ${headRuleBanner}
+      ${rowsHtml}
+    </div>`;
+  }
+
+  function renderPopupBoardHtml(entry, ttList, showAllBases) {
+    const hours = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
+    const targetBase = String(entry.base || '').trim();
+    const targetDept = String(entry.dept || '').trim();
+
+    const matchedBases = (ttList || []).filter(b => {
+      const disp = String(b.displayName || b.canonical || '');
+      const sameName = targetBase && disp.indexOf(targetBase) !== -1;
+      const sameDept = !targetDept || String(b.dept || '') === targetDept;
+      return sameName && sameDept;
+    });
+    const fallbackMatched = matchedBases.length > 0
+      ? matchedBases
+      : (ttList || []).filter(b => targetBase && String(b.displayName || b.canonical || '').indexOf(targetBase) !== -1);
+
+    const otherBases = (ttList || [])
+      .filter(b => !fallbackMatched.some(m => m.baseKey === b.baseKey))
+      .slice()
+      .sort(compareRowsByAreaAndAccess);
+
+    const rowsToRender = showAllBases
+      ? fallbackMatched.concat(otherBases)
+      : (fallbackMatched.length > 0 ? fallbackMatched : otherBases.slice(0, 3));
+
+    const weeklyGroup = getWeeklyGroupEntries(entry);
+    const weeklyBoxHtml = buildWeeklyPopupBoxHtml(entry, weeklyGroup);
+    const conflictBoxHtml = buildDayConflictBoxHtml(entry);
+
+    const liveStatusById = {};
+    (data.entries || []).forEach(e => {
+      if (e && e.entryId) liveStatusById[String(e.entryId)] = e.status;
+    });
+
+    const boardRowsHtml = rowsToRender.map(b => {
+      const staffAll = [].concat(b.slot1 || [], b.slot2 || []);
+      const liveDayApps = (data.entries || []).filter(e =>
+        e && e.status !== '取り下げ' && e.ymd === entry.ymd && e.baseKey === b.baseKey
+      );
+      const appsAll = liveDayApps.length > 0
+        ? liveDayApps.map(e => ({
+            entryId: e.entryId,
+            doctorName: e.name,
+            startHour: e.startHour,
+            endHour: e.endHour,
+            status: e.status,
+            isWk: getWeeklyGroupEntries(e).length >= 2
+          }))
+        : (b.applications || []).filter(a => a.status !== '取り下げ').map(a => Object.assign({}, a, {
+            status: liveStatusById[String(a.entryId)] || a.status,
+            isWk: false
+          }));
+
+      const areaLabel = resolveAreaLabel(b.pref || b.area, b.displayName);
+      const isFocusBase = fallbackMatched.some(m => m.baseKey === b.baseKey);
+
+      const hourCells = hours.map(h => {
+        if (h >= (b.closeHour || 21)) return '<td style="background:#F8FAFC;color:#94A3B8;">—</td>';
+        if (h === 13 || h === 14) return '<td style="background:#F1F5F9;color:#64748B;">休</td>';
+        const sHit = staffAll.filter(s => h >= s.startHour && h < s.endHour);
+        const aHit = appsAll.filter(a => h >= a.startHour && h < a.endHour);
+        let cell = '';
+        aHit.forEach(a => {
+          const cls = a.status === '確定' ? 'chip-conf-box' : (a.status === '見送り' ? 'chip-rej-box' : 'chip-app-box');
+          const prefix = a.status === '確定' ? '✓ ' : (a.isWk && a.status === '未処理' ? '★' : '');
+          cell += `<span class="${cls}" title="${esc(a.doctorName)}（${esc(a.status)}${a.isWk ? '・毎週優先' : ''}）">${prefix}${esc(a.doctorName)}</span>`;
+        });
+        sHit.forEach(s => {
+          cell += `<span class="chip-staff-box" title="${esc(s.doctorName)}">${esc(s.doctorName)}</span>`;
+        });
+        return `<td>${cell}</td>`;
+      }).join('');
+
+      return `<tr style="${isFocusBase ? 'background:#F0F9FF;' : ''}">
+        <td class="col-left" style="width:52px;">${esc(areaLabel)}</td>
+        <td class="col-left" style="width:140px;">${esc(b.displayName)}</td>
+        <td class="col-left" style="width:76px;text-align:center;">9〜${b.closeHour || 21}時</td>
+        ${hourCells}
+      </tr>`;
+    }).join('');
+
+    const toggleBtnLabel = showAllBases ? '対象拠点のみに絞る' : `他拠点も表示（全${(ttList || []).length}拠点）`;
+
+    return `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span style="font-weight:800;color:#0F172A;">表示中：${showAllBases ? '全拠点' : `${esc(entry.base)} 優先表示`}</span>
+          <span style="font-size:11px;color:#475569;">凡例：
+            <span style="display:inline-block;padding:1px 6px;border-radius:3px;background:#059669;color:#FFF;font-weight:800;">✓ 確定</span>
+            <span style="display:inline-block;padding:1px 6px;border-radius:3px;background:#FEF3C7;border:1px solid #F59E0B;color:#78350F;font-weight:800;">未処理（★=毎週優先）</span>
+            <span style="display:inline-block;padding:1px 6px;border-radius:3px;background:#E0F2FE;border:1px solid #7DD3FC;color:#0C4A6E;font-weight:700;">既存シフト</span>
+          </span>
+        </div>
+        <button type="button" class="btn btn-xs" onclick="AdminTimetablePopup.togglePopupAllBases('${esc(entry.entryId)}')">${toggleBtnLabel}</button>
+      </div>
+      ${weeklyBoxHtml}
+      ${conflictBoxHtml}
+      <table class="day-board-tbl"><thead><tr>
+        <th style="width:52px;">エリア</th><th style="width:140px;">クリニック・科</th><th style="width:76px;">開院</th>
+        ${hours.map(h => `<th>${String(h).padStart(2, '0')}</th>`).join('')}
+      </tr></thead><tbody>${boardRowsHtml}</tbody></table>`;
+  }
+
+  function syncPopupHeaderAndFooter(entry) {
+    const weeklyGroup = getWeeklyGroupEntries(entry);
+    const isWk = weeklyGroup.length >= 2;
+    const cInfo = (typeof AdminCoreConflict !== 'undefined')
+      ? AdminCoreConflict.analyzeEntryConflict(entry)
+      : { pendingPeers: [], confirmedPeers: [] };
+    const hasConfPeerUnsent = cInfo.confirmedPeers.some(p => p.mailStatus !== '送信済');
+
+    const titleEl = document.getElementById('popShiftTitle');
+    const subEl = document.getElementById('popShiftSub');
+    const infoEl = document.getElementById('popTargetEntryInfo');
+    const actEl = document.getElementById('popActionButtons');
+
+    if (titleEl) titleEl.textContent = `${entry.ymd}（${entry.dowJa}）${entry.base} シフト配置`;
+    if (subEl) subEl.textContent = `${entry.name} 先生 ／ ${entry.startHour}:00〜${entry.endHour}:00`;
+    if (infoEl) {
+      const prioTag = isWk ? '<span class="prio-weekly-tag">★ 毎週優先</span> ' : '';
+      infoEl.innerHTML =
+        `<span class="st-pill st-${esc(entry.status)}">${esc(entry.status)}</span> ${prioTag}` +
+        `<strong>${esc(entry.name)} 先生</strong> — ${esc(entry.ymd)}（${esc(entry.dowJa)}） ${esc(entry.base)} ${entry.startHour}:00〜${entry.endHour}:00（${entry.hours}h） ／ 担当：<strong>${esc(data.selectedStaff || '—')}</strong>`;
+    }
+    if (actEl) {
+      const allWeeklyConf = isWk && weeklyGroup.every(g => g.status === '確定');
+      const penInWk = isWk ? weeklyGroup.filter(g => g.status === '未処理').length : 0;
+      const weeklyBtnHtml = isWk
+        ? (allWeeklyConf
+            ? `<span class="btn btn-approve-done" style="cursor:default;">✓ 毎週分（${weeklyGroup.length}件）一括確定済</span>`
+            : `<button type="button" id="popWeeklyConfirmBtn" class="btn btn-success" onclick="AdminTimetable.decideWeeklyGroup('${esc(entry.entryId)}', '確定', this)">✓ 毎週分（${penInWk > 0 && penInWk < weeklyGroup.length ? `未処理${penInWk}件` : `${weeklyGroup.length}件`}）を一括確定</button>`)
+        : '';
+
+      let singleBtnHtml = '';
+      if (entry.status === '確定') {
+        singleBtnHtml = `<button type="button" class="btn btn-approve-done" onclick="AdminTimetablePopup.openNextPendingInPopup()">✓ この日は確定済（次へ ▶）</button>`;
+      } else if (hasConfPeerUnsent) {
+        singleBtnHtml = `<button type="button" class="btn btn-confirm" onclick="AdminTimetable.decideSingleEntry('${esc(entry.entryId)}', '確定', this, true)">⇄ 確定を入れ替えて次へ</button>`;
+      } else {
+        const lbl = cInfo.pendingPeers.length > 0 ? '✓ この日を確定（競合を見送り）して次へ' : '✓ この日のみ確定して次へ';
+        singleBtnHtml = `<button type="button" class="btn btn-confirm" onclick="AdminTimetable.decideSingleEntry('${esc(entry.entryId)}', '確定', this)">${lbl}</button>`;
+      }
+
+      actEl.innerHTML = `
+        ${weeklyBtnHtml}
+        ${singleBtnHtml}
+        <button type="button" class="btn" onclick="AdminTimetable.decideSingleEntry('${esc(entry.entryId)}', '見送り', this)">見送りにして次へ</button>
+        <button type="button" class="btn" onclick="AdminTimetablePopup.closeShiftPopup()">閉じる</button>`;
+    }
+  }
+
+  return {
+    renderPopupBoardHtml,
+    syncPopupHeaderAndFooter
+  };
+})();
+</script>

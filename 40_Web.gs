@@ -11,6 +11,15 @@ function getCurrentAuthEpoch() {
   return PropertiesService.getScriptProperties().getProperty('CAPS_AUTH_SESSION_EPOCH_V1') || 'init';
 }
 
+function applyAppFavicon(htmlOut) {
+  if (!htmlOut || typeof htmlOut.setFaviconUrl !== 'function') return htmlOut;
+  const url = PropertiesService.getScriptProperties().getProperty('CAPS_SENKO_FAVICON_URL') || '';
+  if (url) {
+    try { htmlOut.setFaviconUrl(url); } catch (e) {}
+  }
+  return htmlOut;
+}
+
 function getLogoDataUrlFromDrive() {
   const candidateIds = [
     '1nbCfWbK5GAZuBSUtYBLnAxhdzJrqYAqG',
@@ -37,12 +46,16 @@ function doGet(e) {
     : 'applicant';
 
   if (paramView === 'admin') {
+    if (typeof AdminWeb !== 'undefined' && typeof AdminWeb.doGetAdmin === 'function') {
+      return applyAppFavicon(AdminWeb.doGetAdmin(e));
+    }
     const adminTpl = HtmlService.createTemplateFromFile('dlg_admin');
     adminTpl.adminMode = 'webapp';
-    return adminTpl.evaluate()
+    const adminOut = adminTpl.evaluate()
       .setTitle('先行応募 管理者ワークベンチ')
       .addMetaTag('viewport', 'width=device-width, initial-scale=1')
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+    return applyAppFavicon(adminOut);
   }
 
   const tpl = HtmlService.createTemplateFromFile('web_index');
@@ -50,10 +63,11 @@ function doGet(e) {
   tpl.branding = Config.BRANDING;
   tpl.forcedView = paramView;
   tpl.logoDataUrl = getLogoDataUrlFromDrive();
-  return tpl.evaluate()
+  const out = tpl.evaluate()
     .setTitle(Config.APP_TITLE)
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  return applyAppFavicon(out);
 }
 
 function api_getPublicBootstrap() {

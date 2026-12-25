@@ -1,3 +1,4 @@
+<!-- web_js_confirm_render.html -->
 <script>
 const CartConfirmRender = (() => {
   function buildItemListHtml(cartItems, curMonthObj, fullTime) {
@@ -75,16 +76,32 @@ const CartConfirmRender = (() => {
     const curMonthObj = monthsWithCart.find(m => m.ym === activeYm) || monthsWithCart[0];
     const summaryEl = document.getElementById('confirmMonthSummary');
     if (summaryEl) {
-      summaryEl.innerHTML = !curMonthObj
-        ? '<p class="helper-inline">選択中の枠がありません。「枠を追加・修正する」から空き枠をお選びください。</p>'
-        : CartConfirmSummaryView.buildOverBannerHtml(overMonths, policyEval) +
+      if (!curMonthObj) {
+        summaryEl.innerHTML = '<p class="helper-inline">選択中の枠がありません。「枠を追加・修正する」から空き枠をお選びください。</p>';
+      } else {
+        const fallbackViolationBanner = (hasAnyViolation && overMonths.length === 0 && policyEval.violations.length > 0)
+          ? `<div class="cf-top-banner">
+              <div>
+                <div class="cf-banner-head">
+                  <span class="cf-banner-badge-ng">要確認</span>
+                  <span class="cf-over-title">${App.esc(policyEval.violations.join(' ／ '))}</span>
+                </div>
+              </div>
+              <button type="button" class="cf-action-ex-btn" onclick="CartConfirm.openOvertimeConsentModal(false, '')">例外月の設定を確認</button>
+            </div>`
+          : '';
+        summaryEl.innerHTML =
+          fallbackViolationBanner +
+          CartConfirmSummaryView.buildOverBannerHtml(overMonths, policyEval) +
           CartConfirmSummaryView.buildMonthTabsHtml(monthsWithCart, activeYm, fullTime) +
           CartConfirmSummaryView.buildMonthDetailCardHtml(curMonthObj, fullTime, partTime);
+      }
     }
 
     const listEl = document.getElementById('confirmCartList');
     const submitBtn = document.getElementById('submitEntriesBtn');
     const cartItems = Array.isArray(App.state && App.state.cart) ? App.state.cart : [];
+    const acceptLocked = Boolean((App.state && App.state.stopAccept) || (App.state && App.state.period && !App.state.period.isOpen));
 
     if (cartItems.length === 0) {
       if (listEl) listEl.innerHTML = '<p>選択中の枠がありません。</p>';
@@ -96,7 +113,10 @@ const CartConfirmRender = (() => {
     }
 
     if (submitBtn) {
-      if (hasAnyViolation) {
+      if (acceptLocked) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = '現在、応募受付期間外またはロック中です';
+      } else if (hasAnyViolation) {
         submitBtn.disabled = true;
         submitBtn.textContent = overMonths.length > 0
           ? `上限超過の月（${overMonths.length}ヶ月）を調整すると送信できます`

@@ -1,5 +1,5 @@
 /**
- * 役割: 管理者ワークベンチの別タブURL生成・医師案内用の応募画面URL取得・専用キー認証・ダッシュボード補助
+ * 役割: 管理者ワークベンチの別タブURL生成・医師案内用の本番公開URL(/exec)取得・専用キー認証・ダッシュボード補助
  * 依存: 00_Config.gs, 10_Repo_SheetInit.gs, 10_Repo_Entry.gs, 30_Svc_Slots.gs
  */
 const AdminWeb = (() => {
@@ -9,7 +9,6 @@ const AdminWeb = (() => {
   const DEAD_DEPLOY_IDS = [
     'AKfycbzmikrnvhEQJBUrnA8VKaEwW0ULOY6n1LkisFr58B90JfNidjk'
   ];
-  const VERIFIED_DEV_URL = 'https://script.google.com/a/macros/mnys.jp/s/AKfycbzPXOzCe89MpVoP6Lb7MDwSwsql4LjK3shiCs4wfRY/dev';
 
   function getOrCreateKey() {
     const props = PropertiesService.getScriptProperties();
@@ -28,15 +27,19 @@ const AdminWeb = (() => {
     return key;
   }
 
-  function normalizeGasWebAppUrl(rawUrl) {
+  /** URLからクエリを除去し、外部医師も開ける標準パス（/macros/s/.../exec）へ正規化する */
+  function toPublicExecUrl(rawUrl) {
     let u = String(rawUrl || '').trim();
     if (!u) return '';
     u = u.split('?')[0].trim();
-    u = u.replace(
-      /^https:\/\/script\.google\.com\/a\/([^\/]+)\/macros\/s\//i,
-      'https://script.google.com/a/macros/$1/s/'
-    );
+    // ドメイン制限パス（/a/macros/mnys.jp/s/ または /a/mnys.jp/macros/s/）を外部アクセス可能な /macros/s/ に統一
+    u = u.replace(/^https:\/\/script\.google\.com\/a\/macros\/[^\/]+\/s\//i, 'https://script.google.com/macros/s/');
+    u = u.replace(/^https:\/\/script\.google\.com\/a\/[^\/]+\/macros\/s\//i, 'https://script.google.com/macros/s/');
     return u;
+  }
+
+  function isDevUrl(url) {
+    return /\/dev$/i.test(String(url || '').split('?')[0].trim());
   }
 
   function isDeadDeployUrl(url) {
@@ -46,22 +49,22 @@ const AdminWeb = (() => {
 
   function getSavedExecUrl() {
     const raw = String(PropertiesService.getScriptProperties().getProperty(PROP_CUSTOM_EXEC_URL) || '').trim();
-    const clean = normalizeGasWebAppUrl(raw);
-    if (isDeadDeployUrl(clean)) return '';
+    const clean = toPublicExecUrl(raw);
+    if (isDeadDeployUrl(clean) || isDevUrl(clean)) return '';
     return clean;
   }
 
   function saveCustomExecUrl(rawUrl) {
-    const clean = normalizeGasWebAppUrl(rawUrl);
+    const clean = toPublicExecUrl(rawUrl);
     if (!clean) {
       PropertiesService.getScriptProperties().deleteProperty(PROP_CUSTOM_EXEC_URL);
       return { ok: true, url: getAdminUrl() };
     }
-    if (!/^https:\/\/script\.google\.com\//.test(clean)) {
-      throw new Error('「https://script.google.com/.../exec」形式のWebアプリURLを入力してください。');
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[^\/]+\/exec$/i.test(clean)) {
+      throw new Error('末尾が「/dev」のテストURLは医師が開けません。「デプロイ → デプロイを管理」にある末尾が「/exec」のウェブアプリURLを入力してください。');
     }
     if (isDeadDeployUrl(clean)) {
-      throw new Error('このデプロイIDは無効化されているため使用できません。「デプロイ → 新しいデプロイ」で発行したURLを指定するか、空欄で保存してください。');
+      throw new Error('このデプロイIDは無効化されているため使用できません。「デプロイ → 新しいデプロイ」で発行した /exec URLを指定してください。');
     }
     PropertiesService.getScriptProperties().setProperty(PROP_CUSTOM_EXEC_URL, clean);
     return { ok: true, url: getAdminUrl() };
@@ -75,24 +78,24 @@ const AdminWeb = (() => {
       const ss = SpreadsheetApp.getActiveSpreadsheet();
       if (ss && typeof RepoSheetInit !== 'undefined') {
         const cfg = RepoSheetInit.readSettingsMap(ss);
-        const fromSheet = normalizeGasWebAppUrl(cfg['URL_Webアプリ'] || cfg['WebアプリURL'] || '');
-        if (/^https:\/\/script\.google\.com\//.test(fromSheet) && !isDeadDeployUrl(fromSheet)) {
+        const fromSheet = toPublicExecUrl(cfg['URL_Webアプリ'] || cfg['WebアプリURL'] || '');
+        if (/^https:\/\/script\.google\.com\/macros\/s\/[^\/]+\/exec$/i.test(fromSheet) && !isDeadDeployUrl(fromSheet)) {
           return fromSheet;
         }
       }
     } catch (e) {}
 
     try {
-      const autoUrl = normalizeGasWebAppUrl(ScriptApp.getService().getUrl() || '');
-      if (autoUrl && !isDeadDeployUrl(autoUrl)) {
+      const autoUrl = toPublicExecUrl(ScriptApp.getService().getUrl() || '');
+      if (autoUrl && !isDeadDeployUrl(autoUrl) && !isDevUrl(autoUrl)) {
         return autoUrl;
       }
     } catch (e) {}
 
-    return VERIFIED_DEV_URL;
+    return '';
   }
 
-  /** 招待案内メールに記載する医師応募画面のベースURL（管理パラメータなし） */
+  /** 招待案内メールに記載する医師応募画面のベースURL（必ず /exec の公開URLのみを返し、/dev は絶対に返さない） */
   function getApplicantUrl() {
     return resolveBaseWebAppUrl();
   }
@@ -250,17 +253,22 @@ const AdminWeb = (() => {
   function showUrlLauncherDialog() {
     const url = getAdminUrl();
     const savedBase = getSavedExecUrl();
+    const warnNoUrl = !url
+      ? '<div style="background:#FEF2F2;border:1px solid #F87171;color:#991B1B;padding:8px 10px;border-radius:6px;font-weight:700;margin-bottom:10px;">⚠️ まだ本番公開URL（.../exec）が登録されていません。下の欄に「デプロイを管理」のウェブアプリURL（/exec）を貼り付けて「保存」してください。</div>'
+      : '';
 
     const html = `<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8">
       <style>
         body { font-family: 'Hiragino Kaku Gothic ProN', Meiryo, sans-serif; margin: 0; padding: 12px 14px; font-size: 12.5px; color: #1E293B; line-height: 1.55; }
         .btn-main { display: inline-block; background: #0284C7; color: #FFFFFF; text-decoration: none; font-weight: 800; padding: 10px 20px; border-radius: 8px; font-size: 13.5px; }
+        .btn-main.disabled { opacity: 0.45; pointer-events: none; }
         .btn-save { background: #334155; color: #FFFFFF; border: none; font-weight: 700; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 11.5px; white-space: nowrap; }
         .inp { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #CBD5E1; border-radius: 6px; font-size: 11.5px; background: #F8FAFC; }
         .fix-box { margin-top: 14px; padding-top: 10px; border-top: 1px dashed #CBD5E1; }
       </style></head><body>
+      ${warnNoUrl}
       <div style="margin-bottom:12px;">
-        <a id="openTabLink" href="${url}" target="_blank" rel="noopener" class="btn-main"
+        <a id="openTabLink" href="${url || '#'}" target="_blank" rel="noopener" class="btn-main ${url ? '' : 'disabled'}"
            onclick="setTimeout(function(){google.script.host.close();}, 400)">↗ 管理者ワークベンチを別タブ（全画面）で開く</a>
       </div>
 
@@ -268,9 +276,9 @@ const AdminWeb = (() => {
       <input id="curUrlInp" class="inp" type="text" readonly value="${url}" onclick="this.select()">
 
       <div class="fix-box">
-        <div style="font-size:11px;color:#64748B;margin-bottom:5px;">※本番公開用URL（<code>.../exec</code>）を固定登録すると、招待案内メールの応募URLにもそのURLが自動記載されます：</div>
+        <div style="font-size:11px;color:#64748B;margin-bottom:5px;">※本番公開用URL（末尾 <code>/exec</code>）をここに登録すると、招待案内メールの応募URLにも自動で反映されます（<code>/dev</code> は登録不可）：</div>
         <div style="display:flex;gap:6px;">
-          <input id="customExecInp" class="inp" style="background:#FFFFFF;" type="text" value="${savedBase}" placeholder="空欄のまま（自動解決）">
+          <input id="customExecInp" class="inp" style="background:#FFFFFF;" type="text" value="${savedBase}" placeholder="https://script.google.com/macros/s/....../exec">
           <button type="button" class="btn-save" onclick="saveExec()">保存</button>
         </div>
         <div id="saveMsg" style="font-size:11px;color:#0F766E;font-weight:700;margin-top:4px;"></div>
@@ -285,9 +293,11 @@ const AdminWeb = (() => {
           google.script.run
             .withSuccessHandler(res => {
               document.getElementById('curUrlInp').value = res.url;
-              document.getElementById('openTabLink').href = res.url;
+              const link = document.getElementById('openTabLink');
+              link.href = res.url || '#';
+              link.classList.toggle('disabled', !res.url);
               msg.style.color = '#0F766E';
-              msg.textContent = '✅ 更新しました。上の青いボタンから開けます。';
+              msg.textContent = '✅ 本番URL（/exec）を保存しました。招待メールのURLもこれに更新されます。';
             })
             .withFailureHandler(err => {
               msg.style.color = '#B91C1C';
@@ -297,14 +307,14 @@ const AdminWeb = (() => {
         }
       </script></body></html>`;
 
-    const out = HtmlService.createHtmlOutput(html).setWidth(560).setHeight(250);
+    const out = HtmlService.createHtmlOutput(html).setWidth(560).setHeight(280);
     SpreadsheetApp.getUi().showModalDialog(out, '🌐 管理者ワークベンチ（Webアプリ全画面）');
   }
 
   return Object.freeze({
     getOrCreateKey,
     rotateKey,
-    normalizeGasWebAppUrl,
+    normalizeGasWebAppUrl: toPublicExecUrl,
     saveCustomExecUrl,
     getApplicantUrl,
     getAdminUrl,

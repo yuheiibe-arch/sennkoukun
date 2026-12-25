@@ -33,7 +33,9 @@ const SvcMail = (() => {
   }
 
   function formatEntryWageLine(entry, provRefMap) {
-    if (entry.dailyWage === null || isNaN(entry.dailyWage)) return '日給：別途ご案内';
+    if (entry.dailyWage === null || entry.dailyWage === undefined || entry.dailyWage === '' || isNaN(entry.dailyWage)) {
+      return '日給：別途ご案内';
+    }
     const fmt = Number(entry.dailyWage).toLocaleString('ja-JP');
     if (entry.isProvisional) {
       const ref = (provRefMap && provRefMap[entry.area]) || Config.RULES.PROVISIONAL_WAGE_REF[entry.area] || 20000;
@@ -63,16 +65,16 @@ const SvcMail = (() => {
   }
 
   function composeMailForDoctor(docInfo, targetEntries, period, cfg, provRefMap, staffName) {
-    const K = Config.SETTING_KEYS;
-    const subjTpl = UtilText.cleanText(cfg[K.MAIL_SUBJECT]) || Config.DEFAULT_MAIL.SUBJECT;
-    const bodyTpl = String(cfg[K.MAIL_BODY] || Config.DEFAULT_MAIL.BODY);
+    const fy = period && period.fiscalYear ? period.fiscalYear : new Date().getFullYear();
+    const termPart = period && period.term ? `（${period.term}）` : '';
+    const subject = `【送信専用】${fy}年度先行応募のご案内について`;
+
     const adopted = targetEntries.filter(e => e.status === '確定').sort((a, b) => (a.ymd < b.ymd ? -1 : (a.ymd > b.ymd ? 1 : a.startHour - b.startHour)));
     const rejected = targetEntries.filter(e => e.status === '見送り').sort((a, b) => (a.ymd < b.ymd ? -1 : (a.ymd > b.ymd ? 1 : a.startHour - b.startHour)));
     const baseLabel = e => (Config.RULES.DUAL_DEPT_BASES.includes(e.base) ? `${e.base}${e.dept === '内科' ? '内科' : ''}` : e.base);
 
-    let adoptedBlock = '';
+    const confirmedLines = [];
     if (adopted.length > 0) {
-      const lines = ['＜ご採用＞'];
       groupWeeklyEntries(adopted, baseLabel).forEach(grp => {
         const first = grp[0];
         const last = grp[grp.length - 1];
@@ -80,35 +82,59 @@ const SvcMail = (() => {
         if (grp.length >= 2 && dow) {
           const startSlash = UtilDate.toSlashYmd(period && period.startYmd ? period.startYmd : first.ymd);
           const endSlash = UtilDate.toSlashYmd(period && period.endYmd ? period.endYmd : last.ymd);
-          lines.push(`${startSlash}～${endSlash}`, `【${baseLabel(first)}】 毎週${dow}曜日：${padHour(first.startHour)}～${padHour(first.endHour)}`, formatEntryWageLine(first, provRefMap), '');
+          confirmedLines.push(`${startSlash}～${endSlash}\n【${baseLabel(first)}】 毎週${dow}曜日：${padHour(first.startHour)}～${padHour(first.endHour)} ／ ${formatEntryWageLine(first, provRefMap)}`);
         } else {
           grp.forEach(e => {
-            lines.push(`${UtilDate.toSlashYmd(e.ymd)}（${e.dowJa}）【${baseLabel(e)}】${padHour(e.startHour)}-${padHour(e.endHour)}`, formatEntryWageLine(e, provRefMap), '');
+            confirmedLines.push(`${UtilDate.toSlashYmd(e.ymd)}（${e.dowJa}） 【${baseLabel(e)}】 ${padHour(e.startHour)}～${padHour(e.endHour)} ／ ${formatEntryWageLine(e, provRefMap)}`);
           });
         }
       });
-      adoptedBlock = lines.join('\n') + '\n';
     }
 
-    let rejectedBlock = '';
+    const lines = [
+      `${docInfo.name} 先生`,
+      '',
+      '平素より格別のご高配を賜り、厚く御礼申し上げます。',
+      'キャップスクリニック ドクターサポート事務局です。',
+      '',
+      `${fy}年度先行応募${termPart}につきまして、確認結果をご案内いたします。`,
+      '',
+      '■ ご勤務確定のシフト',
+      confirmedLines.length > 0 ? confirmedLines.join('\n') : '・今回ご勤務確定となった枠はございません。'
+    ];
+
     if (rejected.length > 0) {
-      const lines = ['＜お見送り＞'];
-      rejected.forEach(e => lines.push(`${UtilDate.toSlashYmd(e.ymd)}（${e.dowJa}）【${baseLabel(e)}】${padHour(e.startHour)}-${padHour(e.endHour)}`));
-      lines.push('');
-      rejectedBlock = lines.join('\n') + '\n';
+      lines.push('', '■ 見送り枠');
+      rejected.forEach(e => {
+        lines.push(`${UtilDate.toSlashYmd(e.ymd)}（${e.dowJa}） 【${baseLabel(e)}】 ${padHour(e.startHour)}～${padHour(e.endHour)}`);
+      });
     }
 
-    const replaceTokens = str => str
-      .replace(/\{年度\}/g, String(period.fiscalYear)).replace(/\{期\}/g, period.term)
-      .replace(/\{開始月\}/g, String(period.startMonth)).replace(/\{終了月\}/g, String(period.endMonth))
-      .replace(/\{氏名\}/g, docInfo.name).replace(/\{担当者名\}/g, staffName)
-      .replace(/\{採用ブロック\}\r?\n?/g, adoptedBlock).replace(/\{見送りブロック\}\r?\n?/g, rejectedBlock);
+    lines.push(
+      '',
+      '※本メールでのご勤務確定のご案内とドクターサイト上のシフト反映は即時連動しておりません。',
+      'ドクターサイトにて順次確定作業を行い、自動送信メールに添付の労働条件通知書発行をもって最終確定となります。',
+      ' 最終確定後は、ドクターサイト「キャンセル申請」よりお願いいたします。',
+      '',
+      '※本メールは送信専用のため、ご質問等はドクターサイト「お問い合わせ」よりご連絡をお願いいたします。',
+      '',
+      '－－－－－－－－－－－－－－－－－－－－－－－－CAPS－■',
+      '医療法人社団ナイズ キャップスクリニック  ドクターサポート事務局',
+      'TEL：050-3187-6647',
+      'Email：doctor-support@caps365.jp',
+      '',
+      '◇CAPS株式会社：https://caps365.jp/',
+      '◇医療社団法人ナイズ：https://www.mnys.jp/?caps365-top-bnr',
+      '住所：東京都港区六本木7-18-18住友不動産六本木通ビル 2F',
+      'TEL：03-6804-5006 FAX：03-6404-5900',
+      '■－CAPS－－－－－－－－－－－－－－－－－－－－－－－■'
+    );
 
     return {
       licenseNo: docInfo.licenseNo, name: docInfo.name, to: docInfo.email,
       adoptedCount: adopted.length, rejectedCount: rejected.length,
       entryIds: targetEntries.map(e => e.entryId), existingDraftId: targetEntries[0].draftId || '',
-      subject: replaceTokens(subjTpl), body: replaceTokens(bodyTpl).replace(/\n{3,}/g, '\n\n')
+      subject, body: lines.join('\n')
     };
   }
 

@@ -1,3 +1,4 @@
+<!-- dlg_admin_js_mail_composer.html -->
 <script>
 const AdminMailComposer = (() => {
   const { data, CC_ADDRESS, esc, getWeeklyGroupEntries, formatWeeklyMailBlock } = AdminCore;
@@ -28,6 +29,14 @@ const AdminMailComposer = (() => {
   function getMailSubject() {
     const baseSubj = AdminCore.getFixedSubject();
     return baseSubj.indexOf('【送信専用】') === 0 ? baseSubj : `【送信専用】${baseSubj}`;
+  }
+
+  function getPeriodLeadTitle() {
+    const fyLabel = (data.period && data.period.fiscalYear)
+      ? `${data.period.fiscalYear}年度`
+      : AdminCore.getFiscalYearLabel().replace(/先行応募.*$/, '');
+    const termPart = (data.period && data.period.term) ? `（${data.period.term}）` : '';
+    return `${fyLabel}先行応募${termPart}`;
   }
 
   function formatWageSuffix(entry) {
@@ -87,19 +96,25 @@ const AdminMailComposer = (() => {
       }
     });
 
+    const periodTitle = getPeriodLeadTitle();
     const leadDesc = (hasSentHistory && !manualUnlock)
-      ? `${AdminCore.getFixedSubject()}につきまして、追加でご応募いただいた枠の審査結果をご案内いたします。`
-      : `${AdminCore.getFixedSubject()}につきまして、審査結果をご案内いたします。`;
+      ? `${periodTitle}につきまして、追加でご応募いただいた枠の確認結果をご案内いたします。`
+      : `${periodTitle}につきまして、確認結果をご案内いたします。`;
+
+    const allConfirmedLines = weeklyLines.concat(spotLines);
+    const confirmedHeading = `■ ${(hasSentHistory && !manualUnlock) ? '今回の' : ''}ご勤務確定のシフト`;
 
     const lines = [
-      `${docItem.name} 先生`, '',
+      `${docItem.name} 先生`,
+      '',
       '平素より格別のご高配を賜り、厚く御礼申し上げます。',
-      'キャップスクリニック事務局です。', '',
-      leadDesc
+      'キャップスクリニック ドクターサポート事務局です。',
+      '',
+      leadDesc,
+      '',
+      confirmedHeading,
+      allConfirmedLines.length > 0 ? allConfirmedLines.join('\n') : '・今回ご勤務確定となった枠はございません。'
     ];
-    if (weeklyLines.length > 0) lines.push('', `■ ${(hasSentHistory && !manualUnlock) ? '今回の' : ''}確定シフト（毎週）`, weeklyLines.join('\n'));
-    if (spotLines.length > 0) lines.push('', `■ ${(hasSentHistory && !manualUnlock) ? '今回の' : ''}確定シフト（スポット）`, spotLines.join('\n'));
-    if (weeklyLines.length === 0 && spotLines.length === 0) lines.push('', `■ ${(hasSentHistory && !manualUnlock) ? '今回の' : ''}確定シフト`, '・今回確定となった枠はございません。');
 
     if (rejectedEntries.length > 0) {
       lines.push('', '■ 見送り枠');
@@ -108,6 +123,7 @@ const AdminMailComposer = (() => {
         lines.push(`${ymdSlash}（${re.dowJa || ''}） 【${re.base}】 ${String(Number(re.startHour || 0)).padStart(2, '0')}:00～${String(Number(re.endHour || 0)).padStart(2, '0')}:00`);
       });
     }
+
     if (pastSentEntries.length > 0) {
       lines.push('', '----------------------------------------', '■ 過去の応募（メール送信済・ご参考）');
       pastSentEntries.forEach(pe => {
@@ -115,19 +131,40 @@ const AdminMailComposer = (() => {
         lines.push(`${ymdSlash}（${pe.dowJa || ''}） 【${pe.base}】 ${String(Number(pe.startHour || 0)).padStart(2, '0')}:00～${String(Number(pe.endHour || 0)).padStart(2, '0')}:00（${pe.status}）`);
       });
     }
-    lines.push('',
-      '※本メールでの確定案内とドクターサイト上のシフト反映は即時連動しておりません。',
-      ' ドクターサイトにて順次確定作業を行い、反映後に自動メールが配信されます。',
-      '※確定後のキャンセル申請はマイページよりご連絡いただけます。',
-      ' 確定シフト作成後は、ドクターサイト「キャンセル申請」よりお願いいたします。',
-      '※本メールは送信専用のため、ご質問等はドクターサイト「お問い合わせ」よりご連絡をお願いいたします。', '',
+
+    lines.push(
+      '',
+      '※本メールでのご勤務確定のご案内とドクターサイト上のシフト反映は即時連動しておりません。',
+      'ドクターサイトにて順次確定作業を行い、自動送信メールに添付の労働条件通知書発行をもって最終確定となります。',
+      ' 最終確定後は、ドクターサイト「キャンセル申請」よりお願いいたします。',
+      '',
+      '※本メールは送信専用のため、ご質問等はドクターサイト「お問い合わせ」よりご連絡をお願いいたします。',
+      '',
       '－－－－－－－－－－－－－－－－－－－－－－－－CAPS－■',
-      '医療法人社団ナイズ キャップスクリニック  ドクターサポート事務局', 'TEL：050-3187-6647', 'Email：doctor-support@caps365.jp', '',
-      '◇CAPS株式会社：https://caps365.jp/', '◇医療社団法人ナイズ：https://www.mnys.jp/?caps365-top-bnr',
-      '住所：東京都港区六本木7-18-18住友不動産六本木通ビル 2F', 'TEL：03-6804-5006 FAX：03-6404-5900',
+      '医療法人社団ナイズ キャップスクリニック  ドクターサポート事務局',
+      'TEL：050-3187-6647',
+      'Email：doctor-support@caps365.jp',
+      '',
+      '◇CAPS株式会社：https://caps365.jp/',
+      '◇医療社団法人ナイズ：https://www.mnys.jp/?caps365-top-bnr',
+      '住所：東京都港区六本木7-18-18住友不動産六本木通ビル 2F',
+      'TEL：03-6804-5006 FAX：03-6404-5900',
       '■－CAPS－－－－－－－－－－－－－－－－－－－－－－－■'
     );
     return lines.join('\n');
+  }
+
+  function isLegacyCachedBody(txt) {
+    if (typeof txt !== 'string') return false;
+    return txt.indexOf('審査結果をご案内いたします') !== -1 || txt.indexOf('キャップスクリニック事務局です。') !== -1;
+  }
+
+  function resetCurrentDoctorBody() {
+    const doctors = AdminMailStats.getDoctorsList();
+    const curDoc = doctors[data.activeMailIdx];
+    if (!curDoc) return;
+    delete data.mailEdits[String(curDoc.licenseNo)];
+    renderMail();
   }
 
   function onMailStaffChanged(newStaff) {
@@ -192,10 +229,14 @@ const AdminMailComposer = (() => {
     renderRecipientTabs(doctors);
     const curDoc = doctors[data.activeMailIdx];
     if (curDoc) {
+      const licKey = String(curDoc.licenseNo);
+      if (isLegacyCachedBody(data.mailEdits[licKey])) {
+        delete data.mailEdits[licKey];
+      }
       document.getElementById('mailToInput').value = curDoc.email || '';
       document.getElementById('mailCcInput').value = CC_ADDRESS;
       document.getElementById('mailSubjectInput').value = getMailSubject();
-      const edited = data.mailEdits[String(curDoc.licenseNo)];
+      const edited = data.mailEdits[licKey];
       document.getElementById('mailBodyInput').value = edited !== undefined ? edited : buildDefaultMailBody(curDoc);
     }
   }
@@ -231,7 +272,7 @@ const AdminMailComposer = (() => {
   }
 
   return {
-    isManuallyUnlocked, unlockDoctor,
+    isManuallyUnlocked, unlockDoctor, resetCurrentDoctorBody,
     getMailSubject, buildDefaultMailBody, onMailStaffChanged,
     renderMail, selectMailDoctor, toggleMailSelect, toggleSelectAllMail, cacheEdit
   };

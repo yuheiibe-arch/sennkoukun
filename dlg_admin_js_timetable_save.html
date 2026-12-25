@@ -1,9 +1,33 @@
+<!-- dlg_admin_js_timetable_save.html -->
 <script>
 const AdminTimetableSave = (() => {
   const { data, getWeeklyGroupEntries, setLoading, showNotice, runServer, load } = AdminCore;
   const pendingServerUpdates = {};
   let flushTimer = null;
   let flushingNow = false;
+
+  function sleepMs(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  function syncCachedTimetableStatus(entryObj, newStatus) {
+    if (!entryObj || !entryObj.ymd || typeof AdminTimetable === 'undefined') return;
+    const list = AdminTimetable.timetableCacheByYmd[entryObj.ymd];
+    if (!Array.isArray(list)) return;
+    list.forEach(baseRow => {
+      (baseRow.applications || []).forEach(app => {
+        if (String(app.entryId) === String(entryObj.entryId)) {
+          app.status = newStatus;
+        }
+      });
+    });
+  }
+
+  function flashButtonFeedback(btnEl, doneText) {
+    if (!btnEl) return;
+    btnEl.classList.add('btn-just-committed');
+    btnEl.textContent = doneText;
+  }
 
   function enqueueServerSave(updatesArr) {
     (updatesArr || []).forEach(u => {
@@ -41,68 +65,159 @@ const AdminTimetableSave = (() => {
     }
   }
 
-  async function decideSingleEntry(entryId, newStatus) {
+  /** 確定された枠に重なる他医師の競合枠を自動で「見送り」にし、更新バッチと対象医師名を返す */
+  function applyAutoRejectForWinners(winningEntries, swapConfirmed, updatesOut) {
+    if (typeof AdminCoreConflict === 'undefined') return { count: 0, names: [] };
+    const { targets, doctorNames } = AdminCoreConflict.collectAutoRejectTargets(winningEntries, swapConfirmed);
+    targets.forEach(peer => {
+      peer.status = '見送り';
+      if (peer.mailStatus !== '送信済') peer.mailStatus = '未送信';
+      if (data.selectedStaff && !peer.staffName) peer.staffName = data.selectedStaff;
+      syncCachedTimetableStatus(peer, '見送り');
+      updatesOut.push({ entryId: peer.entryId, status: '見送り', staffName: data.selectedStaff || peer.staffName || '' });
+    });
+    return { count: targets.length, names: doctorNames };
+  }
+
+  async function decideSingleEntry(entryId, newStatus, btnElOpt, swapConfirmedOpt) {
     if (!entryId || !newStatus) return;
     const currentEntry = (data.entries || []).find(e => String(e.entryId) === String(entryId));
     const docName = currentEntry ? currentEntry.name : '';
-    const wasInPopup = typeof AdminTimetablePopup !== 'undefined' && AdminTimetablePopup.isActiveEntry(entryId);
-    const nextId = wasInPopup
-      ? AdminTimetablePopup.findNextPendingEntryId(entryId, currentEntry ? currentEntry.ymd : '')
-      : '';
+    const popupModal = document.getElementById('shiftPopupModal');
+    const popupOpen = Boolean(popupModal && popupModal.classList.contains('open'));
+    const wasActiveEntry = typeof AdminTimetablePopup !== 'undefined' && AdminTimetablePopup.isActiveEntry(entryId);
+
+    const updates = [{ entryId, status: newStatus, staffName: data.selectedStaff || '' }];
+    let autoRej = { count: 0, names: [] };
 
     if (currentEntry) {
       currentEntry.status = newStatus;
       if (data.selectedStaff) currentEntry.staffName = data.selectedStaff;
+      syncCachedTimetableStatus(currentEntry, newStatus);
+      if (newStatus === '確定') {
+        autoRej = applyAutoRejectForWinners([currentEntry], Boolean(swapConfirmedOpt), updates);
+      }
     }
+
+    if (typeof AdminCoreConflict !== 'undefined') {
+      AdminCoreConflict.recalculateOverlapsInMemory();
+    }
+
+    if (btnElOpt) {
+      const fbText = newStatus === '確定'
+        ? (autoRej.count > 0 ? `✓ 確定（競合${autoRej.count}件を見送り）` : '✓ 確定しました！')
+        : `${newStatus}にしました`;
+      flashButtonFeedback(btnElOpt, fbText);
+    }
+
+    enqueueServerSave(updates);
 
     AdminCore.updateEntryKpis();
     AdminCore.syncTopButtonsAndBadges();
     AdminTimetable.render();
-    showNotice(`${currentEntry ? currentEntry.ymd + ' ' + currentEntry.base : entryId} を「${newStatus}」にしました。`);
-    if (typeof AdminMailActions !== 'undefined') AdminMailActions.notifyDoctorReviewedIfComplete(docName);
 
-    if (wasInPopup) {
-      if (nextId) await AdminTimetablePopup.openShiftPopup(nextId);
-      else AdminTimetablePopup.closeShiftPopup();
+    const baseMsg = `${currentEntry ? `${currentEntry.name} 先生の ${currentEntry.ymd}【${currentEntry.base}】` : entryId} を「${newStatus}」にしました。`;
+    const rejMsg = autoRej.count > 0
+      ? `（競合していた ${autoRej.names.map(n => `${n}先生`).join('・')} の ${autoRej.count}件 を自動で「見送り」にしました）`
+      : '';
+    showNotice(`✅ ${baseMsg}${rejMsg}`);
+
+    if (typeof AdminMailActions !== 'undefined') {
+      autoRej.names.forEach(n => AdminMailActions.notifyDoctorReviewedIfComplete(n));
+      AdminMailActions.notifyDoctorReviewedIfComplete(docName);
     }
 
-    enqueueServerSave([{ entryId, status: newStatus, staffName: data.selectedStaff || '' }]);
+    if (popupOpen && typeof AdminTimetablePopup !== 'undefined') {
+      AdminTimetablePopup.refreshCurrentPopupBoardSync();
+      if (wasActiveEntry) {
+        const nextId = AdminTimetablePopup.findNextPendingEntryId(entryId, currentEntry ? currentEntry.ymd : '');
+        await sleepMs(450);
+        if (!AdminTimetablePopup.isActiveEntry(entryId)) return;
+        if (nextId) await AdminTimetablePopup.openShiftPopup(nextId);
+        else AdminTimetablePopup.closeShiftPopup();
+      }
+    }
   }
 
-  async function decideWeeklyGroup(entryId, newStatus) {
+  async function decideWeeklyGroup(entryId, newStatus, btnElOpt) {
     const baseEntry = (data.entries || []).find(e => String(e.entryId) === String(entryId));
     if (!baseEntry) return;
     const group = getWeeklyGroupEntries(baseEntry);
-    const targets = group.length > 0 ? group : [baseEntry];
-    const wasInPopup = typeof AdminTimetablePopup !== 'undefined' && AdminTimetablePopup.isActiveEntry(entryId);
-    const nextId = wasInPopup
-      ? AdminTimetablePopup.findNextPendingEntryId(entryId, baseEntry.ymd || '')
+    const rawTargets = group.length > 0 ? group : [baseEntry];
+
+    // すでに一部の日が見送り/確定に分かれている状態で「確定」を押した場合は、他医師が確定済の日を壊さないよう未処理日（全件処理済からの変更時は全件）を対象にする
+    const pendingInGroup = rawTargets.filter(g => g.status === '未処理');
+    const targets = (newStatus === '確定' && pendingInGroup.length > 0 && pendingInGroup.length < rawTargets.length)
+      ? pendingInGroup
+      : rawTargets;
+
+    const targetIdSet = new Set(rawTargets.map(t => String(t.entryId)));
+    const popupModal = document.getElementById('shiftPopupModal');
+    const popupOpen = Boolean(popupModal && popupModal.classList.contains('open'));
+    const activeId = (typeof AdminTimetablePopup !== 'undefined' && AdminTimetablePopup.getActiveEntryId)
+      ? AdminTimetablePopup.getActiveEntryId()
       : '';
+    const wasGroupInPopup = popupOpen && targetIdSet.has(String(activeId));
 
     const updates = [];
     targets.forEach(item => {
       item.status = newStatus;
       if (data.selectedStaff) item.staffName = data.selectedStaff;
+      syncCachedTimetableStatus(item, newStatus);
       updates.push({ entryId: item.entryId, status: newStatus, staffName: data.selectedStaff || '' });
     });
+
+    let autoRej = { count: 0, names: [] };
+    if (newStatus === '確定') {
+      autoRej = applyAutoRejectForWinners(targets, false, updates);
+    }
+
+    if (typeof AdminCoreConflict !== 'undefined') {
+      AdminCoreConflict.recalculateOverlapsInMemory();
+    }
+
+    if (btnElOpt) {
+      flashButtonFeedback(
+        btnElOpt,
+        newStatus === '確定'
+          ? `✓ ${targets.length}件を一括確定しました！`
+          : `${targets.length}件を${newStatus}に変更`
+      );
+    }
+
+    enqueueServerSave(updates);
 
     AdminCore.updateEntryKpis();
     AdminCore.syncTopButtonsAndBadges();
     AdminTimetable.render();
-    showNotice(`${baseEntry.base} の毎週枠（${targets.length}件）を一気に「${newStatus}」にしました。`);
-    if (typeof AdminMailActions !== 'undefined') AdminMailActions.notifyDoctorReviewedIfComplete(baseEntry.name);
 
-    if (wasInPopup) {
+    const rejMsg = autoRej.count > 0
+      ? `（競合していた ${autoRej.names.map(n => `${n}先生`).join('・')} の ${autoRej.count}件 を自動で「見送り」にしました）`
+      : '';
+    showNotice(`✅ ${baseEntry.name} 先生の【${baseEntry.base}】毎週枠（${targets.length}件）を「${newStatus}」にしました。${rejMsg}`);
+
+    if (typeof AdminMailActions !== 'undefined') {
+      autoRej.names.forEach(n => AdminMailActions.notifyDoctorReviewedIfComplete(n));
+      AdminMailActions.notifyDoctorReviewedIfComplete(baseEntry.name);
+    }
+
+    if (wasGroupInPopup && typeof AdminTimetablePopup !== 'undefined') {
+      AdminTimetablePopup.refreshCurrentPopupBoardSync();
+      const popBtn = document.getElementById('popWeeklyConfirmBtn');
+      if (popBtn) flashButtonFeedback(popBtn, `✓ ${targets.length}件を確定しました！`);
+
+      const nextId = AdminTimetablePopup.findNextPendingEntryId(activeId, baseEntry.ymd || '', targetIdSet);
+      await sleepMs(680);
+      if (AdminTimetablePopup.getActiveEntryId() !== activeId) return;
       if (nextId) await AdminTimetablePopup.openShiftPopup(nextId);
       else AdminTimetablePopup.closeShiftPopup();
     }
-    enqueueServerSave(updates);
   }
 
   async function applyBulkStatus(newStatus) {
     const ids = AdminTimetable.getCheckedEntryIds();
     if (ids.length === 0) {
-      showNotice('一括処理したい応募にチェックを入れてください。');
+      showNotice('一括処理したいスポット応募にチェックを入れてください（毎週枠は各行の「一括確定」ボタンから操作できます）。');
       return;
     }
     setLoading(true, `${ids.length} 件を「${newStatus}」に更新しています...`);
@@ -111,7 +226,8 @@ const AdminTimetableSave = (() => {
       const res = await runServer('admin_batchUpdateStatuses', [updates, false], true);
       Object.keys(AdminTimetable.timetableCacheByYmd).forEach(k => delete AdminTimetable.timetableCacheByYmd[k]);
       AdminTimetable.clearCheckedEntries();
-      showNotice(`${res.changedCount} 件を「${newStatus}」に更新しました。`);
+      const autoNote = res.autoRejectedCount > 0 ? `（競合 ${res.autoRejectedCount} 件を自動見送り）` : '';
+      showNotice(`✅ ${res.changedCount} 件を更新しました${autoNote}。`);
       await load(data.selectedYmd, false);
     } finally {
       setLoading(false);

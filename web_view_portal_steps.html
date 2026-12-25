@@ -1,3 +1,4 @@
+<!-- web_view_portal_steps.html -->
 <section id="step-mypage" class="step-panel" style="display:none;">
   <div class="card-panel">
     <div class="panel-head-flex">
@@ -137,9 +138,9 @@
           <div class="filter-label-col">時間帯・条件</div>
           <div class="filter-body-col">
             <div class="chip-group">
-              <label class="chip-check"><input type="checkbox" value="am" onchange="SearchFilter.onFilterChange()"> 午前（9-13）</label>
-              <label class="chip-check"><input type="checkbox" value="pm" onchange="SearchFilter.onFilterChange()"> 午後（15-18）</label>
-              <label class="chip-check"><input type="checkbox" value="night" onchange="SearchFilter.onFilterChange()"> 夜間（18-21 / 北葛西17-20・18-20）</label>
+              <label class="chip-check"><input type="checkbox" value="am" onchange="SearchFilter.onFilterChange()"><span>午前（9-13）</span></label>
+              <label class="chip-check"><input type="checkbox" value="pm" onchange="SearchFilter.onFilterChange()"><span>午後（15-18）</span></label>
+              <label class="chip-check"><input type="checkbox" value="night" onchange="SearchFilter.onFilterChange()"><span id="nightBandLabelText">夜間（18-21）</span></label>
             </div>
             <div class="toggle-group">
               <label class="switch-label"><input id="toggleNewOpen" type="checkbox" onchange="SearchFilter.onFilterChange()"><span>新規開院のみ</span></label>

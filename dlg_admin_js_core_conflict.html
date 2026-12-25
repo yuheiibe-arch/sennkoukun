@@ -1,0 +1,241 @@
+<!-- dlg_admin_js_core_conflict.html -->
+<script>
+const AdminCoreConflict = (() => {
+  function expandNetHours(startHour, endHour) {
+    const out = [];
+    const s = Number(startHour || 0);
+    const e = Number(endHour || 0);
+    for (let h = s; h < e; h++) {
+      if (h >= 13 && h < 15) continue;
+      out.push(h);
+    }
+    return out;
+  }
+
+  function hasHourOverlap(sA, eA, sB, eB) {
+    const setA = new Set(expandNetHours(sA, eA));
+    return expandNetHours(sB, eB).some(h => setA.has(h));
+  }
+
+  function getDocKey(entry) {
+    return String((entry && (entry.licenseNo || entry.name)) || '').trim();
+  }
+
+  function isSameBase(a, b) {
+    if (!a || !b) return false;
+    if (a.baseKey && b.baseKey) return String(a.baseKey) === String(b.baseKey);
+    const sameName = String(a.base || '').trim() === String(b.base || '').trim();
+    const sameDept = !a.dept || !b.dept || String(a.dept).trim() === String(b.dept).trim();
+    return sameName && sameDept;
+  }
+
+  function getWeeklyCount(entry) {
+    if (!entry || typeof AdminCore === 'undefined') return 0;
+    return AdminCore.getWeeklyGroupEntries(entry).length;
+  }
+
+  function isWeeklyEntry(entry) {
+    return getWeeklyCount(entry) >= 2;
+  }
+
+  /** 指定応募と同じ拠点・同日・時間帯重複する他医師の応募一覧を返す */
+  function getOverlappingPeers(targetEntry) {
+    if (!targetEntry || typeof AdminCore === 'undefined') return [];
+    const myDoc = getDocKey(targetEntry);
+    return (AdminCore.data.entries || []).filter(other => {
+      if (!other || other.status === '取り下げ') return false;
+      if (String(other.entryId) === String(targetEntry.entryId)) return false;
+      if (getDocKey(other) === myDoc) return false;
+      if (other.ymd !== targetEntry.ymd || !isSameBase(other, targetEntry)) return false;
+      return hasHourOverlap(targetEntry.startHour, targetEntry.endHour, other.startHour, other.endHour);
+    });
+  }
+
+  /** 単一枠の競合状況・毎週優先度・相手医師情報を解析する */
+  function analyzeEntryConflict(entry) {
+    const weeklyCnt = getWeeklyCount(entry);
+    const isWeekly = weeklyCnt >= 2;
+    const allPeers = getOverlappingPeers(entry);
+    const activePeers = allPeers.filter(p => p.status === '未処理' || p.status === '確定');
+    const pendingPeers = activePeers.filter(p => p.status === '未処理');
+    const confirmedPeers = activePeers.filter(p => p.status === '確定');
+    const rejectedPeers = allPeers.filter(p => p.status === '見送り');
+
+    const peerHasWeekly = activePeers.some(p => isWeeklyEntry(p));
+    const hasUnresolvedConflict = entry.status !== '見送り' && (
+      pendingPeers.length > 0 || (entry.status === '未処理' && confirmedPeers.length > 0)
+    );
+
+    return {
+      isWeekly,
+      weeklyCount: weeklyCnt,
+      allPeers,
+      activePeers,
+      pendingPeers,
+      confirmedPeers,
+      rejectedPeers,
+      peerHasWeekly,
+      hasUnresolvedConflict
+    };
+  }
+
+  /** スポット一覧行に表示する競合＆毎週優先バッジHTMLを生成する */
+  function buildSpotConflictBadgesHtml(entry) {
+    const esc = AdminCore.esc;
+    const info = analyzeEntryConflict(entry);
+
+    if (entry.status === '見送り') {
+      if (info.confirmedPeers.length > 0) {
+        const winNames = Array.from(new Set(info.confirmedPeers.map(p => `${p.name}先生${isWeeklyEntry(p) ? '[毎週]' : ''}`))).join('・');
+        return ` <span class="auto-rej-tag">競合見送り（確定：${esc(winNames)}）</span>`;
+      }
+      return '';
+    }
+
+    if (entry.status === '確定') {
+      if (info.pendingPeers.length > 0) {
+        const pNames = Array.from(new Set(info.pendingPeers.map(p => `${p.name}先生`))).join('・');
+        return ` <span class="conflict-tag">未処理の競合残：${esc(pNames)}</span>`;
+      }
+      if (info.rejectedPeers.length > 0) {
+        return ' <span class="auto-rej-tag" style="background:#D1FAE5;color:#065F46;border-color:#6EE7B7;">競合解消済</span>';
+      }
+      return '';
+    }
+
+    // 未処理で競合中
+    if (info.activePeers.length === 0) return '';
+
+    const weeklyPeers = info.activePeers.filter(p => isWeeklyEntry(p));
+    if (weeklyPeers.length > 0) {
+      const wNames = Array.from(new Set(weeklyPeers.map(p => `${p.name}先生`))).join('・');
+      return ` <span class="prio-yield-tag" title="基本ルールでは毎週応募が優先されます">⚠️ 競合：${esc(wNames)}に［★毎週優先］あり</span>`;
+    }
+
+    const spotNames = Array.from(new Set(info.activePeers.map(p => `${p.name}先生${p.status === '確定' ? '[確定済]' : '[スポット]'}`))).join('・');
+    return ` <span class="conflict-tag">⚠️ 競合：${esc(spotNames)}</span>`;
+  }
+
+  /** 毎週応募枠テーブルの1グループ分の競合サマリーと優先バッジを生成する */
+  function summarizeWeeklyGroupConflicts(grp) {
+    const esc = AdminCore.esc;
+    let unresolvedDays = 0;
+    let pendingAutoRejectPeers = 0;
+    const peerLabelSet = new Set();
+
+    (grp || []).forEach(e => {
+      if (e.status === '見送り') return;
+      const info = analyzeEntryConflict(e);
+      if (info.hasUnresolvedConflict) {
+        unresolvedDays++;
+        info.pendingPeers.forEach(p => {
+          pendingAutoRejectPeers++;
+          peerLabelSet.add(`${p.name}先生${isWeeklyEntry(p) ? '[毎週]' : '[スポット]'}`);
+        });
+        info.confirmedPeers.forEach(p => {
+          peerLabelSet.add(`${p.name}先生[確定済]`);
+        });
+      }
+    });
+
+    if (unresolvedDays === 0) {
+      return { hasConflict: false, unresolvedDays: 0, pendingAutoRejectPeers: 0, html: '' };
+    }
+
+    const peerText = Array.from(peerLabelSet).slice(0, 2).join('・') + (peerLabelSet.size > 2 ? ' 他' : '');
+    const html =
+      ` <span class="prio-weekly-tag">★ 毎週優先</span>` +
+      ` <span class="conflict-tag">⚠️ 競合${unresolvedDays}日（対：${esc(peerText)}）</span>`;
+
+    return {
+      hasConflict: true,
+      unresolvedDays,
+      pendingAutoRejectPeers,
+      html
+    };
+  }
+
+  /** ポップアップ内の同日応募リストを「★毎週優先 → 単発スポット → 確定済優先 → 送信順」に並べる */
+  function sortSameSlotAppsByPriority(apps) {
+    return (apps || []).slice().sort((a, b) => {
+      const wA = isWeeklyEntry(a) ? 1 : 0;
+      const wB = isWeeklyEntry(b) ? 1 : 0;
+      if (wA !== wB) return wB - wA;
+      const stRank = { '確定': 0, '未処理': 1, '見送り': 2 };
+      const rA = stRank[a.status] !== undefined ? stRank[a.status] : 9;
+      const rB = stRank[b.status] !== undefined ? stRank[b.status] : 9;
+      if (rA !== rB) return rA - rB;
+      if (a.startHour !== b.startHour) return Number(a.startHour) - Number(b.startHour);
+      return String(a.submittedAt || '').localeCompare(String(b.submittedAt || ''));
+    });
+  }
+
+  /**
+   * 確定（採用）にする枠配列を受け取り、同時に自動で「見送り」へ切り替えるべき他医師の競合枠を抽出する
+   * ・swapConfirmed=true の場合は、メール未送信の既存「確定」競合枠も入れ替え見送り対象に含める
+   */
+  function collectAutoRejectTargets(winningEntries, swapConfirmedOpt) {
+    const swapConfirmed = Boolean(swapConfirmedOpt);
+    const winList = Array.isArray(winningEntries) ? winningEntries : [winningEntries];
+    const winIdSet = new Set(winList.filter(Boolean).map(w => String(w.entryId)));
+    const rejectMap = new Map();
+
+    winList.forEach(win => {
+      if (!win) return;
+      getOverlappingPeers(win).forEach(peer => {
+        if (winIdSet.has(String(peer.entryId))) return;
+        if (peer.status === '未処理') {
+          rejectMap.set(String(peer.entryId), peer);
+        } else if (swapConfirmed && peer.status === '確定' && peer.mailStatus !== '送信済') {
+          rejectMap.set(String(peer.entryId), peer);
+        }
+      });
+    });
+
+    const targets = Array.from(rejectMap.values());
+    const doctorNames = Array.from(new Set(targets.map(t => String(t.name || '').trim()).filter(Boolean)));
+    return { targets, doctorNames };
+  }
+
+  /** メモリ上の全entriesについて hasOverlap（未処理・確定間の時間帯重複）を即時再計算しKPIに反映する */
+  function recalculateOverlapsInMemory() {
+    if (typeof AdminCore === 'undefined' || !Array.isArray(AdminCore.data.entries)) return;
+    const entries = AdminCore.data.entries;
+    const activeStatuses = ['未処理', '確定'];
+    const byDayBase = {};
+
+    entries.forEach(e => {
+      if (!e) return;
+      const k = `${e.ymd}__${e.baseKey || e.base}`;
+      if (!byDayBase[k]) byDayBase[k] = [];
+      byDayBase[k].push(e);
+    });
+
+    entries.forEach(e => {
+      if (!e || !activeStatuses.includes(e.status)) {
+        if (e) e.hasOverlap = false;
+        return;
+      }
+      const peers = byDayBase[`${e.ymd}__${e.baseKey || e.base}`] || [];
+      e.hasOverlap = peers.some(other => {
+        if (other === e || String(other.entryId) === String(e.entryId)) return false;
+        if (!activeStatuses.includes(other.status)) return false;
+        return hasHourOverlap(e.startHour, e.endHour, other.startHour, other.endHour);
+      });
+    });
+  }
+
+  return {
+    hasHourOverlap,
+    isWeeklyEntry,
+    getWeeklyCount,
+    getOverlappingPeers,
+    analyzeEntryConflict,
+    buildSpotConflictBadgesHtml,
+    summarizeWeeklyGroupConflicts,
+    sortSameSlotAppsByPriority,
+    collectAutoRejectTargets,
+    recalculateOverlapsInMemory
+  };
+})();
+</script>

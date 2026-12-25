@@ -65,15 +65,23 @@ const SvcEntryRules = (() => {
     (myActiveEntries || []).forEach(e => { if (e.ymd) workingYmdSet.add(e.ymd); });
 
     const monthTotalMap = {};
+    const contractHoursByMonth = {};
+    const existingSpotHoursByMonth = {};
+    const cartHoursByMonth = {};
+
     if (isPartTime && profile && profile.contractHoursByMonth) {
       Object.keys(profile.contractHoursByMonth).forEach(ym => {
-        monthTotalMap[ym] = Number(profile.contractHoursByMonth[ym] || 0);
+        const cHrs = Number(profile.contractHoursByMonth[ym] || 0);
+        contractHoursByMonth[ym] = cHrs;
+        monthTotalMap[ym] = cHrs;
       });
     }
     (myActiveEntries || []).forEach(e => {
       const ym = e.ym || String(e.ymd || '').slice(0, 7);
       if (!ym) return;
-      monthTotalMap[ym] = (monthTotalMap[ym] || 0) + Number(e.hours || 0);
+      const h = Number(e.hours || 0);
+      existingSpotHoursByMonth[ym] = (existingSpotHoursByMonth[ym] || 0) + h;
+      monthTotalMap[ym] = (monthTotalMap[ym] || 0) + h;
     });
 
     const candidateItems = [];
@@ -126,7 +134,9 @@ const SvcEntryRules = (() => {
       }
 
       const ym = card.ym || String(card.ymd || '').slice(0, 7);
-      monthTotalMap[ym] = (monthTotalMap[ym] || 0) + Number(matchedOpt.hours || 0);
+      const optHours = Number(matchedOpt.hours || 0);
+      cartHoursByMonth[ym] = (cartHoursByMonth[ym] || 0) + optHours;
+      monthTotalMap[ym] = (monthTotalMap[ym] || 0) + optHours;
 
       candidateItems.push({ card, opt: matchedOpt });
       workingYmdSet.add(card.ymd);
@@ -150,7 +160,12 @@ const SvcEntryRules = (() => {
         mergedMonths,
         monthTotalMap,
         overtimeConsented,
-        selectedExceptionMonths
+        selectedExceptionMonths,
+        {
+          cartHoursByMonth,
+          existingSpotHoursByMonth,
+          contractHoursByMonth
+        }
       );
       exceptionMonths = exRes.exceptionMonths;
       releasedMonths = exRes.releasedMonths || [];
@@ -177,8 +192,8 @@ const SvcEntryRules = (() => {
   function resolveMonthSpotLimit(ym, profile, defaultLimitOpt) {
     return SvcEntryRulesOvertime.resolveMonthSpotLimit(ym, profile, defaultLimitOpt);
   }
-  function evaluateExceptionMonthRules(periodMonths, monthTotalsMap, overtimeConsented, selectedMonthsOpt) {
-    return SvcEntryRulesOvertime.evaluateExceptionMonthRules(periodMonths, monthTotalsMap, overtimeConsented, selectedMonthsOpt);
+  function evaluateExceptionMonthRules(periodMonths, monthTotalsMap, overtimeConsented, selectedMonthsOpt, contextOpt) {
+    return SvcEntryRulesOvertime.evaluateExceptionMonthRules(periodMonths, monthTotalsMap, overtimeConsented, selectedMonthsOpt, contextOpt);
   }
   function buildMyPageData(doctor, ssOpt, workdayProfileOpt) {
     return SvcEntryRulesMyPage.buildMyPageData(doctor, ssOpt, workdayProfileOpt);

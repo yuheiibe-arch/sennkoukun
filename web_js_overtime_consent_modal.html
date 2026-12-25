@@ -195,7 +195,7 @@ const OvertimeConsentModal = (() => {
     if (draftSelectedMonths.includes(ym)) {
       draftSelectedMonths = draftSelectedMonths.filter(x => x !== ym);
     } else {
-      const chk = OvertimePolicy.canSelectMonthForRelease(ym, draftSelectedMonths);
+      const chk = OvertimePolicy.canSelectMonthForRelease(ym, draftSelectedMonths, cachedProjRows);
       if (!chk.ok) return;
       draftSelectedMonths = OvertimePolicy.sanitizeSelectedMonths(draftSelectedMonths.concat([ym]));
     }
@@ -213,25 +213,32 @@ const OvertimeConsentModal = (() => {
 
     grid.innerHTML = cachedProjRows.map(r => {
       const isSelected = draftSelectedMonths.includes(r.ym);
+      const maxSpotIfReleased = OvertimePolicy.calcMaxAllowedSpotForLt86(r.contractHours);
+      const isContractFull = !isSelected && maxSpotIfReleased <= 0;
       const adjacentYm = !isSelected
         ? draftSelectedMonths.find(sel => OvertimePolicy.areMonthsAdjacent(sel, r.ym))
         : '';
-      const isMaxReached = !isSelected && !adjacentYm && draftSelectedMonths.length >= OvertimePolicy.MAX_EXCEPTION_MONTHS;
-      const isLocked = Boolean(adjacentYm || isMaxReached);
+      const adjCommitted = !isSelected && !adjacentYm
+        ? cachedProjRows.find(other => other.ym !== r.ym && OvertimePolicy.areMonthsAdjacent(other.ym, r.ym) && other.hasCommittedSpotOver80)
+        : null;
+      const isMaxReached = !isSelected && !adjacentYm && !adjCommitted && !isContractFull && draftSelectedMonths.length >= OvertimePolicy.MAX_EXCEPTION_MONTHS;
+      const isLocked = Boolean(adjacentYm || adjCommitted || isMaxReached || isContractFull);
 
       let tagHtml = '<span class="ot-m-tag" style="background:#F1F5F9;color:#475569;">選択可</span>';
       if (isSelected) {
         tagHtml = '<span class="ot-m-tag">✓ 86h未満</span>';
-      } else if (adjacentYm) {
+      } else if (isContractFull) {
+        tagHtml = '<span class="ot-m-tag">契約85h超</span>';
+      } else if (adjacentYm || adjCommitted) {
         tagHtml = '<span class="ot-m-tag">🔒 前後80h</span>';
       } else if (isMaxReached) {
         tagHtml = '<span class="ot-m-tag">2か月到達</span>';
       }
 
       const spotCapAfter = isSelected
-        ? OvertimePolicy.calcMaxAllowedSpotForLt86(r.contractHours)
+        ? maxSpotIfReleased
         : Math.max(0, OvertimePolicy.BASE_LIMIT - Number(r.contractHours || 0));
-      const overAfter = isSelected ? (r.total >= OvertimePolicy.EXCEPTION_LESS_THAN) : (r.total > OvertimePolicy.BASE_LIMIT);
+      const overAfter = r.cartHours > 0 && (isSelected ? (r.total >= OvertimePolicy.EXCEPTION_LESS_THAN) : (r.total > OvertimePolicy.BASE_LIMIT));
       const statColor = overAfter ? 'color:#B45309;' : '';
 
       return `<button type="button" class="ot-m-btn ${isSelected ? 'is-selected' : ''} ${isLocked ? 'is-locked' : ''}"
@@ -272,8 +279,8 @@ const OvertimeConsentModal = (() => {
 
     draftSelectedMonths = cur.selectedMonths.slice();
     if (draftSelectedMonths.length === 0 && preferredYm && !openQaDefault) {
-      const targetRow = cachedProjRows.find(r => r.ym === preferredYm && r.isOver80);
-      if (targetRow) {
+      const targetRow = cachedProjRows.find(r => r.ym === preferredYm && r.cartHours > 0 && r.isOver80);
+      if (targetRow && OvertimePolicy.calcMaxAllowedSpotForLt86(targetRow.contractHours) > 0) {
         draftSelectedMonths = [preferredYm];
       }
     }

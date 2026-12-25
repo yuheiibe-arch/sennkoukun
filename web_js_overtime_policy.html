@@ -1,16 +1,25 @@
+<!-- web_js_overtime_policy.html -->
 <script>
 const OvertimePolicy = (() => {
   const BASE_LIMIT = 80;
   const EXCEPTION_LESS_THAN = 86; // 「86時間未満」
   const EXCEPTION_MAX_HOURS = 85; // 整数時間換算での実質上限（total < 86）
   const MAX_EXCEPTION_MONTHS = 2;
-  const CONSENT_STORAGE_KEY = 'CAPS_OVERTIME_LT86_CONSENT_V5';
+  const CONSENT_STORAGE_PREFIX = 'CAPS_OVERTIME_LT86_CONSENT_V6__';
 
   function isEligibleDoctor() {
     const doc = (typeof App !== 'undefined' && App.state && App.state.doctor) || {};
     const prof = (typeof App !== 'undefined' && App.state && App.state.doctorWorkdayProfile) || {};
     if (doc.isFullTime || prof.isFullTime || prof.isActiveFullTime) return false;
     return true;
+  }
+
+  function getStorageKey() {
+    const lic = (typeof App !== 'undefined' && App.state && App.state.doctor && App.state.doctor.licenseNo)
+      ? String(App.state.doctor.licenseNo).trim()
+      : 'anon';
+    const periodKey = (typeof App !== 'undefined' && App.state && App.state.period && App.state.period.matrixSheetName) || 'default';
+    return `${CONSENT_STORAGE_PREFIX}${lic}__${periodKey}`;
   }
 
   function getContractHoursForMonth(ym, projRow) {
@@ -25,7 +34,6 @@ const OvertimePolicy = (() => {
   }
 
   function calcMaxAllowedSpotForLt86(contractHours) {
-    // contractHours + spot < 86 を満たす最大の時間（0.5h刻み等の端数契約にも対応）
     const rawDiff = EXCEPTION_LESS_THAN - Number(contractHours || 0);
     if (rawDiff <= 0) return 0;
     return Number.isInteger(rawDiff) ? Math.max(0, rawDiff - 1) : Math.max(0, Math.floor(rawDiff));
@@ -54,11 +62,10 @@ const OvertimePolicy = (() => {
   function getConsentState() {
     if (!isEligibleDoctor()) return { consented: false, selectedMonths: [] };
     try {
-      const periodKey = (typeof App !== 'undefined' && App.state && App.state.period && App.state.period.matrixSheetName) || 'default';
-      const raw = localStorage.getItem(CONSENT_STORAGE_KEY);
+      const raw = localStorage.getItem(getStorageKey());
       if (!raw) return { consented: false, selectedMonths: [] };
       const obj = JSON.parse(raw);
-      if (!obj || obj.periodKey !== periodKey) return { consented: false, selectedMonths: [] };
+      if (!obj) return { consented: false, selectedMonths: [] };
       const selectedMonths = sanitizeSelectedMonths(obj.selectedMonths);
       return {
         consented: Boolean(obj.consented && selectedMonths.length > 0),
@@ -76,26 +83,39 @@ const OvertimePolicy = (() => {
   function setConsentSelection(consentedFlag, selectedMonthsInput) {
     if (!isEligibleDoctor()) return;
     try {
-      const periodKey = (typeof App !== 'undefined' && App.state && App.state.period && App.state.period.matrixSheetName) || 'default';
+      const key = getStorageKey();
       const cleanMonths = sanitizeSelectedMonths(selectedMonthsInput);
       if (!consentedFlag || cleanMonths.length === 0) {
-        localStorage.removeItem(CONSENT_STORAGE_KEY);
+        localStorage.removeItem(key);
         return;
       }
-      localStorage.setItem(CONSENT_STORAGE_KEY, JSON.stringify({
+      localStorage.setItem(key, JSON.stringify({
         consented: true,
         selectedMonths: cleanMonths,
-        periodKey,
         agreedAt: new Date().toISOString()
       }));
     } catch (e) {}
   }
 
-  function canSelectMonthForRelease(ym, currentSelectedList) {
+  function canSelectMonthForRelease(ym, currentSelectedList, projRowsOpt) {
     const clean = sanitizeSelectedMonths(currentSelectedList);
     if (clean.includes(ym)) return { ok: true, reason: '' };
     if (clean.some(sel => areMonthsAdjacent(sel, ym))) {
       return { ok: false, reason: '前後の月が上限解放中のため80時間以内にロックされています' };
+    }
+    if (Array.isArray(projRowsOpt)) {
+      const targetRow = projRowsOpt.find(r => r.ym === ym);
+      if (targetRow && calcMaxAllowedSpotForLt86(targetRow.contractHours) <= 0) {
+        return { ok: false, reason: '定期契約時間のみで85時間以上のため例外枠を追加できません' };
+      }
+      const adjCommitted = projRowsOpt.find(r =>
+        areMonthsAdjacent(r.ym, ym) &&
+        Number(r.existingSpot || 0) > 0 &&
+        (Number(r.contractHours || 0) + Number(r.existingSpot || 0)) > BASE_LIMIT
+      );
+      if (adjCommitted) {
+        return { ok: false, reason: `${adjCommitted.label}がすでに応募済スポット込みで80時間超のため指定できません` };
+      }
     }
     if (clean.length >= MAX_EXCEPTION_MONTHS) {
       return { ok: false, reason: `上限解放は半期で最大${MAX_EXCEPTION_MONTHS}か月までです` };
@@ -115,17 +135,22 @@ const OvertimePolicy = (() => {
 
     const rows = (projList || []).map(m => {
       const contractH = getContractHoursForMonth(m.ym, m);
-      const spotTotal = Number(m.confirmed || 0) + Number(m.pending || 0) + Number(m.cart || 0);
+      const existingSpot = Number(m.confirmed || 0) + Number(m.pending || 0);
+      const cartH = Number(m.cart || 0);
+      const spotTotal = existingSpot + cartH;
       const total = contractH + spotTotal;
       return {
         ym: m.ym,
         label: m.label,
         contractHours: contractH,
+        existingSpot,
         spotTotal,
-        cartHours: Number(m.cart || 0),
+        cartHours: cartH,
         total,
+        // 既存の応募済スポット（確定・審査中）込みで既に80hを超えている月（定期契約単独の80h超は除外）
+        hasCommittedSpotOver80: existingSpot > 0 && (contractH + existingSpot) > BASE_LIMIT,
         isOver80: total > BASE_LIMIT,
-        isAtOrOver86: total >= EXCEPTION_LESS_THAN, // 86時間以上は例外枠でも不可
+        isAtOrOver86: total >= EXCEPTION_LESS_THAN,
         isReleasedMonth: selectedSet.has(m.ym),
         lockedByAdjacent: false,
         lockedReason: '',
@@ -151,25 +176,33 @@ const OvertimePolicy = (() => {
       };
     }
 
+    // 例外指定中の月、または既にスポット応募済で80h超となっている月の「前後月」を80h以内にロック
+    const activeExceptionSources = new Set(selectedSet);
+    rows.forEach(r => {
+      if (r.hasCommittedSpotOver80) activeExceptionSources.add(r.ym);
+    });
+
     rows.forEach(r => {
       if (r.isReleasedMonth) return;
-      const adj = Array.from(selectedSet).find(selYm => areMonthsAdjacent(selYm, r.ym));
+      const adj = Array.from(activeExceptionSources).find(selYm => selYm !== r.ym && areMonthsAdjacent(selYm, r.ym));
       if (adj) {
         const adjMonthNum = Number(String(adj).split('-')[1] || 0);
         r.lockedByAdjacent = true;
-        r.lockedReason = `${adjMonthNum}月が上限解放中のため当月は80時間以内ロック`;
+        r.lockedReason = `${adjMonthNum}月が上限解放（80h超）中のため当月は80時間以内ロック`;
       }
     });
 
-    const over80Months = rows.filter(r => r.isOver80).map(r => r.ym);
-    const over86Months = rows.filter(r => r.isAtOrOver86).map(r => r.ym);
+    // ★今回カートで選択している月（cartHours > 0）のみを今回の送信制限チェック対象とする
+    // （第5週がある月など、定期契約時間単独で80hを超える未選択月が他月の応募をブロックするのを防ぐ）
+    const over80Months = rows.filter(r => r.cartHours > 0 && r.isOver80).map(r => r.ym);
+    const over86Months = rows.filter(r => r.cartHours > 0 && r.isAtOrOver86).map(r => r.ym);
     const violations = [];
 
     rows.forEach(r => {
       if (r.isReleasedMonth) {
         r.allowedTotalLimit = EXCEPTION_MAX_HOURS;
         r.allowedSpotLimit = calcMaxAllowedSpotForLt86(r.contractHours);
-        if (r.isAtOrOver86) {
+        if (r.cartHours > 0 && (r.isAtOrOver86 || r.spotTotal > r.allowedSpotLimit)) {
           r.status = 'over_86';
           r.shortNote = `上限（86時間未満＝最大${EXCEPTION_MAX_HOURS}h）を超過（現在 総計${r.total}h）`;
           violations.push(`${r.label}：上限の86時間未満を超過しています（現在${r.total}h）`);
@@ -180,12 +213,12 @@ const OvertimePolicy = (() => {
       } else {
         r.allowedTotalLimit = BASE_LIMIT;
         r.allowedSpotLimit = Math.max(0, BASE_LIMIT - r.contractHours);
-        if (r.isOver80) {
+        if (r.cartHours > 0 && r.isOver80) {
           if (r.lockedByAdjacent) {
             r.status = 'adjacent_lock';
             r.shortNote = r.lockedReason;
             violations.push(`${r.label}：${r.lockedReason}（現在${r.total}h）`);
-          } else if (selectedSet.size >= MAX_EXCEPTION_MONTHS) {
+          } else if (activeExceptionSources.size >= MAX_EXCEPTION_MONTHS) {
             r.status = 'over_max_exception_months';
             r.shortNote = `例外枠（${MAX_EXCEPTION_MONTHS}か月）使用済のため80時間以内`;
             violations.push(`${r.label}：他月で例外枠を使用済のため80時間以内（現在${r.total}h）`);

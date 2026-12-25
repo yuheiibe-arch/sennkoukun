@@ -32,7 +32,10 @@
       <div class="mail-editor">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
           <span style="font-weight:800;font-size:13px;">メール内容確認（医師ご本人宛）</span>
-          <div id="mailTargetTabs" class="btn-group"></div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <div id="mailTargetTabs" class="btn-group"></div>
+            <button type="button" class="btn btn-xs" onclick="AdminMailComposer.resetCurrentDoctorBody()">初期文面に戻す</button>
+          </div>
         </div>
         <label>宛先（To）</label>
         <input id="mailToInput" type="text" readonly>

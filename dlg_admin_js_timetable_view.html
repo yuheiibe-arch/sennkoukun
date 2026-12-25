@@ -1,0 +1,222 @@
+<!-- dlg_admin_js_timetable_view.html -->
+<script>
+const AdminTimetableView = (() => {
+  const { data, esc, resolveAreaLabel, getWeeklyGroupEntries, getDowJaFromEntry } = AdminCore;
+
+  function buildWeeklyStatusSummary(grp) {
+    const total = grp.length;
+    const conf = grp.filter(g => g.status === '確定').length;
+    const rej = grp.filter(g => g.status === '見送り').length;
+    const pen = grp.filter(g => g.status === '未処理').length;
+    const allSent = conf > 0 && grp.filter(g => g.status === '確定').every(g => g.mailStatus === '送信済');
+    const sentTag = allSent
+      ? ' <span class="conflict-tag" style="background:#CCFBF1;color:#115E59;border-color:#5EEAD4;">送信済</span>'
+      : '';
+
+    if (conf === total) {
+      return {
+        rowCls: 'is-confirmed-row',
+        allConfirmed: true,
+        allRejected: false,
+        penCount: 0,
+        rejCount: 0,
+        badgeHtml: `<span class="st-pill st-確定">全${total}枠 確定済</span>${sentTag}`
+      };
+    }
+    if (rej === total) {
+      return {
+        rowCls: 'is-rejected-row',
+        allConfirmed: false,
+        allRejected: true,
+        penCount: 0,
+        rejCount: rej,
+        badgeHtml: `<span class="st-pill st-見送り">全${total}枠 見送り</span>`
+      };
+    }
+    if (pen === total) {
+      return {
+        rowCls: '',
+        allConfirmed: false,
+        allRejected: false,
+        penCount: pen,
+        rejCount: 0,
+        badgeHtml: `<span class="st-pill st-未処理">未処理 ${total}枠</span>`
+      };
+    }
+
+    const parts = [];
+    if (conf > 0) parts.push(`<strong style="color:#065F46;">確${conf}</strong>`);
+    if (pen > 0) parts.push(`<strong style="color:#B45309;">未${pen}</strong>`);
+    if (rej > 0) parts.push(`<span style="color:#64748B;">見${rej}</span>`);
+    const rowCls = pen === 0 && conf > 0 ? 'is-confirmed-row' : 'is-partial-row';
+
+    return {
+      rowCls,
+      allConfirmed: false,
+      allRejected: false,
+      penCount: pen,
+      rejCount: rej,
+      badgeHtml: `<span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">` +
+        (pen === 0 ? `<span class="st-pill st-確定">審査完了</span>` : `<span class="st-pill" style="background:#E0F2FE;color:#0369A1;border:1px solid #7DD3FC;">一部処理</span>`) +
+        `<span style="font-size:11.5px;">(${parts.join(' / ')}・計${total}枠)</span>${sentTag}</span>`
+    };
+  }
+
+  function renderWeeklySection(filteredEntries) {
+    const tbody = document.getElementById('weeklyGridBody');
+    if (!tbody) return;
+
+    const seenKeys = new Set();
+    const weeklyBlocks = [];
+
+    filteredEntries.forEach(e => {
+      const grp = getWeeklyGroupEntries(e);
+      if (grp.length < 2) return;
+      const first = grp[0];
+      const last = grp[grp.length - 1];
+      const dow = getDowJaFromEntry(first);
+      const key = `${String(first.licenseNo || first.name)}__${String(first.base)}__${dow}__${first.startHour}-${first.endHour}`;
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
+      const conflictEntry = grp.find(g => g.status === '未処理' && g.hasOverlap);
+      const targetEntry = conflictEntry || grp.find(g => g.status === '未処理') || first;
+      weeklyBlocks.push({ first, last, targetEntry, grp, dow, count: grp.length });
+    });
+
+    if (weeklyBlocks.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="9" style="padding:12px;text-align:center;color:#64748B;font-weight:700;">該当する毎週応募枠はありません。</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = weeklyBlocks.map(wb => {
+      const f = wb.first;
+      const tEntry = wb.targetEntry;
+      const areaLabel = resolveAreaLabel(f.area, f.base);
+      const periodText = `${String(f.ymd || '').replace(/-/g, '/')}〜${String(wb.last.ymd || '').replace(/-/g, '/')}`;
+      const dowText = wb.dow ? `毎週${wb.dow}曜` : '毎週';
+      const stInfo = buildWeeklyStatusSummary(wb.grp);
+      const cSummary = (typeof AdminCoreConflict !== 'undefined')
+        ? AdminCoreConflict.summarizeWeeklyGroupConflicts(wb.grp)
+        : { hasConflict: false, pendingAutoRejectPeers: 0, html: '' };
+
+      const rowClass = cSummary.hasConflict ? 'is-conflict-row' : stInfo.rowCls;
+      const baseTag = cSummary.hasConflict
+        ? cSummary.html
+        : ' <span class="prio-weekly-tag">★ 毎週優先</span>';
+
+      let actionBtnsHtml = '';
+      if (stInfo.allConfirmed) {
+        actionBtnsHtml = `
+          <div class="btn-group">
+            <span class="btn btn-xs btn-approve-done" style="cursor:default;">✓ 一括確定済</span>
+            <button type="button" class="btn btn-xs" onclick="AdminTimetable.decideWeeklyGroup('${esc(f.entryId)}', '見送り', this)">一括見送り</button>
+            <button type="button" class="btn btn-xs" onclick="AdminTimetable.decideWeeklyGroup('${esc(f.entryId)}', '未処理', this)">戻す</button>
+          </div>`;
+      } else if (stInfo.allRejected) {
+        actionBtnsHtml = `
+          <div class="btn-group">
+            <button type="button" class="btn btn-success btn-xs" onclick="AdminTimetable.decideWeeklyGroup('${esc(f.entryId)}', '確定', this)">✓ 一括確定に変更</button>
+            <span class="btn btn-xs btn-reject-done" style="cursor:default;">一括見送り済</span>
+            <button type="button" class="btn btn-xs" onclick="AdminTimetable.decideWeeklyGroup('${esc(f.entryId)}', '未処理', this)">戻す</button>
+          </div>`;
+      } else {
+        const autoRejHint = cSummary.pendingAutoRejectPeers > 0 ? `（競合${cSummary.pendingAutoRejectPeers}件を自動見送り）` : '';
+        const btnLabel = (stInfo.penCount > 0 && stInfo.penCount < wb.count)
+          ? `✓ 未処理${stInfo.penCount}枠を一括確定${autoRejHint}`
+          : `✓ 全${wb.count}枠を一括確定${autoRejHint}`;
+        actionBtnsHtml = `
+          <div class="btn-group">
+            <button type="button" class="btn btn-success btn-xs" onclick="AdminTimetable.decideWeeklyGroup('${esc(tEntry.entryId)}', '確定', this)">${esc(btnLabel)}</button>
+            <button type="button" class="btn btn-xs" onclick="AdminTimetable.decideWeeklyGroup('${esc(tEntry.entryId)}', '見送り', this)">一括見送り</button>
+          </div>`;
+      }
+
+      return `<tr class="${rowClass}">
+        <td><strong>${esc(f.name)} 先生</strong></td>
+        <td>${esc(areaLabel)}</td>
+        <td><strong>${esc(f.base)}</strong>（${esc(f.dept)}）${baseTag}</td>
+        <td>${esc(periodText)}（${esc(dowText)}）</td>
+        <td><strong>${f.startHour}:00〜${f.endHour}:00</strong>（${f.hours}h）</td>
+        <td>${stInfo.badgeHtml}</td>
+        <td>${esc(f.staffName || data.selectedStaff || '—')}</td>
+        <td><button type="button" class="btn btn-shift btn-xs" onclick="AdminTimetablePopup.openShiftPopup('${esc(tEntry.entryId)}')">シフト確認・競合比較</button></td>
+        <td>${actionBtnsHtml}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  function renderSpotSection(spotRows, checkedEntryIdsSet) {
+    const tbody = document.getElementById('entriesGridBody');
+    if (!tbody) return;
+
+    if (spotRows.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="10" style="padding:18px;text-align:center;color:#64748B;font-weight:700;">該当するスポット応募枠はありません。</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = spotRows.map(e => {
+      const areaLabel = resolveAreaLabel(e.area, e.base);
+      const isChecked = checkedEntryIdsSet.has(String(e.entryId)) ? 'checked' : '';
+      const cInfo = (typeof AdminCoreConflict !== 'undefined')
+        ? AdminCoreConflict.analyzeEntryConflict(e)
+        : { hasUnresolvedConflict: Boolean(e.hasOverlap && e.status !== '見送り'), confirmedPeers: [], pendingPeers: [] };
+      const conflictBadgesHtml = (typeof AdminCoreConflict !== 'undefined')
+        ? AdminCoreConflict.buildSpotConflictBadgesHtml(e)
+        : (e.hasOverlap && e.status !== '見送り' ? '<span class="conflict-tag">競合</span>' : '');
+
+      const staffLabel = e.staffName || data.selectedStaff || '—';
+      const isConf = e.status === '確定';
+      const isRej = e.status === '見送り';
+      const sentBadge = (isConf && e.mailStatus === '送信済')
+        ? '<span class="conflict-tag" style="background:#CCFBF1;color:#115E59;border-color:#5EEAD4;">送信済</span>'
+        : '';
+
+      let trCls = '';
+      if (cInfo.hasUnresolvedConflict) trCls = 'is-conflict-row';
+      else if (isConf) trCls = 'is-confirmed-row';
+      else if (isRej) trCls = 'is-rejected-row';
+
+      const hasConfirmedPeerUnsent = cInfo.confirmedPeers.some(p => p.mailStatus !== '送信済');
+
+      let opBtnsHtml = '';
+      if (isConf) {
+        opBtnsHtml = `<div class="btn-group">
+          <span class="btn btn-xs btn-approve-done" style="cursor:default;">✓ 確定済</span>
+          <button type="button" class="btn btn-xs" onclick="AdminTimetable.decideSingleEntry('${esc(e.entryId)}', '見送り', this)">見送りに変更</button>
+        </div>`;
+      } else if (isRej) {
+        const swapBtn = hasConfirmedPeerUnsent
+          ? `<button type="button" class="btn btn-confirm btn-xs" title="既存の確定医師を見送りにし、この医師を確定に入れ替えます" onclick="AdminTimetable.decideSingleEntry('${esc(e.entryId)}', '確定', this, true)">⇄ 確定を入れ替え</button>`
+          : `<button type="button" class="btn btn-success btn-xs" onclick="AdminTimetable.decideSingleEntry('${esc(e.entryId)}', '確定', this)">✓ 確定に変更</button>`;
+        opBtnsHtml = `<div class="btn-group">${swapBtn}<span class="btn btn-xs btn-reject-done" style="cursor:default;">見送り済</span></div>`;
+      } else {
+        const confirmBtn = hasConfirmedPeerUnsent
+          ? `<button type="button" class="btn btn-confirm btn-xs" onclick="AdminTimetable.decideSingleEntry('${esc(e.entryId)}', '確定', this, true)">⇄ 確定を入れ替え</button>`
+          : `<button type="button" class="btn btn-success btn-xs" onclick="AdminTimetable.decideSingleEntry('${esc(e.entryId)}', '確定', this)">${cInfo.pendingPeers.length > 0 ? '✓ 確定（他を見送り）' : '✓ 確定'}</button>`;
+        opBtnsHtml = `<div class="btn-group">
+          ${confirmBtn}
+          <button type="button" class="btn btn-xs" onclick="AdminTimetable.decideSingleEntry('${esc(e.entryId)}', '見送り', this)">見送り</button>
+        </div>`;
+      }
+
+      return `<tr class="${trCls}">
+        <td><input type="checkbox" class="entry-chk" value="${esc(e.entryId)}" ${isChecked} onchange="AdminTimetable.toggleEntryCheck('${esc(e.entryId)}', this.checked)"></td>
+        <td><strong>${esc(e.name)} 先生</strong></td>
+        <td>${esc(areaLabel)}</td>
+        <td><strong>${esc(e.base)}</strong>（${esc(e.dept)}）</td>
+        <td><strong>${esc(e.ymd)}</strong>（${esc(e.dowJa)}）</td>
+        <td><strong>${e.startHour}:00〜${e.endHour}:00</strong>（${e.hours}h）${conflictBadgesHtml}</td>
+        <td><span class="st-pill st-${esc(e.status)}">${esc(e.status)}</span>${sentBadge}</td>
+        <td>${esc(staffLabel)}</td>
+        <td><button type="button" class="btn btn-shift btn-xs" onclick="AdminTimetablePopup.openShiftPopup('${esc(e.entryId)}')">シフト確認</button></td>
+        <td>${opBtnsHtml}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  return {
+    renderWeeklySection,
+    renderSpotSection
+  };
+})();
+</script>

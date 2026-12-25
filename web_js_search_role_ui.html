@@ -1,3 +1,4 @@
+<!-- web_js_search_role_ui.html -->
 <script>
 const SearchRoleUI = (() => {
   function isFullTimeDoctor() {
@@ -16,14 +17,63 @@ const SearchRoleUI = (() => {
     );
   }
 
-  // 常勤・定期非常勤のみ「勤務できる日から探す」を表示（スポット医師には表示しない）
   function isExistingWorker() {
     return isFullTimeDoctor() || isPartTimeDoctor();
+  }
+
+  /** 現在表示中の画面が関西版かどうか判定する */
+  function isKansaiEditionView() {
+    if (typeof EditionLogo !== 'undefined' && typeof EditionLogo.detectEdition === 'function') {
+      return EditionLogo.detectEdition().key === 'kansai';
+    }
+    const st = (typeof App !== 'undefined' && App.state) ? App.state : {};
+    const docArea = String((st.doctor && st.doctor.area) || '').trim();
+    if (docArea === '関西') return true;
+    if (docArea === '関東') return false;
+    if (Array.isArray(st.cards) && st.cards.length > 0) {
+      if (st.cards.every(c => c && c.area === '関西')) return true;
+      if (st.cards.every(c => c && c.area === '関東')) return false;
+    }
+    return String(st.publishScope || '').trim() === '関西';
+  }
+
+  /** 関西版では北葛西の20時表記を出さず「夜間（18-21）」のみにする */
+  function syncEditionBandLabels() {
+    const kansai = isKansaiEditionView();
+    const nightTxt = kansai
+      ? '夜間（18-21）'
+      : '夜間（18-21 / 北葛西17-20・18-20）';
+
+    let span = document.getElementById('nightBandLabelText');
+    if (span) {
+      span.textContent = nightTxt;
+    } else {
+      const nightInput = document.querySelector('#step-search input[type="checkbox"][value="night"]');
+      if (nightInput && nightInput.parentElement) {
+        Array.from(nightInput.parentElement.childNodes).forEach(node => {
+          if (node !== nightInput) nightInput.parentElement.removeChild(node);
+        });
+        span = document.createElement('span');
+        span.id = 'nightBandLabelText';
+        span.textContent = ' ' + nightTxt;
+        nightInput.parentElement.appendChild(span);
+      }
+    }
+
+    const originInp = document.getElementById('originQueryInput');
+    if (originInp) {
+      originInp.placeholder = kansai
+        ? '郵便番号（例: 530-0001）または最寄駅（例: 梅田駅、天王寺駅）'
+        : '郵便番号（例: 125-0061）または最寄駅（例: 東京駅、大宮駅）';
+    }
   }
 
   function syncDoctorRoleUI(sfState) {
     const fullTime = isFullTimeDoctor();
     const existing = isExistingWorker();
+
+    // エリア版に応じた夜間ラベル・駅名プレースホルダの切り替え
+    syncEditionBandLabels();
 
     // 1. 常勤・定期非常勤のみ「勤務できる日から探す」を表示
     const tabAvail = document.getElementById('finderTabAvailable');
@@ -138,13 +188,15 @@ const SearchRoleUI = (() => {
     const onlyChk = document.getElementById(onlyId);
     const exclChk = document.getElementById(exclId);
     if (which === 'only' && onlyChk && onlyChk.checked && exclChk) exclChk.checked = false;
-    if (which === 'exclude' && exclChk && exclChk.checked && onlyChk) onlyChk.checked = false;
+    if (which === 'exclude' && exclChk && exclChk.checked && onlyChk) exclChk.checked = false;
   }
 
   return {
     isFullTimeDoctor,
     isPartTimeDoctor,
     isExistingWorker,
+    isKansaiEditionView,
+    syncEditionBandLabels,
     syncDoctorRoleUI,
     syncAvailableFilterControls,
     syncFinderTabsAndBlocks,
