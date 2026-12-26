@@ -48,6 +48,9 @@
     <button type="button" id="tab-m3" class="tab-btn t-m3-mail" onclick="AdminCore.switchTab('m3')">
       <span>🏢 紹介会社転送（M3・民間医局）</span> <span id="badgeM3Count" class="tab-cnt">送信可 0件</span>
     </button>
+    <button type="button" id="tab-csv" class="tab-btn t-csv" onclick="AdminCore.switchTab('csv')">
+      <span>📥 確定シフトCSV</span> <span id="badgeCsvCount" class="tab-cnt">確定 0件</span>
+    </button>
     <button type="button" id="tab-stats" class="tab-btn t-stats" onclick="AdminCore.switchTab('stats')">
       <span>📊 実績ダッシュボード</span>
     </button>
@@ -87,6 +90,7 @@
     <?!= includeHtml('dlg_admin_panel_invite') ?>
     <?!= includeHtml('dlg_admin_panel_mail') ?>
     <?!= includeHtml('dlg_admin_panel_m3') ?>
+    <?!= includeHtml('dlg_admin_panel_csv') ?>
     <?!= includeHtml('dlg_admin_panel_stats') ?>
     <?!= includeHtml('dlg_admin_panel_slots') ?>
   </main>
@@ -103,18 +107,24 @@
   <?!= includeHtml('dlg_admin_js_timetable') ?>
   <?!= includeHtml('dlg_admin_js_timetable_save') ?>
   <?!= includeHtml('dlg_admin_js_timetable_doctor') ?>
+  <?!= includeHtml('dlg_admin_js_timetable_popup_boxes') ?>
   <?!= includeHtml('dlg_admin_js_timetable_popup_view') ?>
   <?!= includeHtml('dlg_admin_js_timetable_popup') ?>
+  <?!= includeHtml('dlg_admin_js_invite_view') ?>
   <?!= includeHtml('dlg_admin_js_invite') ?>
   <?!= includeHtml('dlg_admin_js_mail_stats') ?>
   <?!= includeHtml('dlg_admin_js_mail_composer') ?>
   <?!= includeHtml('dlg_admin_js_mail_actions') ?>
   <?!= includeHtml('dlg_admin_js_mail_agency_data') ?>
   <?!= includeHtml('dlg_admin_js_mail_m3') ?>
+  <?!= includeHtml('dlg_admin_js_csv_render') ?>
+  <?!= includeHtml('dlg_admin_js_csv') ?>
   <?!= includeHtml('dlg_admin_js_archive_render') ?>
   <?!= includeHtml('dlg_admin_js_archive_dashboard') ?>
   <?!= includeHtml('dlg_admin_js_slots_state') ?>
+  <?!= includeHtml('dlg_admin_js_slots_overview') ?>
   <?!= includeHtml('dlg_admin_js_slots_render') ?>
+  <?!= includeHtml('dlg_admin_js_slots_sync') ?>
   <?!= includeHtml('dlg_admin_js_slots_config') ?>
 </body>
 </html>

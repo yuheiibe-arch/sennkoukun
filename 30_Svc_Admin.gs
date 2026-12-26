@@ -1,6 +1,6 @@
 /**
- * 役割: 管理者ワークベンチの統括（担当者連動、招待医師一覧・応募URL配信、エリア別回答期限配信、採否一括反映＋競合自動見送り、アーカイブ実行）
- * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_*.gs, 20_Domain_*.gs, 30_Svc_Slots.gs, 30_Svc_Transfer.gs, 30_Svc_Mail.gs, 30_Svc_Admin_Board.gs, 32_Svc_InviteMail.gs, 41_AdminWeb.gs
+ * 役割: 管理者ワークベンチの統括（担当者連動、招待医師の所属・雇用形態同期、応募URL配信、エリア別回答期限配信、採否一括反映、アーカイブ実行）
+ * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_*.gs, 12_Repo_DoctorEmpType.gs, 20_Domain_*.gs, 30_Svc_Slots.gs, 30_Svc_Transfer.gs, 30_Svc_Mail.gs, 30_Svc_Admin_Board.gs, 32_Svc_InviteMail.gs, 41_AdminWeb.gs
  */
 const SvcAdmin = (() => {
   const PROP_ADMIN_DRAFT = 'ADMIN_WORKBENCH_DRAFT_V1';
@@ -24,10 +24,7 @@ const SvcAdmin = (() => {
       });
     }
 
-    if (names.length === 0) {
-      return ['事務局担当'];
-    }
-    return names;
+    return names.length === 0 ? ['事務局担当'] : names;
   }
 
   function getWorkbenchPayload(selectedYmdOpt) {
@@ -36,6 +33,12 @@ const SvcAdmin = (() => {
       RepoSheetInit.ensureDeadlineSettingRow(ss);
     }
     const ctx = SvcSlots.getCurrentContext(ss);
+
+    // 招待医師シートの「所属」「雇用形態」列を整備し、未入力の雇用形態をミラー（常勤／定期非常勤）から自動セット
+    try {
+      RepoDoctorEmpType.syncInvitedEmpTypes(ctx.ss, ctx.period, false);
+    } catch (e) {}
+
     const invited = (typeof SvcInviteMail !== 'undefined' && typeof SvcInviteMail.getEnrichedInvitedDoctors === 'function')
       ? SvcInviteMail.getEnrichedInvitedDoctors(ctx.ss)
       : RepoEntry.getInvitedDoctors(ctx.ss);
@@ -108,10 +111,6 @@ const SvcAdmin = (() => {
     return { ok: true, savedAt: payload.savedAt };
   }
 
-  /**
-   * 採否ステータスの一括更新
-   * ・「確定」に更新された枠と同一拠点（baseKey）・同日（ymd）・時間帯重複する他医師の「未処理」枠を自動で「見送り」にする
-   */
   function batchUpdateEntryStatuses(updates, transferMatrixAfter) {
     if (!Array.isArray(updates) || updates.length === 0) {
       throw new Error('更新対象の応募データが選択されていません。');
@@ -125,9 +124,7 @@ const SvcAdmin = (() => {
       }
       Utilities.sleep(250 * (attempt + 1));
     }
-    if (!acquired) {
-      lock.waitLock(12000);
-    }
+    if (!acquired) lock.waitLock(12000);
 
     try {
       const ctx = SvcSlots.getCurrentContext();
@@ -138,9 +135,7 @@ const SvcAdmin = (() => {
         const validStatus = ['未処理', '確定', '見送り'].includes(u.status) ? u.status : '';
         const staffName = UtilText.cleanText(u.staffName || '');
         if (staffName && !fallbackStaff) fallbackStaff = staffName;
-        if (validStatus || staffName) {
-          updateById[u.entryId] = { status: validStatus, staffName };
-        }
+        if (validStatus || staffName) updateById[u.entryId] = { status: validStatus, staffName };
       });
 
       const currentEntries = RepoEntry.getAllEntries(ctx.ss);
@@ -154,14 +149,12 @@ const SvcAdmin = (() => {
         let rowChanged = false;
         if (upd.status && e.status !== upd.status) {
           e.status = upd.status;
-          if (e.status === '確定' || e.status === '見送り') {
-            if (e.mailStatus !== '送信済') e.mailStatus = '未送信';
+          if ((e.status === '確定' || e.status === '見送り') && e.mailStatus !== '送信済') {
+            e.mailStatus = '未送信';
           }
           rowChanged = true;
         }
-        if (upd.status === '確定') {
-          newlyConfirmed.push(e);
-        }
+        if (upd.status === '確定') newlyConfirmed.push(e);
         if (upd.staffName && e.staffName !== upd.staffName) {
           e.staffName = upd.staffName;
           rowChanged = true;
@@ -169,7 +162,6 @@ const SvcAdmin = (() => {
         if (rowChanged) changedCount++;
       });
 
-      // 片方を「確定」にした場合、同一拠点・同日・時間帯重複の他医師の「未処理」枠を自動で「見送り」に連動
       let autoRejectedCount = 0;
       if (newlyConfirmed.length > 0) {
         currentEntries.forEach(other => {
@@ -199,12 +191,8 @@ const SvcAdmin = (() => {
       RepoEntry.writeEntriesAll(evaluated.entries, ctx.ss);
       RepoEntry.replaceMonthlySummary(evaluated.monthlySummaryRows, ctx.ss);
 
-      if (typeof RepoRecruitmentBoard !== 'undefined') {
-        RepoRecruitmentBoard.syncBoardFromEntries(ctx.ss);
-      }
-      if (transferMatrixAfter) {
-        SvcTransfer.transferToConfirmationMatrix();
-      }
+      if (typeof RepoRecruitmentBoard !== 'undefined') RepoRecruitmentBoard.syncBoardFromEntries(ctx.ss);
+      if (transferMatrixAfter) SvcTransfer.transferToConfirmationMatrix();
 
       return {
         ok: true,
@@ -221,9 +209,7 @@ const SvcAdmin = (() => {
     const lock = LockService.getScriptLock();
     lock.waitLock(20000);
     try {
-      if (typeof RepoRecruitmentBoard === 'undefined') {
-        throw new Error('募集枠一覧モジュールが見つかりません。');
-      }
+      if (typeof RepoRecruitmentBoard === 'undefined') throw new Error('募集枠一覧モジュールが見つかりません。');
       return RepoRecruitmentBoard.archiveCurrentBoard();
     } finally {
       try { lock.releaseLock(); } catch (e) {}

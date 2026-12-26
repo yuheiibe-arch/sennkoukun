@@ -1,6 +1,6 @@
 /**
- * 役割: 設定シートの医師マスタからの医籍番号照合による招待医師シートの自動補完
- * 依存するファイル: 00_Config.gs, 01_Util_Text.gs, 10_Repo_SheetInit.gs
+ * 役割: 設定シートの医師マスタからの医籍番号照合による招待医師シートの自動補完＋ミラー医師情報からの雇用形態（常勤／定非／スポット）自動セット
+ * 依存するファイル: 00_Config.gs, 01_Util_Text.gs, 10_Repo_SheetInit.gs, 12_Repo_DoctorEmpType.gs
  */
 function _normHeaderForEnrich(h) {
   return String(h || '').normalize('NFKC').replace(/[\r\n\s]+/g, '').trim();
@@ -120,50 +120,63 @@ function _enrichInvitedSheetOnEdit(e) {
   const numCols = e.range.getNumColumns();
   if (startRow < 2) return;
 
+  const colMap = RepoDoctorEmpType.ensureInvitedSheetColumns(sh);
   const lastCol = sh.getLastColumn();
   const headers = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(_normHeaderForEnrich);
   const licColIdx = headers.findIndex(h => h === '医籍番号' || h === '医籍登録番号' || h.indexOf('医籍') !== -1);
+  const nameColIdx = headers.findIndex(h => h === '氏名' || h === '姓名' || h === '医師名' || h.indexOf('氏名') !== -1);
+  const empColIdx = colMap['雇用形態'] !== undefined ? colMap['雇用形態'] : headers.indexOf('雇用形態');
   if (licColIdx < 0) return;
 
-  const licCol1Based = licColIdx + 1;
-  if (startCol > licCol1Based || (startCol + numCols - 1) < licCol1Based) return;
+  const licCol1 = licColIdx + 1;
+  const nameCol1 = nameColIdx + 1;
+  const endCol = startCol + numCols - 1;
+  const touchedLic = startCol <= licCol1 && endCol >= licCol1;
+  const touchedName = nameColIdx >= 0 && startCol <= nameCol1 && endCol >= nameCol1;
+  const touchedEmp = empColIdx >= 0 && startCol <= (empColIdx + 1) && endCol >= (empColIdx + 1);
+  if (!touchedLic && !touchedName && !touchedEmp) return;
 
-  const nameColIdx = headers.findIndex(h => h === '氏名' || h === '姓名' || h === '医師名' || h.indexOf('氏名') !== -1);
   const emailColIdx = headers.findIndex(h => h === 'メールアドレス' || h.indexOf('メール') !== -1 || h.toLowerCase().indexOf('mail') !== -1);
   const areaColIdx = headers.findIndex(h => h === 'エリア' || h === '都道府県' || h.indexOf('エリア') !== -1);
   const deptColIdx = headers.findIndex(h => h === '診療科' || h.indexOf('診療科') !== -1);
 
-  const masterMap = _buildDoctorMasterLookupMap('');
-  if (masterMap.size === 0) return;
+  const masterMap = touchedLic ? _buildDoctorMasterLookupMap('') : new Map();
+  const empLookup = RepoDoctorEmpType.buildMirrorEmpTypeLookup(undefined, sh.getParent());
 
   for (let r = startRow; r < startRow + numRows; r++) {
-    const rawLic = String(sh.getRange(r, licCol1Based).getDisplayValue() || '').trim();
+    const rawLic = String(sh.getRange(r, licCol1).getDisplayValue() || '').trim();
     const normLic = _normalizeLicenseId(rawLic);
-    if (!normLic) continue;
 
-    const hit = masterMap.get(normLic);
-    if (!hit) continue;
-
-    if (nameColIdx >= 0 && hit.name) {
-      const c = sh.getRange(r, nameColIdx + 1);
-      if (!String(c.getDisplayValue() || '').trim()) c.setValue(hit.name);
-    }
-    if (emailColIdx >= 0 && hit.email) {
-      const c = sh.getRange(r, emailColIdx + 1);
-      if (!String(c.getDisplayValue() || '').trim()) c.setValue(hit.email);
-    }
-    if (areaColIdx >= 0) {
-      const c = sh.getRange(r, areaColIdx + 1);
-      const curVal = String(c.getDisplayValue() || '').trim();
-      if (!curVal || (curVal !== '関東' && curVal !== '関西')) {
-        c.setValue(hit.area);
+    if (touchedLic && normLic && masterMap.size > 0) {
+      const hit = masterMap.get(normLic);
+      if (hit) {
+        if (nameColIdx >= 0 && hit.name) {
+          const c = sh.getRange(r, nameColIdx + 1);
+          if (!String(c.getDisplayValue() || '').trim()) c.setValue(hit.name);
+        }
+        if (emailColIdx >= 0 && hit.email) {
+          const c = sh.getRange(r, emailColIdx + 1);
+          if (!String(c.getDisplayValue() || '').trim()) c.setValue(hit.email);
+        }
+        if (areaColIdx >= 0) {
+          const c = sh.getRange(r, areaColIdx + 1);
+          const curVal = String(c.getDisplayValue() || '').trim();
+          if (!curVal || (curVal !== '関東' && curVal !== '関西')) c.setValue(hit.area);
+        }
+        if (deptColIdx >= 0) {
+          const c = sh.getRange(r, deptColIdx + 1);
+          const curDept = String(c.getDisplayValue() || '').trim();
+          if (!curDept || curDept !== '小児科') c.setValue('小児科');
+        }
       }
     }
-    if (deptColIdx >= 0) {
-      const c = sh.getRange(r, deptColIdx + 1);
-      const curDept = String(c.getDisplayValue() || '').trim();
-      if (!curDept || curDept !== '小児科') {
-        c.setValue('小児科');
+
+    if (empColIdx >= 0) {
+      const empCell = sh.getRange(r, empColIdx + 1);
+      const curEmp = RepoDoctorEmpType.normalizeEmpType(empCell.getDisplayValue());
+      const curName = nameColIdx >= 0 ? String(sh.getRange(r, nameCol1).getDisplayValue() || '').trim() : '';
+      if (!curEmp && (normLic || curName)) {
+        empCell.setValue(RepoDoctorEmpType.detectEmpTypeFromMirror(rawLic, curName, empLookup));
       }
     }
   }

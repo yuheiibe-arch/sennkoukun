@@ -1,6 +1,6 @@
 /**
  * 役割: 応募者専用サイト・管理者専用サイトの全画面ルーティング（doGet）と api_* 入口関数
- * 依存するファイル: 00_Config.gs, 30_Svc_Auth.gs, 30_Svc_Slots.gs, 30_Svc_Entry.gs, SvcDoctorWorkdayGuard.gs, 41_AdminWeb.gs
+ * 依存するファイル: 00_Config.gs, 03_Util_Favicon.gs, 30_Svc_Auth.gs, 30_Svc_Slots.gs, 30_Svc_Entry.gs, SvcDoctorWorkdayGuard.gs, 41_AdminWeb.gs
  */
 
 function includeHtml(filename) {
@@ -12,10 +12,8 @@ function getCurrentAuthEpoch() {
 }
 
 function applyAppFavicon(htmlOut) {
-  if (!htmlOut || typeof htmlOut.setFaviconUrl !== 'function') return htmlOut;
-  const url = PropertiesService.getScriptProperties().getProperty('CAPS_SENKO_FAVICON_URL') || '';
-  if (url) {
-    try { htmlOut.setFaviconUrl(url); } catch (e) {}
+  if (typeof UtilFavicon !== 'undefined' && typeof UtilFavicon.applyToHtmlOutput === 'function') {
+    return UtilFavicon.applyToHtmlOutput(htmlOut);
   }
   return htmlOut;
 }

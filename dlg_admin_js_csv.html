@@ -1,0 +1,151 @@
+<script>
+const AdminConfirmedCsv = (() => {
+  const { runServer, showNotice } = AdminCore;
+  let previewData = null;
+  let targetMode = 'all';
+  const selectedDocKeys = new Set();
+  let currentChunks = [];
+
+  function setStatusBanner(msg, tone) {
+    const el = document.getElementById('csvInlineStatusBox');
+    if (!el) return;
+    if (!msg) {
+      el.style.display = 'none';
+      return;
+    }
+    const base = 'display:block;margin-top:10px;padding:9px 12px;border-radius:7px;font-size:12px;font-weight:700;';
+    if (tone === 'error') {
+      el.style.cssText = base + 'background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;';
+    } else if (tone === 'loading') {
+      el.style.cssText = base + 'background:#F0F9FF;border:1px solid #7DD3FC;color:#0C4A6E;';
+    } else {
+      el.style.cssText = base + 'background:#ECFDF5;border:1px solid #6EE7B7;color:#065F46;';
+    }
+    el.textContent = msg;
+  }
+
+  function updateTabBadgeFromCore() {
+    const badge = document.getElementById('badgeCsvCount');
+    if (!badge) return;
+    const entries = (AdminCore.data && AdminCore.data.entries) || [];
+    const unexp = entries.filter(e => e && e.status === '確定' && !e.csvExported).length;
+    const allConf = entries.filter(e => e && e.status === '確定').length;
+    badge.textContent = unexp > 0 ? `未出力 ${unexp}件` : `確定 ${allConf}件`;
+    badge.className = unexp > 0 ? 'tab-cnt warn' : 'tab-cnt';
+  }
+
+  function onTabOpened() {
+    updateTabBadgeFromCore();
+    loadPreview();
+  }
+
+  async function loadPreview() {
+    setStatusBanner('確定シフトと所属・雇用形態・時給マスタを照合しています...', 'loading');
+    try {
+      const res = await runServer('admin_getConfirmedCsvPreview', [{}], true);
+      previewData = res;
+
+      const validKeys = new Set((res.doctors || []).map(d => d.docKey));
+      Array.from(selectedDocKeys).forEach(k => { if (!validKeys.has(k)) selectedDocKeys.delete(k); });
+      if (selectedDocKeys.size === 0 && res.doctors && res.doctors.length > 0) {
+        selectedDocKeys.add(res.doctors[0].docKey);
+      }
+
+      setStatusBanner('', '');
+      renderCurrentSelection();
+    } catch (err) {
+      setStatusBanner('集計エラー: ' + ((err && err.message) || String(err)), 'error');
+    }
+  }
+
+  async function onChangeDoctorEmpType(licenseNo, nextEmpType) {
+    if (!licenseNo || !nextEmpType) return;
+    setStatusBanner(`雇用形態を「${nextEmpType}」へ変更して時給を再計算しています...`, 'loading');
+    try {
+      await runServer('admin_updateInvitedDoctorEmpType', [licenseNo, nextEmpType], false);
+      ((AdminCore.data && AdminCore.data.invitedDoctors) || []).forEach(d => {
+        if (String(d.licenseNo) === String(licenseNo)) {
+          d.empTypeRaw = nextEmpType;
+          d.empType = nextEmpType;
+          d.isFullTime = nextEmpType === '常勤';
+          d.isPartTime = nextEmpType === '定非';
+          d.isSpot = nextEmpType === 'スポット';
+        }
+      });
+      await loadPreview();
+      setStatusBanner(`✅ 雇用形態を「${nextEmpType}」に更新しました（${nextEmpType === '常勤' ? '常勤：0円' : '非常勤：マスタ時給'}）。`, 'ok');
+    } catch (err) {
+      setStatusBanner('雇用形態の更新エラー: ' + ((err && err.message) || String(err)), 'error');
+    }
+  }
+
+  function setTargetMode(mode) {
+    targetMode = mode === 'individual' ? 'individual' : 'all';
+    renderCurrentSelection();
+  }
+
+  function toggleDoctor(docKey, checked) {
+    if (checked) selectedDocKeys.add(docKey);
+    else selectedDocKeys.delete(docKey);
+    renderCurrentSelection();
+  }
+
+  function toggleAllDoctors(selectAll) {
+    selectedDocKeys.clear();
+    if (selectAll && previewData && Array.isArray(previewData.doctors)) {
+      previewData.doctors.forEach(d => selectedDocKeys.add(d.docKey));
+    }
+    renderCurrentSelection();
+  }
+
+  function getScopedValidRows() {
+    if (!previewData || !Array.isArray(previewData.validRows)) return [];
+    const onlyUnexp = Boolean(document.getElementById('csvUnexportedOnlyChk') && document.getElementById('csvUnexportedOnlyChk').checked);
+    return previewData.validRows.filter(r => {
+      if (onlyUnexp && r.csvExported) return false;
+      if (targetMode === 'individual' && !selectedDocKeys.has(r.docKey)) return false;
+      return true;
+    });
+  }
+
+  function renderCurrentSelection() {
+    if (!previewData) return;
+    const scopedRows = getScopedValidRows();
+    currentChunks = AdminConfirmedCsvRender.renderSelectionView(
+      previewData, targetMode, selectedDocKeys, scopedRows
+    );
+  }
+
+  function onNativeDownloadClick(partIdx) {
+    const ch = currentChunks[partIdx];
+    if (!ch) return;
+    setTimeout(async () => {
+      setStatusBanner(`✅ 「${ch.filename}」（${ch.rowCount}件）をダウンロードしました。`, 'ok');
+      showNotice(`✅ 確定シフトCSV（${ch.rowCount}件）をダウンロードしました。`);
+      try {
+        await runServer('admin_markConfirmedCsvExported', [ch.entryIds], true);
+        const idSet = new Set(ch.entryIds);
+        if (previewData && Array.isArray(previewData.validRows)) {
+          previewData.validRows.forEach(r => { if (idSet.has(r.entryId)) r.csvExported = true; });
+        }
+        ((AdminCore.data && AdminCore.data.entries) || []).forEach(e => {
+          if (e && idSet.has(e.entryId)) e.csvExported = true;
+        });
+        updateTabBadgeFromCore();
+      } catch (e) {}
+    }, 900);
+  }
+
+  return {
+    updateTabBadgeFromCore,
+    onTabOpened,
+    loadPreview,
+    onChangeDoctorEmpType,
+    setTargetMode,
+    toggleDoctor,
+    toggleAllDoctors,
+    renderCurrentSelection,
+    onNativeDownloadClick
+  };
+})();
+</script>

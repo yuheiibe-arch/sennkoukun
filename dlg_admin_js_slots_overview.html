@@ -1,0 +1,174 @@
+<script>
+const AdminSlotsOverview = (() => {
+  const { esc } = AdminCore;
+  const { state } = AdminSlotsState;
+
+  function renderAreaOverviewCards(areaOverview, activeScope) {
+    const grid = document.getElementById('slotsAreaOverviewGrid');
+    if (!grid || !areaOverview) return;
+
+    const areas = [
+      { key: '関西', label: '関西エリア', accent: '#BE123C', softBg: '#FFF9FA' },
+      { key: '関東', label: '関東エリア', accent: '#1D4ED8', softBg: '#F8FAFC' }
+    ];
+
+    grid.innerHTML = areas.map(({ key, label, accent, softBg }) => {
+      const ov = areaOverview[key] || {};
+      const isEditing = activeScope === key;
+
+      let statePill = '<span class="st-pill" style="background:#D1FAE5;color:#065F46;border:1.5px solid #059669;">🟢 公開・受付中</span>';
+      if (ov.isPreparing) {
+        statePill = '<span class="st-pill" style="background:#FEF3C7;color:#92400E;border:1px solid #F59E0B;">🛠 準備中（医師非公開）</span>';
+      } else if (ov.stopAccept) {
+        statePill = '<span class="st-pill" style="background:#FFE4E6;color:#9F1239;border:1px solid #FB7185;">🔒 受付ロック中</span>';
+      }
+
+      const dlText = ov.deadlineShort
+        ? `期限：${esc(ov.deadlineShort)}${ov.remainText ? `（${esc(ov.remainText)}）` : ''}`
+        : '期限：未設定';
+
+      const slotMain = ov.boardTotalSlots > 0 ? `${Number(ov.boardTotalSlots).toLocaleString()} 枠` : '未出力（0枠）';
+      const slotSub = `募集中 ${ov.boardOpenSlots || 0} ／ 確定済 ${ov.boardConfirmedSlots || 0} ／ 除外設定 ${ov.exclusionCount || 0}件`;
+
+      const hasConflict = Number(ov.conflictCount || 0) > 0;
+      const hasPending = Number(ov.pendingCount || 0) > 0;
+
+      const conflictBoxHtml = hasConflict
+        ? `<button type="button" class="btn btn-xs" style="background:#FFF1F2;border:1.5px solid #F43F5E;color:#BE123C;font-weight:800;"
+             onclick="AdminSlotsConfig.jumpToAreaEntries('${key}', 'overlap')">⚠️ 重複（競合） ${ov.conflictCount}件を確認 ▶</button>`
+        : '<span style="font-size:11.5px;font-weight:700;color:#64748B;">重複（競合）：0件</span>';
+
+      const pendingLinkHtml = hasPending
+        ? `<button type="button" class="btn btn-xs" style="background:#FEF3C7;border:1px solid #D97706;color:#92400E;font-weight:800;"
+             onclick="AdminSlotsConfig.jumpToAreaEntries('${key}', '未処理')">未処理 ${ov.pendingCount}件を審査 ▶</button>`
+        : `<span style="font-size:11.5px;color:#475569;">未処理 0件 ／ 確定 ${ov.confirmedCount || 0}件</span>`;
+
+      const cardBorder = isEditing ? `2.5px solid ${accent}` : '1.5px solid #CBD5E1';
+
+      return `<div style="background:${softBg};border:${cardBorder};border-top:4px solid ${accent};border-radius:9px;padding:12px 14px;display:flex;flex-direction:column;gap:9px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <strong style="font-size:13.5px;color:#0F172A;">${esc(label)}</strong>
+          ${statePill}
+        </div>
+        <div style="font-size:11.5px;font-weight:700;color:#475569;">${dlText}</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div style="background:#FFFFFF;border:1px solid #E2E8F0;border-radius:7px;padding:8px 10px;">
+            <div style="font-size:11px;color:#64748B;font-weight:700;">公開募集枠数</div>
+            <div style="font-size:17px;font-weight:800;color:#0F172A;margin-top:1px;">${esc(slotMain)}</div>
+            <div style="font-size:10.5px;color:#475569;margin-top:2px;">${esc(slotSub)}</div>
+          </div>
+          <div style="background:#FFFFFF;border:1px solid ${hasConflict ? '#FDA4AF' : '#E2E8F0'};border-radius:7px;padding:8px 10px;">
+            <div style="font-size:11px;color:#64748B;font-weight:700;">応募・重複状況</div>
+            <div style="font-size:17px;font-weight:800;color:#0F172A;margin-top:1px;">${ov.entryCount || 0} 件 <span style="font-size:12px;font-weight:700;color:#475569;">（${ov.applicantCount || 0}名）</span></div>
+            <div style="font-size:10.5px;color:#475569;margin-top:2px;">確定 ${ov.confirmedCount || 0}件 ／ 未処理 ${ov.pendingCount || 0}件</div>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px;border-top:1px dashed #CBD5E1;">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">${conflictBoxHtml}${pendingLinkHtml}</div>
+          <button type="button" class="btn btn-xs ${isEditing ? 'btn-confirm' : ''}" onclick="AdminSlotsConfig.selectAreaAndLoad('${key}')">
+            ${isEditing ? `✓ ${key}の枠を表示中` : `${key}の空き枠を編集`}
+          </button>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  function applyInitControls(cfg) {
+    if (!cfg) return;
+    const baseFy = Number((cfg.autoPeriod && cfg.autoPeriod.fiscalYear) || new Date().getFullYear());
+    const autoLabel = (cfg.autoPeriod && cfg.autoPeriod.periodLabel)
+      ? `自動（${cfg.autoPeriod.fiscalYear}年度${cfg.autoPeriod.term}）`
+      : '自動判定';
+
+    const yrSel = document.getElementById('slotsTargetYearSel');
+    if (yrSel) {
+      const rawYr = String(cfg.rawTargetYear || '').trim();
+      const years = [baseFy - 1, baseFy, baseFy + 1];
+      if (rawYr && !years.includes(Number(rawYr))) {
+        years.push(Number(rawYr));
+        years.sort((a, b) => a - b);
+      }
+      yrSel.innerHTML = `<option value="">${esc(autoLabel)}</option>` +
+        years.map(y => `<option value="${y}">${y}年度</option>`).join('');
+      yrSel.value = rawYr;
+    }
+
+    const tmSel = document.getElementById('slotsTargetTermSel');
+    if (tmSel) tmSel.value = cfg.rawTargetTerm || '自動';
+
+    const pubSel = document.getElementById('slotsPublishScopeSel');
+    if (pubSel && cfg.publishScope) pubSel.value = cfg.publishScope;
+
+    const badge = document.getElementById('slotsCurrentConfigBadge');
+    if (badge && cfg.currentPeriod) {
+      badge.textContent = `対象：${cfg.currentPeriod.periodLabel} ／ 現在の公開範囲：${cfg.publishScope}`;
+    }
+
+    const sheetsLbl = document.getElementById('slotsResolvedSheetsLabel');
+    if (sheetsLbl && cfg.resolvedSheets) {
+      sheetsLbl.textContent = `参照中シート ⇒ 常勤：${cfg.resolvedSheets.DOCTOR_FULLTIME} ／ 定期非常勤：${cfg.resolvedSheets.DOCTOR_PARTTIME}`;
+    }
+
+    const scopeSel = document.getElementById('slotsCalcScopeSel');
+    state.currentPreviewScope = scopeSel ? scopeSel.value : '関西';
+    renderAreaOverviewCards(cfg.areaOverview, state.currentPreviewScope);
+  }
+
+  function syncAfterPreview() {
+    const res = state.previewData;
+    if (!res) return;
+
+    const ws = document.getElementById('slotsResultWorkspace');
+    if (ws) ws.style.display = 'block';
+
+    const wsTitle = document.getElementById('slotsWorkspaceTitle');
+    if (wsTitle) {
+      const scName = state.currentPreviewScope === 'すべて' ? '全国（関西＋関東）' : `${state.currentPreviewScope}エリア`;
+      wsTitle.textContent = `${scName} の空き枠一覧・公開除外チェック`;
+    }
+
+    const pubSel = document.getElementById('slotsPublishScopeSel');
+    if (pubSel && res.publishScope) pubSel.value = res.publishScope;
+
+    const badge = document.getElementById('slotsCurrentConfigBadge');
+    if (badge && res.period) {
+      badge.textContent = `対象：${res.period.periodLabel} ／ 現在の公開範囲：${res.publishScope}`;
+    }
+
+    if (res.areaOverview) renderAreaOverviewCards(res.areaOverview, state.currentPreviewScope);
+
+    const sheetsLbl = document.getElementById('slotsResolvedSheetsLabel');
+    if (sheetsLbl && res.resolvedSheets) {
+      sheetsLbl.textContent = `参照中シート ⇒ 常勤：${res.resolvedSheets.DOCTOR_FULLTIME} ／ 定期非常勤：${res.resolvedSheets.DOCTOR_PARTTIME}`;
+    }
+
+    const statusBox = document.getElementById('slotsParseStatusBox');
+    if (statusBox) {
+      const warns = res.warnings || [];
+      const errs = res.parseErrors || [];
+      if (warns.length === 0 && errs.length === 0) {
+        statusBox.style.color = '#0F766E';
+        statusBox.textContent = '✓ シフト備考・拠点名の解析エラー 0件（院外勤務・MQC・休業行は自動除外済）';
+      } else {
+        statusBox.style.color = '#B45309';
+        const sample = warns.concat(errs.slice(0, 3).map(e => `${e.target}: ${e.message}`));
+        statusBox.textContent = `⚠️ 確認事項 ${warns.length + errs.length}件：${sample.join(' ／ ')}`;
+      }
+    }
+
+    const bases = res.bases || [];
+    const baseSel = document.getElementById('slotsBaseFilterSel');
+    if (baseSel) {
+      const prev = baseSel.value;
+      baseSel.innerHTML = `<option value="">すべての拠点（${bases.length}拠点）</option>` +
+        bases.map(b => `<option value="${esc(b.baseKey)}" ${b.baseKey === prev ? 'selected' : ''}>${esc(b.displayName)}（${esc(b.area)}）</option>`).join('');
+    }
+    const manBaseSel = document.getElementById('manualExclBaseSel');
+    if (manBaseSel) {
+      manBaseSel.innerHTML = bases.map(b => `<option value="${esc(b.baseKey)}">${esc(b.displayName)}（${esc(b.area)}）</option>`).join('');
+    }
+  }
+
+  return { renderAreaOverviewCards, applyInitControls, syncAfterPreview };
+})();
+</script>

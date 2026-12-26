@@ -1,8 +1,9 @@
 <!-- dlg_admin_js_mail_composer.html -->
 <script>
 const AdminMailComposer = (() => {
-  const { data, CC_ADDRESS, esc, getWeeklyGroupEntries, formatWeeklyMailBlock } = AdminCore;
+  const { data, CC_ADDRESS, esc } = AdminCore;
   const unlockedLicenses = new Set();
+  let showSentDoctors = false;
 
   function isManuallyUnlocked(docItem) {
     const lic = String((docItem && docItem.licenseNo) || '').trim();
@@ -10,10 +11,30 @@ const AdminMailComposer = (() => {
     return unlockedLicenses.has(lic) || (nm && unlockedLicenses.has(nm));
   }
 
+  function buildDefaultMailBody(docItem) {
+    return AdminMailTemplate.buildDefaultMailBody(docItem, isManuallyUnlocked(docItem));
+  }
+
+  function getMailSubject() {
+    return AdminMailTemplate.getMailSubject();
+  }
+
+  function toggleShowSentDoctors() {
+    cacheEdit();
+    showSentDoctors = !showSentDoctors;
+    renderMail();
+  }
+
+  function getVisibleDoctorsList() {
+    const all = AdminMailStats.getDoctorsList();
+    if (showSentDoctors) return all;
+    return all.filter(d => !AdminMailStats.isDoctorLockedAfterSend(d) || isManuallyUnlocked(d));
+  }
+
   function unlockDoctor(licOrName) {
     if (!licOrName) return;
     unlockedLicenses.add(String(licOrName).trim());
-    const doctors = AdminMailStats.getDoctorsList();
+    const doctors = getVisibleDoctorsList();
     const idx = doctors.findIndex(d =>
       String(d.licenseNo || '').trim() === String(licOrName).trim() ||
       String(d.name || '').trim() === String(licOrName).trim()
@@ -26,141 +47,8 @@ const AdminMailComposer = (() => {
     renderMail();
   }
 
-  function getMailSubject() {
-    const baseSubj = AdminCore.getFixedSubject();
-    return baseSubj.indexOf('【送信専用】') === 0 ? baseSubj : `【送信専用】${baseSubj}`;
-  }
-
-  function getPeriodLeadTitle() {
-    const fyLabel = (data.period && data.period.fiscalYear)
-      ? `${data.period.fiscalYear}年度`
-      : AdminCore.getFiscalYearLabel().replace(/先行応募.*$/, '');
-    const termPart = (data.period && data.period.term) ? `（${data.period.term}）` : '';
-    return `${fyLabel}先行応募${termPart}`;
-  }
-
-  function formatWageSuffix(entry) {
-    if (!entry) return '日給：別途ご案内';
-    const raw = entry.dailyWage !== undefined && entry.dailyWage !== null && entry.dailyWage !== ''
-      ? entry.dailyWage
-      : (entry.wage !== undefined && entry.wage !== null && entry.wage !== '' ? entry.wage : '');
-    const num = Number(String(raw).replace(/[,円\s]/g, ''));
-    if (raw === '' || isNaN(num) || num <= 0) return '日給：別途ご案内';
-    const fmt = num.toLocaleString('ja-JP');
-    if (entry.isProvisional) {
-      const refRaw = entry.prevYearHourlyWage || entry.refHourlyWage || '';
-      const refNum = Number(String(refRaw).replace(/[,円\s]/g, ''));
-      if (!isNaN(refNum) && refNum > 0) {
-        return `仮日給：${fmt}円（※昨年度実績：時給${refNum.toLocaleString('ja-JP')}円／確定後に正式案内）`;
-      }
-      return `仮日給：${fmt}円（※確定後に正式案内）`;
-    }
-    return `日給：${fmt}円`;
-  }
-
-  function buildDefaultMailBody(docItem) {
-    const docEntries = (data.entries || []).filter(e =>
-      e && e.status !== '取り下げ' &&
-      String(e.licenseNo || e.name || '').trim() === String(docItem.licenseNo || docItem.name || '').trim()
-    );
-    const manualUnlock = isManuallyUnlocked(docItem);
-    const hasSentHistory = docEntries.some(e => e.mailStatus === '送信済');
-    const currentEntries = (hasSentHistory && !manualUnlock)
-      ? docEntries.filter(e => e.mailStatus !== '送信済')
-      : docEntries;
-    const pastSentEntries = (hasSentHistory && !manualUnlock)
-      ? docEntries.filter(e => e.mailStatus === '送信済').slice().sort((a, b) => (a.ymd < b.ymd ? -1 : 1))
-      : [];
-
-    const confirmedEntries = currentEntries.filter(e => e.status === '確定').slice()
-      .sort((a, b) => (a.ymd < b.ymd ? -1 : (a.ymd > b.ymd ? 1 : Number(a.startHour || 0) - Number(a.startHour || 0))));
-    const rejectedEntries = currentEntries.filter(e => e.status === '見送り').slice()
-      .sort((a, b) => (a.ymd < b.ymd ? -1 : (a.ymd > b.ymd ? 1 : Number(a.startHour || 0) - Number(a.startHour || 0))));
-
-    const usedEntryIds = new Set();
-    const weeklyLines = [];
-    const spotLines = [];
-
-    confirmedEntries.forEach(ce => {
-      if (usedEntryIds.has(String(ce.entryId))) return;
-      const wGroup = getWeeklyGroupEntries(ce).filter(g => g.status === '確定' && (manualUnlock || g.mailStatus !== '送信済'));
-      if (wGroup.length >= 2) {
-        wGroup.forEach(g => usedEntryIds.add(String(g.entryId)));
-        weeklyLines.push(`${formatWeeklyMailBlock(wGroup)} ／ ${formatWageSuffix(ce)}`);
-      } else {
-        usedEntryIds.add(String(ce.entryId));
-        const ymdSlash = String(ce.ymd || '').replace(/-/g, '/');
-        const sH = `${String(Number(ce.startHour || 0)).padStart(2, '0')}:00`;
-        const eH = `${String(Number(ce.endHour || 0)).padStart(2, '0')}:00`;
-        spotLines.push(`${ymdSlash}（${ce.dowJa || ''}） 【${ce.base}】 ${sH}～${eH} ／ ${formatWageSuffix(ce)}`);
-      }
-    });
-
-    const periodTitle = getPeriodLeadTitle();
-    const leadDesc = (hasSentHistory && !manualUnlock)
-      ? `${periodTitle}につきまして、追加でご応募いただいた枠の確認結果をご案内いたします。`
-      : `${periodTitle}につきまして、確認結果をご案内いたします。`;
-
-    const allConfirmedLines = weeklyLines.concat(spotLines);
-    const confirmedHeading = `■ ${(hasSentHistory && !manualUnlock) ? '今回の' : ''}ご勤務確定のシフト`;
-
-    const lines = [
-      `${docItem.name} 先生`,
-      '',
-      '平素より格別のご高配を賜り、厚く御礼申し上げます。',
-      'キャップスクリニック ドクターサポート事務局です。',
-      '',
-      leadDesc,
-      '',
-      confirmedHeading,
-      allConfirmedLines.length > 0 ? allConfirmedLines.join('\n') : '・今回ご勤務確定となった枠はございません。'
-    ];
-
-    if (rejectedEntries.length > 0) {
-      lines.push('', '■ 見送り枠');
-      rejectedEntries.forEach(re => {
-        const ymdSlash = String(re.ymd || '').replace(/-/g, '/');
-        lines.push(`${ymdSlash}（${re.dowJa || ''}） 【${re.base}】 ${String(Number(re.startHour || 0)).padStart(2, '0')}:00～${String(Number(re.endHour || 0)).padStart(2, '0')}:00`);
-      });
-    }
-
-    if (pastSentEntries.length > 0) {
-      lines.push('', '----------------------------------------', '■ 過去の応募（メール送信済・ご参考）');
-      pastSentEntries.forEach(pe => {
-        const ymdSlash = String(pe.ymd || '').replace(/-/g, '/');
-        lines.push(`${ymdSlash}（${pe.dowJa || ''}） 【${pe.base}】 ${String(Number(pe.startHour || 0)).padStart(2, '0')}:00～${String(Number(pe.endHour || 0)).padStart(2, '0')}:00（${pe.status}）`);
-      });
-    }
-
-    lines.push(
-      '',
-      '※本メールでのご勤務確定のご案内とドクターサイト上のシフト反映は即時連動しておりません。',
-      'ドクターサイトにて順次確定作業を行い、自動送信メールに添付の労働条件通知書発行をもって最終確定となります。',
-      ' 最終確定後は、ドクターサイト「キャンセル申請」よりお願いいたします。',
-      '',
-      '※本メールは送信専用のため、ご質問等はドクターサイト「お問い合わせ」よりご連絡をお願いいたします。',
-      '',
-      '－－－－－－－－－－－－－－－－－－－－－－－－CAPS－■',
-      '医療法人社団ナイズ キャップスクリニック  ドクターサポート事務局',
-      'TEL：050-3187-6647',
-      'Email：doctor-support@caps365.jp',
-      '',
-      '◇CAPS株式会社：https://caps365.jp/',
-      '◇医療社団法人ナイズ：https://www.mnys.jp/?caps365-top-bnr',
-      '住所：東京都港区六本木7-18-18住友不動産六本木通ビル 2F',
-      'TEL：03-6804-5006 FAX：03-6404-5900',
-      '■－CAPS－－－－－－－－－－－－－－－－－－－－－－－■'
-    );
-    return lines.join('\n');
-  }
-
-  function isLegacyCachedBody(txt) {
-    if (typeof txt !== 'string') return false;
-    return txt.indexOf('審査結果をご案内いたします') !== -1 || txt.indexOf('キャップスクリニック事務局です。') !== -1;
-  }
-
   function resetCurrentDoctorBody() {
-    const doctors = AdminMailStats.getDoctorsList();
+    const doctors = getVisibleDoctorsList();
     const curDoc = doctors[data.activeMailIdx];
     if (!curDoc) return;
     delete data.mailEdits[String(curDoc.licenseNo)];
@@ -168,9 +56,44 @@ const AdminMailComposer = (() => {
   }
 
   function onMailStaffChanged(newStaff) {
+    const prevStaff = AdminMailTemplate.resolveOperatorStaffName(null);
     data.selectedStaff = newStaff || '';
+    const nextStaff = AdminMailTemplate.resolveOperatorStaffName(null);
+
+    if (prevStaff && nextStaff && prevStaff !== nextStaff) {
+      Object.keys(data.mailEdits || {}).forEach(k => {
+        const body = data.mailEdits[k];
+        if (typeof body !== 'string') return;
+        data.mailEdits[k] = body
+          .replace(`ドクターサポート事務局の${prevStaff}です。`, `ドクターサポート事務局の${nextStaff}です。`)
+          .replace(`シフト管理チーム\n${prevStaff}です。`, `シフト管理チーム\n${nextStaff}です。`);
+      });
+    }
+
     AdminCore.syncStaffSelectors();
     renderMail();
+  }
+
+  function renderSentToggleButton(sentHiddenCount, totalSentCount) {
+    const staffSel = document.getElementById('adminStaffSelect');
+    if (!staffSel || !staffSel.parentElement) return;
+    let btn = document.getElementById('toggleSentMailDocsBtn');
+    if (totalSentCount === 0) {
+      if (btn) btn.style.display = 'none';
+      return;
+    }
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.id = 'toggleSentMailDocsBtn';
+      btn.type = 'button';
+      btn.className = 'btn btn-xs';
+      btn.onclick = toggleShowSentDoctors;
+      staffSel.parentElement.appendChild(btn);
+    }
+    btn.style.display = 'inline-flex';
+    btn.textContent = showSentDoctors
+      ? `送信済みを隠す（${totalSentCount}名）`
+      : `送信済みを表示（${sentHiddenCount}名）`;
   }
 
   function renderRecipientTabs(doctors) {
@@ -178,30 +101,52 @@ const AdminMailComposer = (() => {
     if (!tabsEl) return;
     const checkedDocs = doctors.map((d, idx) => ({ doc: d, idx })).filter(item => data.selectedLicenses.has(String(item.doc.licenseNo)));
     const tabItems = checkedDocs.length > 0 ? checkedDocs : (doctors[data.activeMailIdx] ? [{ doc: doctors[data.activeMailIdx], idx: data.activeMailIdx }] : []);
-    tabsEl.innerHTML = tabItems.map(item => `<button type="button" class="${item.idx === data.activeMailIdx ? 'btn btn-confirm btn-xs' : 'btn btn-xs'}" onclick="AdminMailStats.selectMailDoctor(${item.idx})">${esc(item.doc.name)} 先生</button>`).join('');
+    tabsEl.innerHTML = tabItems.map(item =>
+      `<button type="button" class="${item.idx === data.activeMailIdx ? 'btn btn-confirm btn-xs' : 'btn btn-xs'}" onclick="AdminMailStats.selectMailDoctor(${item.idx})">${esc(item.doc.name)} 先生</button>`
+    ).join('');
   }
 
   function renderMail() {
     const tbody = document.getElementById('mailDoctorTableBody');
     if (!tbody) return;
-    const doctors = AdminMailStats.getDoctorsList();
-    if (doctors.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="6" style="padding:16px;text-align:center;color:#64748B;font-weight:700;">対象医師データはありません。</td></tr>';
-      const tabsEl = document.getElementById('mailTargetTabs');
-      if (tabsEl) tabsEl.innerHTML = '';
-      return;
-    }
-    doctors.forEach(d => {
+
+    const allDoctors = AdminMailStats.getDoctorsList();
+    allDoctors.forEach(d => {
       if (AdminMailStats.isDoctorLockedAfterSend(d) && !isManuallyUnlocked(d)) {
         data.selectedLicenses.delete(String(d.licenseNo));
       }
     });
+
+    const totalSentCount = allDoctors.filter(d => AdminMailStats.isDoctorLockedAfterSend(d) && !isManuallyUnlocked(d)).length;
+    const doctors = getVisibleDoctorsList();
+    renderSentToggleButton(totalSentCount, totalSentCount);
+
+    if (doctors.length === 0) {
+      const emptyMsg = totalSentCount > 0
+        ? `未送信の対象医師はいません（送信済み ${totalSentCount}名は非表示中）。`
+        : '対象医師データはありません。';
+      tbody.innerHTML = `<tr><td colspan="6" style="padding:16px;text-align:center;color:#64748B;font-weight:700;">${esc(emptyMsg)}</td></tr>`;
+      const tabsEl = document.getElementById('mailTargetTabs');
+      if (tabsEl) tabsEl.innerHTML = '';
+      ['mailToInput', 'mailSubjectInput', 'mailBodyInput'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      return;
+    }
+
     if (data.activeMailIdx >= doctors.length) data.activeMailIdx = 0;
 
     tbody.innerHTML = doctors.map((d, idx) => {
-      const docEntries = (data.entries || []).filter(e => e && e.status !== '取り下げ' && String(e.licenseNo || e.name || '').trim() === String(d.licenseNo || d.name || '').trim());
-      const rawLocked = AdminMailStats.isDoctorLockedAfterSend(d);
-      const locked = rawLocked && !isManuallyUnlocked(d);
+      const docEntries = (data.entries || []).filter(e =>
+        e && e.status !== '取り下げ' && String(e.licenseNo || e.name || '').trim() === String(d.licenseNo || d.name || '').trim()
+      );
+      const fullTime = AdminMailTemplate.isDoctorFullTime(d, docEntries);
+      const roleTag = fullTime
+        ? '<span class="st-pill" style="background:#DBEAFE;color:#1E3A8A;border:1px solid #93C5FD;font-size:10px;padding:1px 6px;margin-left:4px;">常勤</span>'
+        : '<span class="st-pill" style="background:#F1F5F9;color:#334155;border:1px solid #CBD5E1;font-size:10px;padding:1px 6px;margin-left:4px;">非常勤</span>';
+
+      const locked = AdminMailStats.isDoctorLockedAfterSend(d) && !isManuallyUnlocked(d);
       const sendable = AdminMailStats.isDoctorSendable(d);
       const checked = !locked && data.selectedLicenses.has(String(d.licenseNo)) ? 'checked' : '';
       const sentLabel = AdminMailStats.formatSentDateLabel(d, docEntries);
@@ -213,13 +158,13 @@ const AdminMailComposer = (() => {
              <button type="button" class="btn btn-xs" onclick="event.stopPropagation();AdminMailActions.openUnlockPopup('${unlockKey}', '${esc(d.name)}')">ロック解除</button>
            </div>`
         : (sendable
-            ? '<span class="st-pill st-確定">全件完了</span>'
+            ? '<span class="st-pill st-確定">送信可（未送信）</span>'
             : `<span class="st-pill st-未処理">未処${d.pendingCount}件</span>`);
 
       return `<tr style="${idx === data.activeMailIdx ? 'background:#EFF6FF;' : ''}" onclick="AdminMailStats.selectMailDoctor(${idx})">
         <td onclick="event.stopPropagation()"><input type="checkbox" ${checked} ${sendable ? '' : 'disabled'} onchange="AdminMailStats.toggleMailSelect('${esc(d.licenseNo)}', this.checked)"></td>
-        <td><strong>${esc(d.name)} 先生</strong><br><span style="font-size:11px;color:#64748B;">${esc(d.email || '')}</span></td>
-        <td>${esc(d.staffName || data.selectedStaff || '—')}</td>
+        <td><strong>${esc(d.name)} 先生</strong>${roleTag}<br><span style="font-size:11px;color:#64748B;">${esc(d.email || '')}</span></td>
+        <td>${esc(data.selectedStaff || d.staffName || '未選択')}</td>
         <td>${reviewHtml}</td>
         <td>採用 ${d.confirmedCount || 0}件 ／ 見送 ${d.rejectedCount || 0}件</td>
         <td>${locked ? `<span style="color:#DC2626;font-weight:700;">${esc(sentLabel)}</span>` : esc(d.draftStatus || '未作成')}</td>
@@ -230,20 +175,21 @@ const AdminMailComposer = (() => {
     const curDoc = doctors[data.activeMailIdx];
     if (curDoc) {
       const licKey = String(curDoc.licenseNo);
-      if (isLegacyCachedBody(data.mailEdits[licKey])) {
+      if (AdminMailTemplate.isStaleCachedBody(data.mailEdits[licKey], curDoc)) {
         delete data.mailEdits[licKey];
       }
       document.getElementById('mailToInput').value = curDoc.email || '';
       document.getElementById('mailCcInput').value = CC_ADDRESS;
       document.getElementById('mailSubjectInput').value = getMailSubject();
+      const defaultBody = buildDefaultMailBody(curDoc);
       const edited = data.mailEdits[licKey];
-      document.getElementById('mailBodyInput').value = edited !== undefined ? edited : buildDefaultMailBody(curDoc);
+      document.getElementById('mailBodyInput').value = edited !== undefined ? edited : defaultBody;
     }
   }
 
   function selectMailDoctor(idx) { cacheEdit(); data.activeMailIdx = idx; renderMail(); }
   function toggleMailSelect(lic, checked) {
-    const doctors = AdminMailStats.getDoctorsList();
+    const doctors = getVisibleDoctorsList();
     const doc = doctors.find(d => String(d.licenseNo) === String(lic));
     if (!doc || !AdminMailStats.isDoctorSendable(doc)) { renderMail(); return; }
     if (checked) {
@@ -256,7 +202,7 @@ const AdminMailComposer = (() => {
     renderMail();
   }
   function toggleSelectAllMail(checked) {
-    AdminMailStats.getDoctorsList().forEach(d => {
+    getVisibleDoctorsList().forEach(d => {
       if (AdminMailStats.isDoctorSendable(d)) {
         if (checked) data.selectedLicenses.add(String(d.licenseNo));
         else data.selectedLicenses.delete(String(d.licenseNo));
@@ -265,14 +211,19 @@ const AdminMailComposer = (() => {
     renderMail();
   }
   function cacheEdit() {
-    const doctors = AdminMailStats.getDoctorsList();
+    const doctors = getVisibleDoctorsList();
     const curDoc = doctors[data.activeMailIdx];
     const bodyEl = document.getElementById('mailBodyInput');
-    if (curDoc && bodyEl) data.mailEdits[String(curDoc.licenseNo)] = bodyEl.value;
+    if (!curDoc || !bodyEl || !bodyEl.value) return;
+    const licKey = String(curDoc.licenseNo);
+    const defaultBody = buildDefaultMailBody(curDoc);
+    if (bodyEl.value === defaultBody) delete data.mailEdits[licKey];
+    else data.mailEdits[licKey] = bodyEl.value;
   }
 
   return {
-    isManuallyUnlocked, unlockDoctor, resetCurrentDoctorBody,
+    isDoctorFullTime: (d, e) => AdminMailTemplate.isDoctorFullTime(d, e),
+    isManuallyUnlocked, unlockDoctor, toggleShowSentDoctors, resetCurrentDoctorBody,
     getMailSubject, buildDefaultMailBody, onMailStaffChanged,
     renderMail, selectMailDoctor, toggleMailSelect, toggleSelectAllMail, cacheEdit
   };

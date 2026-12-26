@@ -1,4 +1,23 @@
 <!-- dlg_admin_modals.html -->
+<!-- ワークベンチ入場時の操作担当者（担当）必須選択ゲート -->
+<div id="staffEntryGateModal" class="pop-backdrop" style="z-index:8500;background:rgba(15,23,42,0.72);backdrop-filter:blur(4px);">
+  <div class="pop-dialog" role="dialog" aria-modal="true" style="max-width:520px;border:2px solid #0F172A;">
+    <div class="pop-header" style="background:#0F172A;">
+      <strong style="font-size:14.5px;">👤 操作担当者（担当）を選択してください</strong>
+    </div>
+    <div class="pop-body" style="padding:18px 20px;">
+      <p style="margin:0 0 14px;font-size:13px;font-weight:700;color:#1E293B;line-height:1.6;">
+        ワークベンチを開始する前に、今回操作を行う<strong>ご自身の担当者名</strong>をクリックしてください。<br>
+        <span style="font-size:11.5px;font-weight:600;color:#475569;">※採否履歴の記録・結果メール・紹介会社転送メールの担当者名に自動反映されます（後から画面右上の「担当」欄でも変更可能です）。</span>
+      </p>
+      <div id="staffEntryGateButtons" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;"></div>
+      <div style="margin-top:14px;font-size:11px;color:#64748B;">
+        ※選択肢にお名前がない場合は、スプレッドシートの「担当者」シートへ氏名を追加してください。
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="deadlineConfigModal" class="pop-backdrop" onclick="if(event.target===this)AdminCore.closeDeadlineModal()">
   <div class="pop-dialog" role="dialog" aria-modal="true" style="max-width:680px;">
     <div class="pop-header">
@@ -77,6 +96,24 @@
     <div class="pop-footer" style="justify-content:flex-end;">
       <button type="button" class="btn" onclick="AdminCore.closeDeadlineModal()">キャンセル</button>
       <button type="button" class="btn btn-confirm" onclick="AdminCore.saveDeadlineAndLock()">保存して即時反映</button>
+    </div>
+  </div>
+</div>
+
+<!-- 重要操作（メール送信等）用のUI確認モーダル -->
+<div id="adminConfirmModal" class="pop-backdrop" onclick="if(event.target===this)AdminCore.resolveConfirmDialog(false)">
+  <div class="pop-dialog" role="dialog" aria-modal="true" style="max-width:520px;">
+    <div class="pop-header">
+      <strong id="adminConfirmTitle" style="font-size:14px;">送信内容の確認</strong>
+      <button type="button" class="btn btn-light btn-xs" onclick="AdminCore.resolveConfirmDialog(false)">✕</button>
+    </div>
+    <div class="pop-body" style="overflow-y:auto;">
+      <div id="adminConfirmMessage" style="font-size:13px;font-weight:800;color:#0F172A;line-height:1.6;white-space:pre-line;"></div>
+      <div id="adminConfirmDetail" style="display:none;margin-top:10px;padding:10px 12px;background:#F8FAFC;border:1px solid #CBD5E1;border-radius:7px;font-size:12px;color:#334155;line-height:1.6;white-space:pre-line;max-height:220px;overflow-y:auto;"></div>
+    </div>
+    <div class="pop-footer" style="justify-content:flex-end;">
+      <button type="button" class="btn" onclick="AdminCore.resolveConfirmDialog(false)">キャンセル</button>
+      <button type="button" id="adminConfirmOkBtn" class="btn btn-success" onclick="AdminCore.resolveConfirmDialog(true)">送信する</button>
     </div>
   </div>
 </div>

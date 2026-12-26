@@ -36,7 +36,6 @@
     box-shadow: 0 4px 10px rgba(15, 23, 42, 0.1);
   }
 
-  /* 機能ごとの独立カラーアクセント（非選択時は上部ライン＋淡色ホバー、選択時はソリッド反転） */
   .tab-btn.t-review { border-top-color: #1D4ED8 !important; }
   .tab-btn.t-review:hover:not(.active) { background: #EFF6FF !important; border-color: #93C5FD !important; border-top-color: #1D4ED8 !important; }
   .tab-btn.t-review.active {
@@ -73,6 +72,15 @@
     box-shadow: 0 4px 12px rgba(67, 56, 202, 0.28);
   }
 
+  .tab-btn.t-csv { border-top-color: #059669 !important; }
+  .tab-btn.t-csv:hover:not(.active) { background: #ECFDF5 !important; border-color: #6EE7B7 !important; border-top-color: #059669 !important; }
+  .tab-btn.t-csv.active {
+    background: #047857 !important;
+    border-color: #047857 !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 4px 12px rgba(4, 120, 87, 0.28);
+  }
+
   .tab-btn.t-stats { border-top-color: #475569 !important; }
   .tab-btn.t-stats:hover:not(.active) { background: #F8FAFC !important; border-color: #94A3B8 !important; border-top-color: #475569 !important; }
   .tab-btn.t-stats.active {
@@ -98,7 +106,6 @@
     .tab-btn.t-slots { margin-left: 0; }
   }
 
-  /* 選択中タブ内のカウントピルも視認性を確保 */
   .tab-btn .tab-cnt {
     min-width: 58px;
     padding: 2px 8px;

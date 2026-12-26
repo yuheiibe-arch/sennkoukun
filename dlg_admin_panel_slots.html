@@ -1,98 +1,100 @@
 <section id="panel-slots" style="display:none;">
-  <div class="card" style="border-left:5px solid #0284C7;">
+  <!-- 1. 関西・関東 エリア別 公開・募集枠・応募ステータスボード -->
+  <div class="card" style="border-left:5px solid #0F172A;">
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
       <div>
-        <strong class="card-title" style="font-size:14.5px;">STEP 1. ナイズ同期ミラー連携・対象期・エリアを選択</strong>
-        <div style="font-size:11.5px;color:#475569;margin-top:2px;">エリアごとに参照シート（_関西／_関東）を独立保持するため、片方のエリアを取り込んでも他方のエリアは上書きされません。ミラーの「拠点名」シートも保護されます。</div>
+        <strong class="card-title" style="font-size:14.5px;">エリア別 公開・募集枠・応募ステータス</strong>
+        <span id="slotsCurrentConfigBadge" style="margin-left:8px;font-size:11.5px;font-weight:800;background:#E0F2FE;color:#0369A1;padding:3px 10px;border-radius:999px;">対象期間を確認中...</span>
       </div>
-      <span id="slotsCurrentConfigBadge" style="font-size:11.5px;font-weight:800;background:#E0F2FE;color:#0369A1;padding:4px 10px;border-radius:999px;">設定読込中...</span>
+      <button type="button" class="btn btn-xs" onclick="AdminCore.openDeadlineModal()">⏰ エリア別の公開範囲・回答期限・ロック設定</button>
     </div>
 
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;padding:12px;">
-      <div>
-        <label class="lbl-bold" for="slotsCalcScopeSel" style="display:block;margin-bottom:4px;">① 算出・同期するエリア</label>
-        <select id="slotsCalcScopeSel" style="width:100%;font-weight:700;" onchange="AdminSlotsConfig.onCalcScopeChanged(this.value)">
-          <option value="すべて">すべて（関東 ＋ 関西）</option>
-          <option value="関東">関東エリアのみ</option>
-          <option value="関西">関西エリアのみ</option>
-        </select>
-      </div>
+    <div id="slotsAreaOverviewGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;"></div>
+  </div>
 
-      <div>
-        <label class="lbl-bold" for="slotsSourceModeSel" style="display:block;margin-bottom:4px;">② mnysへ請求する医師情報ソース</label>
-        <select id="slotsSourceModeSel" style="width:100%;font-weight:700;">
-          <option value="auto">自動判定（本番にあれば本番／無ければ移行シート）</option>
-          <option value="production">医師情報本番を優先</option>
-          <option value="migration">移行シート（(調整)シート）を優先</option>
-        </select>
-      </div>
+  <!-- 2. 最新データ取得 ＆ 空き枠抽出バー（1ボタン一貫実行＋リアルタイム進捗表示） -->
+  <div class="card" style="border-left:5px solid #0284C7;">
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px;">
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;flex:1;min-width:280px;">
+        <div style="min-width:170px;">
+          <label class="lbl-bold" for="slotsCalcScopeSel" style="display:block;margin-bottom:4px;">抽出・編集するエリア</label>
+          <select id="slotsCalcScopeSel" style="width:100%;font-weight:800;" onchange="AdminSlotsConfig.onCalcScopeChanged(this.value)">
+            <option value="関西">関西エリア</option>
+            <option value="関東">関東エリア</option>
+            <option value="すべて">全国（関西 ＋ 関東）</option>
+          </select>
+        </div>
 
-      <div>
-        <label class="lbl-bold" for="slotsTargetYearSel" style="display:block;margin-bottom:4px;">③ 対象年度・期</label>
-        <div style="display:flex;gap:6px;">
-          <select id="slotsTargetYearSel" style="flex:1;font-weight:700;">
-            <option value="">自動判定（次期）</option>
-            <option value="2026">2026年度</option>
-            <option value="2027">2027年度</option>
-            <option value="2028">2028年度</option>
+        <div style="min-width:215px;">
+          <label class="lbl-bold" for="slotsSourceModeSel" style="display:block;margin-bottom:4px;">医師データ取得元</label>
+          <select id="slotsSourceModeSel" style="width:100%;font-weight:700;">
+            <option value="auto">自動（本番にあれば本番／無ければ移行シート）</option>
+            <option value="migration">移行シート（(調整)シート）を優先</option>
+            <option value="production">医師情報本番を優先</option>
           </select>
-          <select id="slotsTargetTermSel" style="flex:1;font-weight:700;">
-            <option value="自動">期：自動判定</option>
-            <option value="上期">上期（4〜9月）</option>
-            <option value="下期">下期（10〜3月）</option>
-          </select>
+        </div>
+
+        <div style="min-width:220px;">
+          <label class="lbl-bold" for="slotsTargetYearSel" style="display:block;margin-bottom:4px;">対象年度・期</label>
+          <div style="display:flex;gap:5px;">
+            <select id="slotsTargetYearSel" style="flex:1;font-weight:700;">
+              <option value="">自動判定</option>
+            </select>
+            <select id="slotsTargetTermSel" style="flex:1;font-weight:700;">
+              <option value="自動">期：自動</option>
+              <option value="上期">上期（4〜9月）</option>
+              <option value="下期">下期（10〜3月）</option>
+            </select>
+          </div>
         </div>
       </div>
 
-      <div style="display:flex;align-items:flex-end;">
-        <button type="button" class="btn btn-confirm" style="width:100%;justify-content:center;padding:8px 14px;font-size:13px;" onclick="AdminSlotsConfig.runPreviewCalculation()">
-          🔍 ミラーから空き枠を計算・表示
+      <div class="btn-group" style="align-items:center;">
+        <button type="button" id="slotsSyncAndCalcBtn" class="btn btn-confirm" style="padding:9px 16px;font-size:13px;" onclick="AdminSlotsConfig.syncLatestAndExtract()">
+          🔄 最新データを同期して空き枠を抽出
+        </button>
+        <button type="button" id="slotsQuickCalcBtn" class="btn" style="padding:9px 13px;font-size:12.5px;" onclick="AdminSlotsConfig.runPreviewCalculation(false)">
+          ⚡ 取得済データから即表示
         </button>
       </div>
     </div>
 
-    <div style="margin-top:10px;padding:10px 12px;background:#EFF6FF;border:1.5px solid #93C5FD;border-radius:8px;display:flex;flex-direction:column;gap:8px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-        <div style="font-size:12px;color:#1E3A8A;line-height:1.45;">
-          <strong>📥 mnys暗号化メール自動同期（医師情報 ＋ 対象期時給 ＋ 休館日 ／ ミラー「拠点名」保護）：</strong><br>
-          <span id="slotsSyncStatusText" style="font-weight:700;color:#0F172A;">①で請求すると約1〜2分で自動取込・退避アーカイブ・募集枠反映まで完了します（即時反映したい場合のみ②を押してください）。</span>
+    <!-- インライン進捗トラッカー（同期実行中・計算中に表示） -->
+    <div id="slotsSyncProgressBox" style="display:none;margin-top:12px;padding:12px 14px;background:#F0F9FF;border:1.5px solid #7DD3FC;border-radius:8px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span id="slotsProgressSpinner" style="display:inline-block;width:14px;height:14px;border:2.5px solid #0284C7;border-right-color:transparent;border-radius:50%;animation:bigSpin 0.75s linear infinite;"></span>
+          <strong id="slotsProgressTitle" style="font-size:12.5px;color:#0C4A6E;">最新データを取得しています...</strong>
         </div>
-        <div class="btn-group">
-          <button type="button" class="btn btn-shift btn-xs" style="padding:6px 11px;font-size:12px;" onclick="AdminSlotsConfig.requestDoctorInfoFromMnys()">
-            ① 選択エリアの最新データをmnysへ請求（自動反映）
-          </button>
-          <button type="button" class="btn btn-success btn-xs" style="padding:6px 11px;font-size:12px;" onclick="AdminSlotsConfig.pullAndApplyDoctorInfo()">
-            ② 今すぐ受信確認・反映
-          </button>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span id="slotsProgressElapsed" style="font-size:11.5px;font-weight:800;color:#0369A1;"></span>
+          <button type="button" id="slotsCancelWaitBtn" class="btn btn-xs" style="display:none;" onclick="AdminSlotsConfig.stopPollingToBackground()">待機を閉じる（裏で自動反映）</button>
         </div>
       </div>
-
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px dashed #BFDBFE;">
-        <span style="font-size:11.5px;font-weight:800;color:#1E3A8A;">🔗 CAPS側 ナイズ同期ミラーURL：</span>
-        <input id="slotsMirrorUrlInp" type="text" style="flex:1;min-width:280px;font-size:11.5px;background:#FFFFFF;"
-          value="https://docs.google.com/spreadsheets/d/1fljRCDNXgZQyV69QdhMcu3q6fBb5AuDA808JHJo7HB0/edit">
-        <button type="button" class="btn btn-xs" onclick="AdminSlotsConfig.bindMirrorUrlNow()">設定シートへURL一括適用</button>
+      <div style="height:7px;background:#E0F2FE;border-radius:999px;overflow:hidden;margin-bottom:8px;">
+        <div id="slotsProgressBarFill" style="height:100%;width:15%;background:linear-gradient(90deg,#0284C7,#0D9488);border-radius:999px;transition:width 0.35s ease;"></div>
       </div>
+      <div id="slotsProgressSteps" style="display:flex;gap:14px;flex-wrap:wrap;font-size:11.5px;font-weight:700;color:#475569;"></div>
     </div>
 
-    <div id="slotsSourceUrlRow" style="display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap;">
-      <span style="font-size:11.5px;font-weight:700;color:#475569;">現在の参照先：</span>
-      <input id="slotsDoctorUrlInp" type="text" style="flex:1;min-width:260px;font-size:11.5px;background:#F1F5F9;" readonly>
-      <span id="slotsResolvedSheetsLabel" style="font-size:11.5px;color:#0369A1;font-weight:700;"></span>
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px;padding-top:8px;border-top:1px dashed #E2E8F0;font-size:11.5px;color:#475569;">
+      <span id="slotsSyncStatusText">最終同期ステータスを確認中...</span>
+      <span id="slotsResolvedSheetsLabel" style="font-weight:700;color:#0369A1;"></span>
     </div>
-    <div id="slotsParseStatusBox" style="margin-top:6px;font-size:11.5px;font-weight:700;"></div>
+    <div id="slotsParseStatusBox" style="margin-top:4px;font-size:11.5px;font-weight:700;"></div>
   </div>
 
+  <!-- 3. 抽出された空き枠一覧・公開除外チェック・公開反映 -->
   <div id="slotsResultWorkspace" style="display:none;">
     <div class="card" style="border-left:5px solid #0F766E;">
       <div class="toolbar" style="margin-bottom:8px;">
         <div>
-          <strong class="card-title" style="font-size:14.5px;">STEP 2. 公開から外す枠（先抑え・調整中）にチェック</strong>
-          <div style="font-size:11.5px;color:#475569;margin-top:2px;">チェックを入れた枠は応募画面および募集枠一覧シートに出力されません。特定日のみ外す場合は「日数」ボタンを押して日付をクリックしてください。</div>
+          <strong id="slotsWorkspaceTitle" class="card-title" style="font-size:14.5px;">抽出された空き枠一覧・公開除外チェック</strong>
+          <div style="font-size:11.5px;color:#475569;margin-top:2px;">先抑え・調整中で出したくない枠にチェックを入れると公開から除外されます。特定日のみ外す場合は「日数」ボタンを押して日付をクリックしてください。</div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <div id="slotsSummaryStats" style="font-size:12.5px;font-weight:800;background:#F8FAFC;border:1px solid #CBD5E1;padding:5px 12px;border-radius:6px;"></div>
-          <button type="button" class="btn btn-shift" onclick="AdminSlotsConfig.openCopyTextModal()">📋 公開枠一覧テキストをコピー</button>
+          <button type="button" class="btn btn-shift" onclick="AdminSlotsConfig.openCopyTextModal()">📋 公開枠テキストをコピー</button>
         </div>
       </div>
 
@@ -160,20 +162,20 @@
     <div class="card" style="border-left:5px solid #BE123C;background:#FFF9FA;">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-          <strong class="card-title" style="font-size:14.5px;color:#881337;">STEP 3. 医師応募画面への公開範囲を指定して反映</strong>
+          <strong class="card-title" style="font-size:14.5px;color:#881337;">医師応募画面への公開範囲と募集枠の反映</strong>
           <select id="slotsPublishScopeSel" style="font-weight:800;font-size:13px;padding:7px 12px;border:2px solid #BE123C;color:#881337;background:#FFFFFF;" onchange="AdminSlotsConfig.onPublishScopeSelectChanged(this.value)">
-            <option value="すべて">全国公開（関東 ＋ 関西）</option>
-            <option value="関西">関西エリアのみ公開</option>
-            <option value="関東">関東エリアのみ公開</option>
+            <option value="すべて">全国公開（関西 ＋ 関東 とも公開）</option>
+            <option value="関西">関西エリアのみ公開（関東は準備中）</option>
+            <option value="関東">関東エリアのみ公開（関西は準備中）</option>
           </select>
         </div>
 
-        <button type="button" class="btn btn-confirm" style="padding:9px 20px;font-size:13.5px;" onclick="AdminSlotsConfig.saveAndPublish()">
-          💾 この内容で募集枠一覧シート＆応募画面へ反映する
+        <button type="button" id="slotsSavePublishBtn" class="btn btn-confirm" style="padding:9px 20px;font-size:13.5px;" onclick="AdminSlotsConfig.saveAndPublish()">
+          💾 この内容で募集枠を保存・公開反映する
         </button>
       </div>
       <div style="font-size:11.5px;color:#475569;margin-top:6px;">
-        ※対象エリアを指定して反映した際、他エリアの既存データ・確定枠・除外設定は上書きされません。
+        ※対象エリアのみ反映しても、他エリアの公開枠・確定枠・除外設定は保護され上書きされません。
       </div>
     </div>
   </div>

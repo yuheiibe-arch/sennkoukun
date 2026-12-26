@@ -1,17 +1,17 @@
 /**
- * 役割: 医師個人の契約データ解決（ナイズ同期ミラーのエリア別タブ優先）と契約シフト表示データの生成
- * 依存: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 02_SheetResolver.gs, 10_Repo_Doctor.gs
+ * 役割: 医師個人の契約データ解決（医籍番号一致＋医籍番号未記載シートでの氏名正規化一致両対応）と契約シフト表示データの生成
+ * 依存: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 02_SheetResolver.gs, 10_Repo_Doctor.gs, 12_Repo_DoctorEmpType.gs
  */
 const SvcContractSummary = (() => {
-  const SRC_CACHE_PREFIX = 'DOC_CONTRACT_SRC_V4_';
+  const SRC_CACHE_PREFIX = 'DOC_CONTRACT_SRC_V5_';
   const CACHE_TTL_SEC = 900;
 
   function normalizeMedId(val) {
-    return String(val === null || val === undefined ? '' : val)
-      .normalize('NFKC')
-      .replace(/\.0+$/, '')
-      .replace(/[^0-9]/g, '')
-      .replace(/^0+/, '');
+    return RepoDoctorEmpType.normalizeLic(val);
+  }
+
+  function normalizeDocName(val) {
+    return RepoDoctorEmpType.normalizePersonName(val);
   }
 
   function getUrlCacheSig(url) {
@@ -50,23 +50,31 @@ const SvcContractSummary = (() => {
     return records;
   }
 
-  function filterValidForDoctor(records, normLic, period) {
+  function filterValidForDoctor(records, normLic, normName, period) {
     return (records || []).filter(r => {
-      if (normalizeMedId(r.licenseNo) !== normLic) return false;
+      const rLic = normalizeMedId(r.licenseNo);
+      const rName = normalizeDocName(r.name);
+
+      let matched = false;
+      if (normLic && rLic) {
+        matched = (rLic === normLic);
+      } else if (normName && rName && !rName.startsWith('氏名空欄')) {
+        matched = (rName === normName);
+      }
+      if (!matched) return false;
+
       const joinOk = !r.joinDate || r.joinDate <= period.endYmd;
       const leaveOk = !r.leaveDate || r.leaveDate >= period.startYmd;
       return joinOk && leaveOk;
     });
   }
 
-  function resolveMatchedDoctorRecords(normLic, period, ssOpt) {
-    if (!normLic || !period) return [];
+  function resolveMatchedDoctorRecords(normLic, period, ssOpt, doctorNameOpt) {
+    const normName = normalizeDocName(doctorNameOpt);
+    if ((!normLic && !normName) || !period) return [];
+
     const urls = RepoDoctor.getDoctorInfoUrlsByArea(ssOpt);
-    const candidateUrls = [
-      urls.kansaiUrl,
-      urls.kantoUrl,
-      urls.defaultUrl
-    ];
+    const candidateUrls = [urls.kansaiUrl, urls.kantoUrl, urls.defaultUrl];
     const visitedSigs = new Set();
 
     for (let i = 0; i < candidateUrls.length; i++) {
@@ -75,7 +83,7 @@ const SvcContractSummary = (() => {
       if (!sig || visitedSigs.has(sig)) continue;
       visitedSigs.add(sig);
 
-      const hits = filterValidForDoctor(loadRecordsForUrlCached(u, period), normLic, period);
+      const hits = filterValidForDoctor(loadRecordsForUrlCached(u, period), normLic, normName, period);
       if (hits.length > 0) return hits;
     }
     return [];

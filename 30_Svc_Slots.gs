@@ -5,6 +5,7 @@
 const SvcSlots = (() => {
   const CACHE_META_KEY = 'SLOTS_CACHE_META_V1';
   const CACHE_CHUNK_PREFIX = 'SLOTS_CACHE_CHUNK_V1_';
+  const CACHE_SCHEMA_VER = 'V2_NO_ORPHAN';
   const CACHE_TTL_SEC = 21600;
   const CHUNK_CHAR_SIZE = 85000;
 
@@ -15,7 +16,6 @@ const SvcSlots = (() => {
     return '';
   }
 
-  /** 指定エリア（関東／関西）の公開可否・準備中・回答期限・受付停止を独立解決する */
   function resolveAreaAccessState(cfg, areaRaw, publishScope, period, nowOpt) {
     const now = nowOpt || new Date();
     const K = Config.SETTING_KEYS;
@@ -78,7 +78,6 @@ const SvcSlots = (() => {
     const kantoState = resolveAreaAccessState(cfg, '関東', publishScope, period, now);
     const kansaiState = resolveAreaAccessState(cfg, '関西', publishScope, period, now);
 
-    // 未ログイン初期画面用の代表ステータス（片方のみ公開中ならその公開中エリアの状態を代表表示）
     let primaryDeadline = commonDeadline;
     let primaryStop = Boolean(globalStop || commonDeadline.isExpired);
     if (publishScope === '関西') {
@@ -114,7 +113,7 @@ const SvcSlots = (() => {
   }
 
   function buildCachePeriodKey(period, publishScope) {
-    return `${period.matrixSheetName}__${publishScope || 'すべて'}`;
+    return `${period.matrixSheetName}__${publishScope || 'すべて'}__${CACHE_SCHEMA_VER}`;
   }
 
   function savePayloadToCache(payloadObj, publishScope) {
@@ -259,7 +258,6 @@ const SvcSlots = (() => {
       payload = loadPayloadFromCache(cacheKey);
     }
 
-    // 医師の所属エリアが未公開（準備中）の場合は他エリアのカードを混ぜず空配列を返す
     const filteredCards = areaAccess.isPreparing
       ? []
       : (payload ? payload.cards : []).filter(c => {

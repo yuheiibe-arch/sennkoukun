@@ -1,0 +1,268 @@
+<script>
+const AdminSlotsSync = (() => {
+  const { runServer, showNotice } = AdminCore;
+  const { state, updateTabBadge, hydrate } = AdminSlotsState;
+
+  let syncActive = false;
+  let pollTimer = null;
+  let secTimer = null;
+  let syncStartedMs = 0;
+
+  function setProgressUI(opts) {
+    const box = document.getElementById('slotsSyncProgressBox');
+    const sp = document.getElementById('slotsProgressSpinner');
+    const title = document.getElementById('slotsProgressTitle');
+    const elapsed = document.getElementById('slotsProgressElapsed');
+    const cancelBtn = document.getElementById('slotsCancelWaitBtn');
+    const bar = document.getElementById('slotsProgressBarFill');
+    const stepsEl = document.getElementById('slotsProgressSteps');
+    const syncBtn = document.getElementById('slotsSyncAndCalcBtn');
+    const quickBtn = document.getElementById('slotsQuickCalcBtn');
+    if (!box) return;
+
+    if (!opts || !opts.visible) {
+      box.style.display = 'none';
+      if (syncBtn) syncBtn.disabled = false;
+      if (quickBtn) quickBtn.disabled = false;
+      return;
+    }
+
+    box.style.display = 'block';
+    box.style.background = opts.done ? '#ECFDF5' : (opts.warn ? '#FFFBEB' : '#F0F9FF');
+    box.style.borderColor = opts.done ? '#6EE7B7' : (opts.warn ? '#FCD34D' : '#7DD3FC');
+    if (sp) sp.style.display = (opts.done || opts.warn) ? 'none' : 'inline-block';
+    if (title) {
+      title.style.color = opts.done ? '#065F46' : (opts.warn ? '#92400E' : '#0C4A6E');
+      title.textContent = opts.title || '';
+    }
+    if (elapsed) elapsed.textContent = opts.elapsedText || '';
+    if (cancelBtn) cancelBtn.style.display = opts.allowBackground ? 'inline-flex' : 'none';
+    if (bar) bar.style.width = `${Math.max(5, Math.min(100, Number(opts.percent || 10)))}%`;
+    if (syncBtn) syncBtn.disabled = Boolean(opts.busy);
+    if (quickBtn) quickBtn.disabled = Boolean(opts.busy);
+
+    if (stepsEl && Array.isArray(opts.steps)) {
+      stepsEl.innerHTML = opts.steps.map(st => {
+        const mark = st.state === 'done' ? '✓' : (st.state === 'active' ? '●' : '○');
+        const col = st.state === 'done' ? '#059669' : (st.state === 'active' ? '#0284C7' : '#94A3B8');
+        return `<span style="color:${col};">${mark} ${AdminCore.esc(st.label)}</span>`;
+      }).join('');
+    }
+  }
+
+  function clearSyncTimers() {
+    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+    if (secTimer) { clearInterval(secTimer); secTimer = null; }
+    syncActive = false;
+  }
+
+  function stopPollingToBackground() {
+    clearSyncTimers();
+    setProgressUI({
+      visible: true,
+      warn: true,
+      busy: false,
+      percent: 65,
+      title: 'バックグラウンド自動反映に切り替えました（数分後に「⚡ 取得済データから即表示」で最新枠を開けます）',
+      steps: [
+        { label: '1. 最新データ請求送信', state: 'done' },
+        { label: '2. バックグラウンド受信待機中', state: 'active' },
+        { label: '3. 空き枠展開', state: 'wait' }
+      ]
+    });
+  }
+
+  async function runPreviewCalculation(silentProgress) {
+    const targetYear = document.getElementById('slotsTargetYearSel').value;
+    const targetTerm = document.getElementById('slotsTargetTermSel').value;
+    const calcScope = document.getElementById('slotsCalcScopeSel').value || '関西';
+
+    state.currentPreviewScope = calcScope;
+    const scopeLabel = calcScope === 'すべて' ? '全国（関西＋関東）' : `${calcScope}エリア`;
+
+    if (!silentProgress) {
+      setProgressUI({
+        visible: true,
+        busy: true,
+        percent: 55,
+        title: `${scopeLabel}の空き枠パターンを集計しています...`,
+        steps: [{ label: `${scopeLabel}の空き枠を抽出中`, state: 'active' }]
+      });
+    }
+
+    try {
+      const res = await runServer('admin_updatePeriodAndSourceSettings', [{
+        targetYear,
+        targetTerm,
+        previewScope: calcScope
+      }], false);
+
+      hydrate(res);
+      AdminSlotsRender.syncAfterPreview();
+      updateTabBadge(res.publishScope);
+      AdminSlotsRender.renderTable();
+
+      if (res.period && res.period.periodLabel) {
+        const topLbl = document.getElementById('wbPeriodLabel');
+        if (topLbl) {
+          topLbl.textContent = `対象期間：${res.period.periodLabel} ／ 公開：${res.publishScope} ／ 月間上限：${AdminCore.data.monthlyLimit}時間 ／ CC: ${AdminCore.CC_ADDRESS}`;
+        }
+      }
+      if (!silentProgress) setProgressUI({ visible: false });
+    } catch (err) {
+      if (!silentProgress) {
+        setProgressUI({
+          visible: true,
+          warn: true,
+          busy: false,
+          percent: 100,
+          title: `空き枠集計エラー: ${(err && err.message) || '失敗しました'}`
+        });
+      }
+    }
+  }
+
+  async function syncLatestAndExtract() {
+    if (syncActive) return;
+    clearSyncTimers();
+    syncActive = true;
+    syncStartedMs = Date.now();
+
+    const scopeArea = document.getElementById('slotsCalcScopeSel').value || '関西';
+    const srcMode = document.getElementById('slotsSourceModeSel').value || 'auto';
+    const targetYear = document.getElementById('slotsTargetYearSel').value || '';
+    const targetTerm = document.getElementById('slotsTargetTermSel').value || '自動';
+    const sourceType = (srcMode === 'migration' || srcMode === 'production') ? srcMode : '';
+
+    setProgressUI({
+      visible: true,
+      busy: true,
+      percent: 15,
+      title: '最新の医師情報・時給・休館日データを請求しています...',
+      steps: [
+        { label: '1. 最新データ請求送信', state: 'active' },
+        { label: '2. データ受信・ミラー反映', state: 'wait' },
+        { label: '3. 空き枠パターン抽出', state: 'wait' }
+      ]
+    });
+
+    try {
+      const reqRes = await runServer('admin_requestDoctorInfoSync', [{
+        scopeArea,
+        sourceType,
+        fiscalYear: targetYear,
+        term: targetTerm === '自動' ? '' : targetTerm
+      }], false);
+      const stEl = document.getElementById('slotsSyncStatusText');
+      if (stEl && reqRes && reqRes.message) stEl.textContent = reqRes.message;
+    } catch (err) {
+      clearSyncTimers();
+      setProgressUI({
+        visible: true,
+        warn: true,
+        busy: false,
+        percent: 100,
+        title: `データ請求エラー: ${(err && err.message) || '送信に失敗しました'}`
+      });
+      return;
+    }
+
+    secTimer = setInterval(() => {
+      if (!syncActive) return;
+      const sec = Math.floor((Date.now() - syncStartedMs) / 1000);
+      const pct = Math.min(82, 22 + Math.floor(sec * 0.7));
+      const el = document.getElementById('slotsProgressElapsed');
+      const bar = document.getElementById('slotsProgressBarFill');
+      if (el) el.textContent = `経過 ${sec}秒（通常45〜90秒で自動完了）`;
+      if (bar) bar.style.width = `${pct}%`;
+    }, 1000);
+
+    setProgressUI({
+      visible: true,
+      busy: true,
+      allowBackground: true,
+      percent: 25,
+      elapsedText: '経過 0秒（通常45〜90秒で自動完了）',
+      title: 'mnys側から最新データを受信・自動反映しています...',
+      steps: [
+        { label: '1. 最新データ請求送信', state: 'done' },
+        { label: '2. データ受信・ミラー反映', state: 'active' },
+        { label: '3. 空き枠パターン抽出', state: 'wait' }
+      ]
+    });
+
+    const pollOnce = async () => {
+      if (!syncActive) return;
+      const elapsedSec = Math.floor((Date.now() - syncStartedMs) / 1000);
+
+      try {
+        const pullRes = await runServer('admin_pullAndApplyDoctorInfoSync', [''], true);
+        if (!syncActive) return;
+
+        if (pullRes && pullRes.appliedCount > 0) {
+          clearSyncTimers();
+          const stEl = document.getElementById('slotsSyncStatusText');
+          if (stEl && pullRes.message) stEl.textContent = pullRes.message;
+
+          setProgressUI({
+            visible: true,
+            busy: true,
+            percent: 90,
+            title: 'データ受信完了！空き枠一覧を計算・展開しています...',
+            steps: [
+              { label: '1. 最新データ請求送信', state: 'done' },
+              { label: '2. データ受信・ミラー反映', state: 'done' },
+              { label: '3. 空き枠パターン抽出', state: 'active' }
+            ]
+          });
+
+          await runPreviewCalculation(true);
+
+          setProgressUI({
+            visible: true,
+            done: true,
+            busy: false,
+            percent: 100,
+            title: `✅ ${pullRes.message}`,
+            steps: [
+              { label: '1. 最新データ請求送信', state: 'done' },
+              { label: '2. データ受信・ミラー反映', state: 'done' },
+              { label: '3. 空き枠パターン抽出', state: 'done' }
+            ]
+          });
+          showNotice(`✅ ${pullRes.message}`);
+          return;
+        }
+      } catch (e) {}
+
+      if (!syncActive) return;
+      if (elapsedSec >= 150) {
+        clearSyncTimers();
+        setProgressUI({
+          visible: true,
+          warn: true,
+          busy: false,
+          percent: 85,
+          title: '応答に少し時間がかかっています（裏で自動反映されます。1〜2分後に「⚡ 取得済データから即表示」を押してください）',
+          steps: [
+            { label: '1. 最新データ請求送信', state: 'done' },
+            { label: '2. バックグラウンド自動取込中', state: 'active' },
+            { label: '3. 空き枠パターン抽出', state: 'wait' }
+          ]
+        });
+        return;
+      }
+      pollTimer = setTimeout(pollOnce, 7500);
+    };
+
+    pollTimer = setTimeout(pollOnce, 6500);
+  }
+
+  return {
+    setProgressUI,
+    stopPollingToBackground,
+    runPreviewCalculation,
+    syncLatestAndExtract
+  };
+})();
+</script>

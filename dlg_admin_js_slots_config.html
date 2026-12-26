@@ -1,178 +1,63 @@
 <script>
 const AdminSlotsConfig = (() => {
-  const { runServer, setLoading, showNotice } = AdminCore;
-  const { state, updateTabBadge, hydrate, collectRulesPayload } = AdminSlotsState;
-  const DEFAULT_MIRROR_URL = 'https://docs.google.com/spreadsheets/d/1fljRCDNXgZQyV69QdhMcu3q6fBb5AuDA808JHJo7HB0/edit';
-
-  function getMirrorInputUrl() {
-    const el = document.getElementById('slotsMirrorUrlInp');
-    return (el && el.value ? el.value.trim() : '') || DEFAULT_MIRROR_URL;
-  }
-
-  function syncReadonlyRefUrl(scopeVal, cfgOpt) {
-    const cfg = cfgOpt || state.initConfig || state.previewData || {};
-    const inp = document.getElementById('slotsDoctorUrlInp');
-    if (!inp) return;
-    const mirrorBase = getMirrorInputUrl();
-    if (scopeVal === '関西') {
-      inp.value = (cfg.kansaiDoctorUrl && cfg.kansaiDoctorUrl.indexOf('1aEjphEv') === -1) ? cfg.kansaiDoctorUrl : `${mirrorBase}#area=関西`;
-    } else if (scopeVal === '関東') {
-      inp.value = (cfg.kantoDoctorUrl && cfg.kantoDoctorUrl.indexOf('1aEjphEv') === -1) ? cfg.kantoDoctorUrl : `${mirrorBase}#area=関東`;
-    } else {
-      inp.value = `${mirrorBase}（関西タブ＋関東タブ自動統合）`;
-    }
-  }
+  const { runServer, showNotice } = AdminCore;
+  const { state, updateTabBadge, collectRulesPayload } = AdminSlotsState;
 
   async function onTabOpened() {
-    if (state.initLoaded) return;
     try {
       const [cfg, syncSt] = await Promise.all([
         runServer('admin_getSlotPublishInitConfig', [], true),
         runServer('admin_getDoctorInfoSyncStatus', [], true).catch(() => null)
       ]);
       state.initConfig = cfg;
-      state.initLoaded = true;
 
-      const mirrorInp = document.getElementById('slotsMirrorUrlInp');
-      if (mirrorInp && syncSt && syncSt.mirrorUrl) {
-        mirrorInp.value = syncSt.mirrorUrl;
+      if (!state.initLoaded) {
+        state.initLoaded = true;
+        const scopeSel = document.getElementById('slotsCalcScopeSel');
+        if (scopeSel && (cfg.publishScope === '関西' || cfg.publishScope === '関東')) {
+          scopeSel.value = cfg.publishScope;
+        }
+        AdminSlotsRender.applyInitControls(cfg);
+      } else {
+        AdminSlotsRender.renderAreaOverviewCards(cfg.areaOverview, state.currentPreviewScope);
       }
 
-      AdminSlotsRender.applyInitControls(cfg);
-      const calcSel = document.getElementById('slotsCalcScopeSel');
-      syncReadonlyRefUrl(calcSel ? calcSel.value : 'すべて', cfg);
       updateTabBadge(cfg.publishScope);
 
       const stEl = document.getElementById('slotsSyncStatusText');
-      if (stEl && syncSt && syncSt.lastStatus && syncSt.lastStatus.message) {
-        stEl.textContent = syncSt.lastStatus.message;
+      if (stEl) {
+        stEl.textContent = (syncSt && syncSt.lastStatus && syncSt.lastStatus.message)
+          ? syncSt.lastStatus.message
+          : 'データ取得済み（ミラーの「拠点名」・他エリア枠・確定枠は自動保護されます）';
+      }
+
+      if (!state.previewLoaded) {
+        await AdminSlotsSync.runPreviewCalculation(true);
       }
     } catch (e) {}
   }
 
   function onCalcScopeChanged(scopeVal) {
-    syncReadonlyRefUrl(scopeVal);
+    state.currentPreviewScope = scopeVal || '関西';
+    const ov = (state.previewData && state.previewData.areaOverview) || (state.initConfig && state.initConfig.areaOverview);
+    AdminSlotsRender.renderAreaOverviewCards(ov, state.currentPreviewScope);
+    AdminSlotsSync.runPreviewCalculation(false);
   }
 
-  function onSourceModeChanged() {}
-
-  async function bindMirrorUrlNow() {
-    const mirrorUrl = getMirrorInputUrl();
-    setLoading(true, '設定シートの参照URLをナイズ同期ミラーへ一括切り替えしています...');
-    try {
-      const res = await runServer('admin_bindMirrorUrlToSettings', [mirrorUrl], false);
-      if (res && res.mirrorUrl) {
-        const mirrorInp = document.getElementById('slotsMirrorUrlInp');
-        if (mirrorInp) mirrorInp.value = res.mirrorUrl;
-      }
-      state.initLoaded = false;
-      await onTabOpened();
-      const note = res && res.autoCreated
-        ? `指定ミラーに書込権限が無かったため、CAPS側に「${res.mirrorTitle}」を自動作成して設定シートへ適用しました。`
-        : `設定シートのURLを「${(res && res.mirrorTitle) || 'ナイズ同期ミラー'}」へ一括適用しました。`;
-      showNotice(`✅ ${note}`);
-    } finally {
-      setLoading(false);
-    }
+  function selectAreaAndLoad(areaName) {
+    const sel = document.getElementById('slotsCalcScopeSel');
+    if (sel) sel.value = areaName;
+    state.currentPreviewScope = areaName;
+    AdminSlotsSync.runPreviewCalculation(false);
   }
 
-  async function requestDoctorInfoFromMnys() {
-    const scopeArea = document.getElementById('slotsCalcScopeSel').value || 'すべて';
-    const srcMode = document.getElementById('slotsSourceModeSel').value || 'auto';
-    const targetYear = document.getElementById('slotsTargetYearSel').value || '';
-    const targetTerm = document.getElementById('slotsTargetTermSel').value || '';
-    const sourceType = (srcMode === 'migration' || srcMode === 'production') ? srcMode : '';
-    const mirrorUrl = getMirrorInputUrl();
-
-    const srcLabel = sourceType === 'migration'
-      ? '移行シート優先'
-      : (sourceType === 'production' ? '医師情報本番優先' : '時期・存在有無で自動判定');
-
-    if (!window.confirm(`mnys側へ「${scopeArea}」の最新データ（医師情報[${srcLabel}] ＋ 対象期時給 ＋ 休館日）を暗号化メールで請求します。\n※ミラーの「拠点名」シート・他エリアのデータ・確定枠は上書きされません。\n※返信が届き次第、自動でミラー反映・募集枠再計算まで行われます。\n\n送信してよろしいですか？`)) {
-      return;
-    }
-
-    setLoading(true, `${scopeArea}の同期リクエストをmnysへ暗号化送信しています...`);
-    try {
-      const res = await runServer('admin_requestDoctorInfoSync', [{
-        scopeArea,
-        sourceType,
-        fiscalYear: targetYear,
-        term: targetTerm === '自動' ? '' : targetTerm,
-        mirrorUrl
-      }], false);
-      const stEl = document.getElementById('slotsSyncStatusText');
-      if (stEl && res && res.message) stEl.textContent = res.message;
-      showNotice(`✅ ${res.message}`);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function pullAndApplyDoctorInfo() {
-    const mirrorUrl = getMirrorInputUrl();
-    setLoading(true, '届いた暗号化メールを復号し、ナイズ同期ミラーへの保存・アーカイブ退避・募集枠計算を行っています...');
-    try {
-      const res = await runServer('admin_pullAndApplyDoctorInfoSync', [mirrorUrl], false);
-      const stEl = document.getElementById('slotsSyncStatusText');
-      if (stEl && res && res.message) stEl.textContent = res.message;
-
-      if (res && res.mirrorUrl) {
-        const mirrorInp = document.getElementById('slotsMirrorUrlInp');
-        if (mirrorInp) mirrorInp.value = res.mirrorUrl;
-      }
-
-      if (res && res.appliedCount > 0) {
-        state.initLoaded = false;
-        await onTabOpened();
-        if (res.latest && res.latest.scopeArea) {
-          const calcSel = document.getElementById('slotsCalcScopeSel');
-          if (calcSel) calcSel.value = res.latest.scopeArea;
-          syncReadonlyRefUrl(res.latest.scopeArea);
-        }
-        await runPreviewCalculation();
-        showNotice(`✅ ${res.message}`);
-      } else {
-        showNotice(res ? res.message : 'まだ新しい返信メールが届いていません。');
-      }
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function runPreviewCalculation() {
-    const targetYear = document.getElementById('slotsTargetYearSel').value;
-    const targetTerm = document.getElementById('slotsTargetTermSel').value;
-    const calcScope = document.getElementById('slotsCalcScopeSel').value || 'すべて';
-    const mirrorUrl = getMirrorInputUrl();
-
-    state.currentPreviewScope = calcScope;
-    const scopeLabel = calcScope === 'すべて' ? '全エリア' : `${calcScope}エリア`;
-
-    setLoading(true, `ナイズ同期ミラーから${scopeLabel}の空き枠を計算しています...`);
-    try {
-      await runServer('admin_bindMirrorUrlToSettings', [mirrorUrl], true);
-
-      const res = await runServer('admin_updatePeriodAndSourceSettings', [{
-        targetYear,
-        targetTerm,
-        previewScope: calcScope
-      }], false);
-
-      hydrate(res);
-      AdminSlotsRender.syncAfterPreview();
-      syncReadonlyRefUrl(calcScope, res);
-      updateTabBadge(res.publishScope);
-      AdminSlotsRender.renderTable();
-
-      if (res.period && res.period.periodLabel) {
-        const topLbl = document.getElementById('wbPeriodLabel');
-        if (topLbl) {
-          topLbl.textContent = `対象期間：${res.period.periodLabel} ／ 月間上限：${AdminCore.data.monthlyLimit}時間 ／ CC: ${AdminCore.CC_ADDRESS}`;
-        }
-      }
-    } finally {
-      setLoading(false);
+  function jumpToAreaEntries(areaName, filterStatus) {
+    AdminCore.switchTab('timetable', { keepDoctorFocus: false });
+    if (typeof AdminTimetable !== 'undefined') {
+      AdminTimetable.selectRegionTab(areaName);
+      const stSel = document.getElementById('docStatusFilter');
+      if (stSel) stSel.value = filterStatus || '';
+      AdminTimetable.render();
     }
   }
 
@@ -278,8 +163,21 @@ const AdminSlotsConfig = (() => {
     if (!state.previewData) return;
     const publishScope = document.getElementById('slotsPublishScopeSel').value;
     const rules = collectRulesPayload();
+    const saveBtn = document.getElementById('slotsSavePublishBtn');
+    const origText = saveBtn ? saveBtn.textContent : '';
 
-    setLoading(true, `除外設定（${rules.length}件）・公開範囲（${publishScope}）を保存し、募集枠一覧シートと応募画面へ反映しています...`);
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = '保存・募集枠反映中...';
+    }
+    AdminSlotsSync.setProgressUI({
+      visible: true,
+      busy: true,
+      percent: 65,
+      title: `除外設定（${rules.length}件）・公開範囲（${publishScope}）を保存して募集枠を更新しています...`,
+      steps: [{ label: '募集枠一覧シート＆応募画面キャッシュを更新中', state: 'active' }]
+    });
+
     try {
       const res = await runServer('admin_saveSlotExclusionsAndPublish', [{
         previewScope: state.currentPreviewScope,
@@ -289,14 +187,31 @@ const AdminSlotsConfig = (() => {
         updateBoard: true
       }], false);
 
+      if (res.areaStates) AdminCore.data.areaStates = res.areaStates;
+      AdminCore.data.publishScope = res.publishScope;
+      if (typeof AdminCoreDeadline !== 'undefined') AdminCoreDeadline.syncTopDeadlineButton();
+
       updateTabBadge(res.publishScope);
+      await AdminSlotsSync.runPreviewCalculation(true);
+
       const boardInfo = res.boardRes
-        ? ` ／ 募集枠一覧シート：計${res.boardRes.slotCount}枠（保護 ${res.boardRes.preservedCount}枠）`
+        ? ` ／ 募集枠一覧：計${res.boardRes.slotCount}枠（保護 ${res.boardRes.preservedCount}枠）`
         : '';
-      showNotice(`✅ 反映完了：公開範囲「${res.publishScope}」・除外ルール ${res.activeExclusionCount}件・配信カード ${res.totalCards}件${boardInfo}`);
-      await runPreviewCalculation();
+      const msg = `✅ 公開反映完了：公開範囲「${res.publishScope}」・除外 ${res.activeExclusionCount}件・配信カード ${res.totalCards}件${boardInfo}`;
+      AdminSlotsSync.setProgressUI({
+        visible: true,
+        done: true,
+        busy: false,
+        percent: 100,
+        title: msg,
+        steps: [{ label: '保存・公開反映完了', state: 'done' }]
+      });
+      showNotice(msg);
     } finally {
-      setLoading(false);
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = origText || '💾 この内容で募集枠を保存・公開反映する';
+      }
     }
   }
 
@@ -330,11 +245,11 @@ const AdminSlotsConfig = (() => {
   return {
     onTabOpened,
     onCalcScopeChanged,
-    onSourceModeChanged,
-    bindMirrorUrlNow,
-    requestDoctorInfoFromMnys,
-    pullAndApplyDoctorInfo,
-    runPreviewCalculation,
+    selectAreaAndLoad,
+    jumpToAreaEntries,
+    syncLatestAndExtract: () => AdminSlotsSync.syncLatestAndExtract(),
+    stopPollingToBackground: () => AdminSlotsSync.stopPollingToBackground(),
+    runPreviewCalculation: silent => AdminSlotsSync.runPreviewCalculation(silent),
     onPublishScopeSelectChanged,
     togglePatternExclusion,
     onPatternMemoInput,

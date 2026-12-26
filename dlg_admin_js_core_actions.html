@@ -1,6 +1,8 @@
 <!-- dlg_admin_js_core_actions.html -->
 <script>
 const AdminCoreActions = (() => {
+  let confirmResolver = null;
+
   function setLoading(isLoading, msg) {
     const ov = document.getElementById('adminLoadingOverlay');
     const txt = document.getElementById('adminLoadingText');
@@ -14,6 +16,45 @@ const AdminCoreActions = (() => {
     if (!el) return;
     el.style.display = 'block';
     el.textContent = msg;
+  }
+
+  function confirmDialog(opts) {
+    const o = opts || {};
+    const modal = document.getElementById('adminConfirmModal');
+    const titleEl = document.getElementById('adminConfirmTitle');
+    const msgEl = document.getElementById('adminConfirmMessage');
+    const detEl = document.getElementById('adminConfirmDetail');
+    const okBtn = document.getElementById('adminConfirmOkBtn');
+
+    if (!modal) return Promise.resolve(window.confirm(o.message || '実行してよろしいですか？'));
+    if (titleEl) titleEl.textContent = o.title || '実行確認';
+    if (msgEl) msgEl.textContent = o.message || '';
+    if (detEl) {
+      if (o.detail) {
+        detEl.style.display = 'block';
+        detEl.textContent = o.detail;
+      } else {
+        detEl.style.display = 'none';
+        detEl.textContent = '';
+      }
+    }
+    if (okBtn) {
+      okBtn.textContent = o.confirmLabel || '実行する';
+      okBtn.className = o.confirmClass || 'btn btn-success';
+    }
+    modal.classList.add('open');
+
+    return new Promise(resolve => {
+      confirmResolver = resolve;
+    });
+  }
+
+  function resolveConfirmDialog(accepted) {
+    const modal = document.getElementById('adminConfirmModal');
+    if (modal) modal.classList.remove('open');
+    const r = confirmResolver;
+    confirmResolver = null;
+    if (r) r(Boolean(accepted));
   }
 
   function updateEntryKpis() {
@@ -53,7 +94,10 @@ const AdminCoreActions = (() => {
       pBadge.className = pendingCnt > 0 ? 'tab-cnt warn' : 'tab-cnt';
     }
 
-    const readyDocs = Object.values(AdminCore.getDoctorReviewStatusMap()).filter(d => d.allReviewed);
+    // 未送信かつ全件審査完了の医師数のみを「送信可」として表示（送信済みは除外）
+    const readyDocs = Object.values(AdminCore.getDoctorReviewStatusMap()).filter(d =>
+      d.readyToSend !== undefined ? d.readyToSend : (d.allReviewed && Number(d.unsentCount || 0) > 0)
+    );
     const mBadge = document.getElementById('badgeMailCount');
     if (mBadge) {
       mBadge.textContent = `送信可 ${readyDocs.length}名`;
@@ -65,6 +109,9 @@ const AdminCoreActions = (() => {
     }
     if (typeof AdminAgencyMail !== 'undefined' && typeof AdminAgencyMail.updateM3CountBadge === 'function') {
       AdminAgencyMail.updateM3CountBadge();
+    }
+    if (typeof AdminConfirmedCsv !== 'undefined' && typeof AdminConfirmedCsv.updateTabBadgeFromCore === 'function') {
+      AdminConfirmedCsv.updateTabBadgeFromCore();
     }
   }
 
@@ -98,7 +145,7 @@ const AdminCoreActions = (() => {
     const kpiStrip = document.querySelector('.kpi-strip');
     const overBanner = document.getElementById('overLimitBanner');
 
-    ['timetable', 'invite', 'mail', 'm3', 'stats', 'slots'].forEach(t => {
+    ['timetable', 'invite', 'mail', 'm3', 'csv', 'stats', 'slots'].forEach(t => {
       const tabEl = document.getElementById('tab-' + t);
       const panelEl = document.getElementById('panel-' + t);
       if (tabEl) tabEl.classList.toggle('active', t === tab);
@@ -109,15 +156,10 @@ const AdminCoreActions = (() => {
     if (overBanner && tab !== 'timetable') overBanner.style.display = 'none';
     if (focusCard && (tab !== 'timetable' || !keepFocus)) focusCard.style.display = 'none';
 
-    if (tab === 'invite' && typeof AdminInviteMail !== 'undefined') {
-      AdminInviteMail.render();
-    }
-    if (tab === 'mail') {
-      AdminMailStats.renderMail();
-    }
-    if (tab === 'm3' && typeof AdminAgencyMail !== 'undefined') {
-      AdminAgencyMail.render();
-    }
+    if (tab === 'invite' && typeof AdminInviteMail !== 'undefined') AdminInviteMail.render();
+    if (tab === 'mail') AdminMailStats.renderMail();
+    if (tab === 'm3' && typeof AdminAgencyMail !== 'undefined') AdminAgencyMail.render();
+    if (tab === 'csv' && typeof AdminConfirmedCsv !== 'undefined') AdminConfirmedCsv.onTabOpened();
     if (tab === 'stats') AdminMailStats.renderStats();
     if (tab === 'slots' && typeof AdminSlotsConfig !== 'undefined') AdminSlotsConfig.onTabOpened();
   }
@@ -155,7 +197,8 @@ const AdminCoreActions = (() => {
 
   window.addEventListener('DOMContentLoaded', () => load('', false));
   return {
-    setLoading, showNotice, updateEntryKpis, syncTopButtonsAndBadges,
+    setLoading, showNotice, confirmDialog, resolveConfirmDialog,
+    updateEntryKpis, syncTopButtonsAndBadges,
     load, switchTab, saveDraft, openConfirmTransfer, archiveBoard
   };
 })();

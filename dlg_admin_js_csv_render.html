@@ -1,0 +1,218 @@
+<script>
+const AdminConfirmedCsvRender = (() => {
+  const { esc } = AdminCore;
+  let activeBlobUrls = [];
+
+  function revokeOldBlobsLater() {
+    if (activeBlobUrls.length === 0) return;
+    const old = activeBlobUrls.slice();
+    activeBlobUrls = [];
+    setTimeout(() => {
+      old.forEach(u => { try { URL.revokeObjectURL(u); } catch (e) {} });
+    }, 15000);
+  }
+
+  function escapeCsvCell(val) {
+    const s = val === null || val === undefined ? '' : String(val);
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+
+  function buildCsvHref(headers, rows2d) {
+    const text = '\uFEFF' + [headers].concat(rows2d)
+      .map(row => row.map(escapeCsvCell).join(','))
+      .join('\r\n') + '\r\n';
+    try {
+      const blob = new Blob([text], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      activeBlobUrls.push(url);
+      return url;
+    } catch (e) {
+      return 'data:text/csv;charset=utf-8,' + encodeURIComponent(text);
+    }
+  }
+
+  function formatStamp() {
+    const d = new Date();
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`;
+  }
+
+  function renderAgencyCellHtml(agency) {
+    if (agency === 'エムスリー') {
+      return '<span class="st-pill" style="background:#EEF2FF;color:#3730A3;border:1px solid #A5B4FC;">エムスリー</span>';
+    }
+    if (agency === '民間医局') {
+      return '<span class="st-pill" style="background:#ECFDF5;color:#065F46;border:1px solid #6EE7B7;">民間医局</span>';
+    }
+    return '<span style="color:#94A3B8;font-size:11px;">—</span>';
+  }
+
+  function renderEmpTypeSelectHtml(licenseNo, empType) {
+    const cur = empType || 'スポット';
+    const style = cur === '常勤'
+      ? 'background:#DBEAFE;color:#1E3A8A;border:1.5px solid #60A5FA;font-weight:800;'
+      : (cur === '定非'
+          ? 'background:#CCFBF1;color:#115E59;border:1.5px solid #2DD4BF;font-weight:800;'
+          : 'background:#F1F5F9;color:#334155;border:1.5px solid #94A3B8;font-weight:800;');
+
+    return `<select style="font-size:11.5px;padding:3px 7px;border-radius:6px;cursor:pointer;${style}"
+      onchange="AdminConfirmedCsv.onChangeDoctorEmpType('${esc(licenseNo)}', this.value)">
+      <option value="常勤" ${cur === '常勤' ? 'selected' : ''}>常勤（0円）</option>
+      <option value="定非" ${cur === '定非' ? 'selected' : ''}>定非（非常勤）</option>
+      <option value="スポット" ${cur === 'スポット' ? 'selected' : ''}>スポット（非常勤）</option>
+    </select>`;
+  }
+
+  /** 選択条件に応じて950件分割Blobリンク・KPI・医師チェック・エラー表・明細表を描画し、生成チャンク配列を返す */
+  function renderSelectionView(res, targetMode, selectedDocKeys, scopedRows) {
+    const allValid = res.validRows || [];
+    const unexpTotal = allValid.filter(r => !r.csvExported).length;
+    const expTotal = allValid.length - unexpTotal;
+
+    const badge = document.getElementById('csvWageSheetBadge');
+    if (badge) badge.textContent = `${res.periodLabel || ''} ／ 時給参照：${res.wageSheetName || '未検出'}`;
+
+    const btnAll = document.getElementById('csvModeBtn-all');
+    const btnInd = document.getElementById('csvModeBtn-individual');
+    if (btnAll) {
+      btnAll.className = targetMode === 'all' ? 'btn btn-confirm' : 'btn';
+      btnAll.textContent = `👥 全員分（${(res.doctors || []).length}名・${allValid.length}件）`;
+    }
+    if (btnInd) {
+      btnInd.className = targetMode === 'individual' ? 'btn btn-confirm' : 'btn';
+      btnInd.textContent = '👤 個別（医師を選択）';
+    }
+
+    const unexpWrap = document.getElementById('csvUnexportedOnlyWrap');
+    const unexpLbl = document.getElementById('csvUnexportedOnlyLabel');
+    if (unexpWrap && unexpLbl) {
+      if (expTotal > 0 && unexpTotal > 0) {
+        unexpWrap.style.display = 'inline-flex';
+        unexpLbl.textContent = `未出力分のみに絞る（${unexpTotal}件）`;
+      } else {
+        unexpWrap.style.display = 'none';
+        const chk = document.getElementById('csvUnexportedOnlyChk');
+        if (chk) chk.checked = false;
+      }
+    }
+
+    const pickerBox = document.getElementById('csvIndividualPickerBox');
+    const docListEl = document.getElementById('csvDoctorCheckList');
+    if (pickerBox && docListEl) {
+      pickerBox.style.display = targetMode === 'individual' ? 'block' : 'none';
+      if (targetMode === 'individual') {
+        const docs = res.doctors || [];
+        docListEl.innerHTML = docs.length === 0
+          ? '<span style="font-size:12px;color:#64748B;">確定シフトがある医師はまだいません。</span>'
+          : docs.map(d => {
+              const checked = selectedDocKeys.has(d.docKey);
+              const metaParts = [d.empType || 'スポット'];
+              if (d.agency) metaParts.push(d.agency);
+              return `<label style="display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:7px;cursor:pointer;font-size:12px;font-weight:700;border:1.5px solid ${checked ? '#1D4ED8' : '#CBD5E1'};background:${checked ? '#EFF6FF' : '#F8FAFC'};color:#0F172A;">
+                <input type="checkbox" ${checked ? 'checked' : ''} onchange="AdminConfirmedCsv.toggleDoctor('${esc(d.docKey)}', this.checked)">
+                <span>${esc(d.name)} 先生</span>
+                <span style="font-size:11px;color:#475569;">（${d.count}件・${esc(metaParts.join('/'))}）</span>
+              </label>`;
+            }).join('');
+      }
+    }
+
+    const maxPerChunk = Number(res.chunkMaxRows || 950);
+    const ftCnt = scopedRows.filter(r => r.isFullTime).length;
+    const ptCnt = scopedRows.length - ftCnt;
+    const errCnt = (res.errorRows || []).length;
+
+    revokeOldBlobsLater();
+    const chunks = [];
+    const dlArea = document.getElementById('csvDownloadActionArea');
+    if (dlArea) {
+      if (scopedRows.length === 0) {
+        dlArea.innerHTML = '<button type="button" class="btn btn-success" disabled style="padding:9px 18px;font-size:13px;">📥 確定シフトCSVをダウンロード（0件）</button>';
+      } else {
+        const totalParts = Math.ceil(scopedRows.length / maxPerChunk);
+        const stamp = formatStamp();
+        const scopeName = targetMode === 'individual' && selectedDocKeys.size === 1
+          ? `_${((res.doctors || []).find(d => selectedDocKeys.has(d.docKey)) || {}).name || '個別'}`
+          : '';
+
+        for (let c = 0; c < totalParts; c++) {
+          const slice = scopedRows.slice(c * maxPerChunk, (c + 1) * maxPerChunk);
+          const partSuffix = totalParts > 1 ? `_${c + 1}of${totalParts}` : '';
+          const filename = `確定シフト_${res.matrixSheetName || ''}${scopeName}_${stamp}${partSuffix}_${slice.length}件.csv`;
+          chunks.push({
+            partIndex: c,
+            filename,
+            rowCount: slice.length,
+            rangeText: `${c * maxPerChunk + 1}〜${c * maxPerChunk + slice.length}件`,
+            entryIds: slice.map(r => r.entryId),
+            href: buildCsvHref(res.csvHeaders, slice.map(r => r.csvRow))
+          });
+        }
+
+        dlArea.innerHTML = chunks.map(ch => {
+          const label = chunks.length === 1
+            ? `📥 確定シフトCSVをダウンロード（${ch.rowCount}件）`
+            : `📥 CSV パート${ch.partIndex + 1}をダウンロード（${ch.rangeText}）`;
+          return `<a class="btn btn-success" style="padding:9px 18px;font-size:13px;text-decoration:none;"
+            href="${ch.href}" download="${esc(ch.filename)}"
+            onclick="AdminConfirmedCsv.onNativeDownloadClick(${ch.partIndex})">${esc(label)}</a>`;
+        }).join('');
+      }
+    }
+
+    const kpi = document.getElementById('csvKpiGrid');
+    if (kpi) {
+      kpi.innerHTML = `
+        <div class="dash-kpi-box" style="border-left-color:#059669;"><div class="dash-kpi-label">選択中の出力件数</div><div class="dash-kpi-val">${scopedRows.length} 件 <span style="font-size:12px;color:#475569;">（${chunks.length}ファイル）</span></div></div>
+        <div class="dash-kpi-box" style="border-left-color:#2563EB;"><div class="dash-kpi-label">常勤（時給 0円）</div><div class="dash-kpi-val">${ftCnt} 件</div></div>
+        <div class="dash-kpi-box" style="border-left-color:#0D9488;"><div class="dash-kpi-label">非常勤［定非・スポット］（マスタ時給）</div><div class="dash-kpi-val">${ptCnt} 件</div></div>
+        <div class="dash-kpi-box" style="border-left-color:${errCnt > 0 ? '#DC2626' : '#64748B'};"><div class="dash-kpi-label">要確認・除外エラー</div><div class="dash-kpi-val" style="color:${errCnt > 0 ? '#DC2626' : '#0F172A'};">${errCnt} 件</div></div>
+      `;
+    }
+
+    const errCard = document.getElementById('csvErrorsCard');
+    const errBody = document.getElementById('csvErrorsTableBody');
+    if (errCard && errBody) {
+      errCard.style.display = errCnt > 0 ? 'block' : 'none';
+      if (errCnt > 0) {
+        errBody.innerHTML = (res.errorRows || []).map(r => `<tr>
+          <td><strong>${esc(r.ymd)}</strong>（${esc(r.dowJa)}）</td>
+          <td><strong>${esc(r.name)} 先生</strong><br><span style="font-size:11px;color:#64748B;">${esc(r.email || 'メアド未登録')}</span></td>
+          <td>${esc(r.base)}（${esc(r.dept)}）</td>
+          <td>${esc(r.startTime)}〜${esc(r.endTime)}</td>
+          <td style="color:#B91C1C;font-weight:800;">${esc((r.issues || []).join(' ／ '))}</td>
+        </tr>`).join('');
+      }
+    }
+
+    const noteEl = document.getElementById('csvPreviewCountNote');
+    if (noteEl) {
+      noteEl.textContent = scopedRows.length > 0 ? `対象 ${scopedRows.length}件（最大${maxPerChunk}件ごとに自動分割）` : '対象 0件';
+    }
+
+    const tbody = document.getElementById('csvPreviewTableBody');
+    if (tbody) {
+      tbody.innerHTML = scopedRows.length === 0
+        ? '<tr><td colspan="10" style="padding:18px;text-align:center;color:#64748B;font-weight:700;">出力対象の確定シフトがありません。</td></tr>'
+        : scopedRows.slice(0, 300).map((r, idx) => `<tr>
+            <td style="text-align:center;font-weight:800;color:#0369A1;">#${Math.floor(idx / maxPerChunk) + 1}</td>
+            <td style="text-align:center;font-weight:800;font-size:13px;"><code>${esc(r.deptCode)}</code></td>
+            <td><strong>${esc(r.ymd)}</strong>（${esc(r.dowJa)}）</td>
+            <td><strong>${esc(r.base)}</strong><span style="font-size:11px;color:#64748B;">（${esc(r.dept)}）</span></td>
+            <td><strong>${esc(r.name)} 先生</strong><br><span style="font-size:11px;color:#475569;">${esc(r.email)}</span></td>
+            <td>${renderAgencyCellHtml(r.agency)}</td>
+            <td>${renderEmpTypeSelectHtml(r.licenseNo, r.empType)}</td>
+            <td style="font-size:11.5px;font-weight:700;color:#0F172A;">${esc(r.segSummary)}</td>
+            <td style="font-size:11.5px;color:#334155;">${esc(r.commentDisplay)}</td>
+            <td>${r.csvExported ? '<span style="color:#64748B;font-size:11px;font-weight:700;">出力済</span>' : '<span style="color:#059669;font-weight:800;font-size:11px;">未出力</span>'}</td>
+          </tr>`).join('') + (scopedRows.length > 300
+            ? `<tr><td colspan="10" style="text-align:center;padding:10px;color:#475569;font-weight:700;">ほか ${scopedRows.length - 300} 件（CSVには全件含まれます）</td></tr>`
+            : '');
+    }
+
+    return chunks;
+  }
+
+  return { renderSelectionView };
+})();
+</script>

@@ -1,6 +1,6 @@
 /**
  * 役割: 先行応募スプレッドシート内（招待医師・希望集約・月間集計・解析エラー・ログ）の読み書きと拡張列自動補完を集約
- * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs
+ * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 12_Repo_DoctorEmpType.gs
  */
 const RepoEntry = (() => {
   function getHeaderIndexMap(sheet) {
@@ -9,7 +9,7 @@ const RepoEntry = (() => {
     const map = {};
     headers.forEach((h, i) => {
       const k = UtilText.cleanText(h);
-      if (k) map[k] = i;
+      if (k && map[k] === undefined) map[k] = i;
     });
     return map;
   }
@@ -38,23 +38,20 @@ const RepoEntry = (() => {
   }
 
   function normalizeAgencyValue(rawVal) {
-    const s = UtilText.cleanText(rawVal);
-    if (!s) return '';
-    if (/エムスリー|m3/i.test(s)) return 'エムスリー';
-    if (/民間医局|メディカル・?プリンシプル|medical[\s\-]*principle/i.test(s)) return '民間医局';
-    return '';
+    return RepoDoctorEmpType.normalizeAgency(rawVal);
   }
 
-  /** 招待医師シートの全一覧を読み込む（所属元：エムスリー／民間医局、招待日、案内送信状態を含む） */
+  /** 招待医師シートの全一覧を読み込む（「所属」＝紹介会社、「雇用形態」＝常勤／定非／スポットを厳格分離） */
   function getInvitedDoctors(ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
     const sh = ss.getSheetByName(Config.SHEETS.INVITED);
     if (!sh) return [];
-    const col = ensureColumnsExist(sh, ['医籍番号', '氏名', 'エリア', '診療科', 'メールアドレス', '招待日', '有効', '所属元', '案内送信状態']);
+    const col = RepoDoctorEmpType.ensureInvitedSheetColumns(sh);
     if (sh.getLastRow() < 2) return [];
 
     const vals = sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
-    const agencyColIdx = col['所属元'] !== undefined ? col['所属元'] : col['所属'];
+    const agencyColIdx = col['所属'];
+    const empColIdx = col['雇用形態'];
     const statusColIdx = col['案内送信状態'];
 
     const list = [];
@@ -66,7 +63,11 @@ const RepoEntry = (() => {
       const invitedYmd = UtilDate.toYmd(row[col['招待日']]);
       const invitedDateSlash = invitedYmd ? UtilDate.toSlashYmd(invitedYmd) : UtilText.cleanText(row[col['招待日']]);
       const rawInviteState = statusColIdx !== undefined ? UtilText.cleanText(row[statusColIdx]) : '';
-      const agency = agencyColIdx !== undefined ? normalizeAgencyValue(row[agencyColIdx]) : '';
+
+      const agency = agencyColIdx !== undefined ? RepoDoctorEmpType.normalizeAgency(row[agencyColIdx]) : '';
+      const empTypeRaw = empColIdx !== undefined ? RepoDoctorEmpType.normalizeEmpType(row[empColIdx]) : '';
+      const empType = empTypeRaw || 'スポット';
+      const isFullTime = empType === '常勤';
 
       const isExplicitUnlocked = rawInviteState === '再送許可' || rawInviteState === 'ロック解除';
       const inviteSentLocked = !isExplicitUnlocked && Boolean(rawInviteState.includes('送信済'));
@@ -82,6 +83,11 @@ const RepoEntry = (() => {
         invitedDateSlash,
         isActive,
         agency,
+        empTypeRaw,
+        empType,
+        isFullTime,
+        isPartTime: empType === '定非',
+        isSpot: empType === 'スポット',
         isM3: agency === 'エムスリー',
         isMinkan: agency === '民間医局',
         hasAgency: agency === 'エムスリー' || agency === '民間医局',
@@ -100,7 +106,7 @@ const RepoEntry = (() => {
     const sh = ss.getSheetByName(Config.SHEETS.INVITED);
     if (!sh || sh.getLastRow() < 2) return 0;
 
-    const col = ensureColumnsExist(sh, ['医籍番号', '氏名', 'エリア', '診療科', 'メールアドレス', '招待日', '有効', '所属元', '案内送信状態']);
+    const col = RepoDoctorEmpType.ensureInvitedSheetColumns(sh);
     const licCol = col['医籍番号'];
     const dateCol1 = col['招待日'] + 1;
     const stCol1 = col['案内送信状態'] + 1;
@@ -111,9 +117,7 @@ const RepoEntry = (() => {
       const lic = UtilText.cleanText(row[licCol]);
       if (!targetSet.has(lic)) return;
       const r1 = idx + 2;
-      if (sentDateSlash) {
-        sh.getRange(r1, dateCol1).setValue(sentDateSlash);
-      }
+      if (sentDateSlash) sh.getRange(r1, dateCol1).setValue(sentDateSlash);
       sh.getRange(r1, stCol1).setValue(statusLabel);
       updated++;
     });
@@ -137,6 +141,9 @@ const RepoEntry = (() => {
 
       const base = UtilText.cleanText(row[col['拠点']]);
       const dept = UtilText.cleanText(row[col['診療科']]);
+      const csvStatus = col['CSV出力状態'] !== undefined ? UtilText.cleanText(row[col['CSV出力状態']]) : '';
+      const csvAt = col['CSV出力日時'] !== undefined ? UtilText.cleanText(row[col['CSV出力日時']]) : '';
+
       entries.push({
         rowNumber: idx + 2,
         entryId: entryId || `ROW-${idx + 2}`,
@@ -166,7 +173,10 @@ const RepoEntry = (() => {
         draftId: UtilText.cleanText(row[col['下書きID']]),
         staffName: UtilText.cleanText(row[col['担当者']]),
         agencyMailStatus: col['紹介会社メール状態'] !== undefined ? (UtilText.cleanText(row[col['紹介会社メール状態']]) || '未送信') : '未送信',
-        agencyMailAt: col['紹介会社メール日時'] !== undefined ? UtilText.cleanText(row[col['紹介会社メール日時']]) : ''
+        agencyMailAt: col['紹介会社メール日時'] !== undefined ? UtilText.cleanText(row[col['紹介会社メール日時']]) : '',
+        csvStatus,
+        csvExported: csvStatus === '出力済',
+        csvExportedAt: csvAt
       });
     });
     return entries;
@@ -193,7 +203,9 @@ const RepoEntry = (() => {
         'メール状態': e.mailStatus || '未送信', 'メール日時': e.mailAt || '',
         '下書きID': e.draftId || '', '担当者': e.staffName || '',
         '紹介会社メール状態': e.agencyMailStatus || '未送信',
-        '紹介会社メール日時': e.agencyMailAt || ''
+        '紹介会社メール日時': e.agencyMailAt || '',
+        'CSV出力状態': e.csvStatus || (e.csvExported ? '出力済' : ''),
+        'CSV出力日時': e.csvExportedAt || ''
       };
       return actualHeaders.map(h => map[h] !== undefined ? map[h] : '');
     });
@@ -211,6 +223,34 @@ const RepoEntry = (() => {
       sh.getRange(2, 1, sh.getLastRow() - 1, totalCols).clearContent();
     }
     appendEntries(entryObjects, ss);
+  }
+
+  function markEntriesCsvExported(entryIds, statusLabel, exportedAt, ssOpt) {
+    const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
+    const sh = ss.getSheetByName(Config.SHEETS.ENTRIES);
+    if (!sh || sh.getLastRow() < 2) return 0;
+
+    const col = ensureColumnsExist(sh, Config.LOCAL_HEADERS.ENTRIES);
+    const idSet = new Set((entryIds || []).map(x => UtilText.cleanText(x)).filter(Boolean));
+    const applyAllExported = idSet.size === 0 && !statusLabel;
+
+    const idCol = col['明細ID'];
+    const stCol1 = col['CSV出力状態'] + 1;
+    const atCol1 = col['CSV出力日時'] + 1;
+    const vals = sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
+    let changed = 0;
+
+    vals.forEach((row, idx) => {
+      const eid = UtilText.cleanText(row[idCol]) || `ROW-${idx + 2}`;
+      const curSt = UtilText.cleanText(row[col['CSV出力状態']]);
+      if (applyAllExported ? Boolean(curSt) : idSet.has(eid)) {
+        const r1 = idx + 2;
+        sh.getRange(r1, stCol1).setValue(statusLabel);
+        sh.getRange(r1, atCol1).setValue(exportedAt);
+        changed++;
+      }
+    });
+    return changed;
   }
 
   function replaceMonthlySummary(summaryRows, ssOpt) {
@@ -258,6 +298,7 @@ const RepoEntry = (() => {
     getAllEntries,
     appendEntries,
     writeEntriesAll,
+    markEntriesCsvExported,
     replaceMonthlySummary,
     replaceParseErrors,
     appendAccessLog

@@ -1,20 +1,16 @@
 /**
  * 役割: 医師ごとの契約レコード・勤務備考・勤怠シートを統合し、日別勤務スケジュール（ownSlotsByDate）、
- *       契約シフト表示情報、月別契約時間・スポット上限・定期非常勤の月別契約目安給与（contractWageByMonth）を構築する
- * 依存: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_Doctor.gs, 10_Repo_Master.gs,
- *       10_Repo_Calendar.gs, 20_Domain_NoteParser.gs, 20_Domain_Wage.gs, 22_Svc_WorkdayAttendance.gs,
- *       24_Svc_ContractSummary.gs, 30_Svc_Slots.gs
+ *       契約シフト表示情報、雇用形態（常勤／定非／スポット）に基づく時給表示可否・月別上限を構築する
+ * 依存: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_Doctor.gs, 10_Repo_Entry.gs, 10_Repo_Master.gs,
+ *       10_Repo_Calendar.gs, 12_Repo_DoctorEmpType.gs, 20_Domain_NoteParser.gs, 20_Domain_Wage.gs,
+ *       22_Svc_WorkdayAttendance.gs, 24_Svc_ContractSummary.gs, 30_Svc_Slots.gs
  */
 const SvcWorkdayProfile = (() => {
-  const PROFILE_CACHE_PREFIX = 'DOC_WD_PROF_V10_';
+  const PROFILE_CACHE_PREFIX = 'DOC_WD_PROF_V12_';
   const CACHE_TTL_SEC = 900;
 
   function normalizeMedId(val) {
-    return String(val === null || val === undefined ? '' : val)
-      .normalize('NFKC')
-      .replace(/\.0+$/, '')
-      .replace(/[^0-9]/g, '')
-      .replace(/^0+/, '');
+    return RepoDoctorEmpType.normalizeLic(val);
   }
 
   function buildSourceSignature(ss) {
@@ -33,7 +29,6 @@ const SvcWorkdayProfile = (() => {
     return diffDays >= 0 && (diffDays % 14 === 0);
   }
 
-  /** 契約時給欄に単一の金額（例: "18,000", "18000円", "時給18,000円"）が明記されている場合のみ数値単価を返す */
   function parseCustomHourlyRate(raw) {
     const s = UtilText.cleanText(raw);
     if (!s || s.includes('時給表')) return null;
@@ -43,14 +38,18 @@ const SvcWorkdayProfile = (() => {
     return (!isNaN(num) && num >= 3000 && num <= 100000) ? num : null;
   }
 
-  function buildEmptyProfile(normLic) {
+  function buildEmptyProfile(normLic, empTypeOpt) {
+    const emp = RepoDoctorEmpType.normalizeEmpType(empTypeOpt) || 'スポット';
+    const isFt = emp === '常勤';
+    const isPt = emp === '定非';
     return {
       licenseNo: normLic || '',
-      empType: '',
-      isFullTime: false,
-      isPartTime: false,
-      isExistingWorker: false,
-      showWage: true,
+      empType: isFt ? '常勤' : (isPt ? '定期非常勤' : ''),
+      empTypeCode: emp,
+      isFullTime: isFt,
+      isPartTime: isPt,
+      isExistingWorker: Boolean(isFt || isPt),
+      showWage: !isFt,
       contractBlocks: [],
       contractText: '',
       ownSlotsByDate: {},
@@ -73,17 +72,28 @@ const SvcWorkdayProfile = (() => {
     return out;
   }
 
+  function findInvitedRecord(normLic, ss) {
+    try {
+      const invited = RepoEntry.getInvitedDoctors(ss);
+      return invited.find(d => normalizeMedId(d.licenseNo) === normLic) || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   function getDoctorWorkdayProfile(licenseNo, periodOpt, holidayMapOpt) {
     const normLic = normalizeMedId(licenseNo);
     const ctx = SvcSlots.getCurrentContext();
     const period = periodOpt || ctx.period;
     const monthlyCap = Number((Config && Config.RULES && Config.RULES.MONTHLY_LIMIT_HOURS) || 80);
 
-    if (!normLic) {
-      return buildEmptyProfile('');
-    }
+    if (!normLic) return buildEmptyProfile('', 'スポット');
 
-    const srcSig = buildSourceSignature(ctx.ss);
+    const invDoc = findInvitedRecord(normLic, ctx.ss);
+    const explicitEmp = invDoc ? invDoc.empTypeRaw : '';
+    const invName = invDoc ? invDoc.name : '';
+
+    const srcSig = `${buildSourceSignature(ctx.ss)}_${explicitEmp || 'AUTO'}`;
     const cacheKey = `${PROFILE_CACHE_PREFIX}${period.matrixSheetName}_${srcSig}_${normLic}`;
     const cache = CacheService.getScriptCache();
     try {
@@ -94,14 +104,21 @@ const SvcWorkdayProfile = (() => {
       }
     } catch (e) {}
 
-    const matched = SvcContractSummary.resolveMatchedDoctorRecords(normLic, period, ctx.ss);
+    const matched = SvcContractSummary.resolveMatchedDoctorRecords(normLic, period, ctx.ss, invName);
+
+    const mirrorDetectedEmp = matched.some(r => r.empType === '常勤')
+      ? '常勤'
+      : (matched.some(r => r.empType === '定期非常勤') ? '定非' : 'スポット');
+
+    // 招待医師シートの「雇用形態」カラムに指定があればそれを採用し、空欄ならミラー判定（常勤／定非／スポット）を採用
+    const effectiveEmp = explicitEmp || mirrorDetectedEmp;
+    const isFullTime = effectiveEmp === '常勤';
+    const isPartTime = !isFullTime && effectiveEmp === '定非';
 
     if (matched.length === 0) {
-      const spotProfile = buildEmptyProfile(normLic);
-      try {
-        cache.put(cacheKey, JSON.stringify(spotProfile), CACHE_TTL_SEC);
-      } catch (e) {}
-      return spotProfile;
+      const fallbackProfile = buildEmptyProfile(normLic, effectiveEmp);
+      try { cache.put(cacheKey, JSON.stringify(fallbackProfile), CACHE_TTL_SEC); } catch (e) {}
+      return fallbackProfile;
     }
 
     const holidayMap = holidayMapOpt || RepoCalendar.getHolidayMap(period, ctx.ss).map || {};
@@ -109,9 +126,7 @@ const SvcWorkdayProfile = (() => {
 
     const remarksSlotsByDate = {};
     const partTimeContractSlotsByDate = {};
-    let isFullTime = false;
-    let isPartTime = false;
-    let primaryDept = '小児科';
+    let primaryDept = (invDoc && invDoc.dept) || '小児科';
     const matchedEmpTypes = [];
 
     const rawNameByFallbackKey = {};
@@ -135,17 +150,10 @@ const SvcWorkdayProfile = (() => {
 
     matched.forEach(rec => {
       if (rec.dept) primaryDept = rec.dept;
-      const recIsFull = rec.empType === '常勤';
-      const recIsPart = rec.empType === '定期非常勤';
-      if (recIsFull) {
-        isFullTime = true;
-        if (!matchedEmpTypes.includes('常勤')) matchedEmpTypes.push('常勤');
-      }
-      if (recIsPart) {
-        isPartTime = true;
-        if (!matchedEmpTypes.includes('定期非常勤')) matchedEmpTypes.push('定期非常勤');
-      }
+      if (rec.empType === '常勤' && !matchedEmpTypes.includes('常勤')) matchedEmpTypes.push('常勤');
+      if (rec.empType === '定期非常勤' && !matchedEmpTypes.includes('定期非常勤')) matchedEmpTypes.push('定期非常勤');
 
+      const recIsPart = rec.empType === '定期非常勤';
       const customHourly = recIsPart ? parseCustomHourlyRate(rec.contractHourlyRaw) : null;
       const recForParse = Object.assign({}, rec, { allowedArea: '' });
       const parsed = NoteParser.parseDoctorRecord(recForParse, safeResolveBaseKey, baseInfo.baseByKey);
@@ -199,7 +207,6 @@ const SvcWorkdayProfile = (() => {
       const attRes = SvcWorkdayAttendance.loadDoctorAttendanceSlots(
         normLic, period, baseInfo, primaryDept, safeResolveBaseKey, rawNameByFallbackKey, ctx.ss, matchedEmpTypes
       );
-
       if (attRes.foundDoctorColumn) {
         Object.keys(attRes.slotsByDate || {}).forEach(ymd => {
           ownSlotsByDate[ymd] = mergeSlotListUnique(ownSlotsByDate[ymd], attRes.slotsByDate[ymd]);
@@ -218,7 +225,6 @@ const SvcWorkdayProfile = (() => {
 
     if (!isFullTime && isPartTime) {
       const wageTable = RepoMaster.loadWageTable(period, baseInfo, ctx.ss);
-
       targetMonths.forEach(ym => {
         contractHoursByMonth[ym] = 0;
         contractWageByMonth[ym] = 0;
@@ -228,9 +234,7 @@ const SvcWorkdayProfile = (() => {
       Object.keys(partTimeContractSlotsByDate).forEach(ymd => {
         const ym = String(ymd).slice(0, 7);
         const dm = UtilDate.getDayMeta(ymd);
-        const daySlots = partTimeContractSlotsByDate[ymd] || [];
-
-        daySlots.forEach(sl => {
+        (partTimeContractSlotsByDate[ymd] || []).forEach(sl => {
           const sH = Number(sl.startHour);
           const eH = Number(sl.endHour);
           const hrs = UtilDate.expandWorkHours(sH, eH).length;
@@ -257,11 +261,12 @@ const SvcWorkdayProfile = (() => {
     }
 
     const contractSummary = SvcContractSummary.buildContractBlocks(matched, period);
-    const empType = isFullTime ? '常勤' : (isPartTime ? '定期非常勤' : '');
+    const empTypeLabel = isFullTime ? '常勤' : (isPartTime ? '定期非常勤' : '');
     const isExistingWorker = Boolean(isFullTime || isPartTime || Object.keys(ownSlotsByDate).length > 0);
     const profile = {
       licenseNo: normLic,
-      empType,
+      empType: empTypeLabel,
+      empTypeCode: effectiveEmp,
       isFullTime,
       isPartTime,
       isExistingWorker,
@@ -277,9 +282,7 @@ const SvcWorkdayProfile = (() => {
 
     try {
       const json = JSON.stringify(profile);
-      if (json.length < 95000) {
-        cache.put(cacheKey, json, CACHE_TTL_SEC);
-      }
+      if (json.length < 95000) cache.put(cacheKey, json, CACHE_TTL_SEC);
     } catch (e) {}
 
     return profile;

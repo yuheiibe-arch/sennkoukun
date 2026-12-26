@@ -1,0 +1,202 @@
+<!-- dlg_admin_js_mail_template.html -->
+<script>
+const AdminMailTemplate = (() => {
+  const { data, getWeeklyGroupEntries, formatWeeklyMailBlock } = AdminCore;
+
+  function normLic(val) {
+    return String(val === null || val === undefined ? '' : val)
+      .replace(/\.0+$/, '')
+      .replace(/[^0-9]/g, '')
+      .replace(/^0+/, '');
+  }
+
+  function normName(val) {
+    return String(val || '').replace(/[\s ]+/g, '').replace(/(先生|医師|ドクター)$/g, '').trim();
+  }
+
+  /** 招待医師リストの「雇用形態」を最優先で参照し、常勤かどうかを判定する */
+  function isDoctorFullTime(docItem, docEntriesOpt) {
+    const tLic = normLic(docItem && docItem.licenseNo);
+    const tName = normName(docItem && docItem.name);
+    const invited = data.invitedDoctors || [];
+
+    let inv = null;
+    if (tLic) inv = invited.find(d => normLic(d.licenseNo) === tLic);
+    if (!inv && tName) inv = invited.find(d => normName(d.name) === tName);
+
+    if (inv && inv.empType) return inv.empType === '常勤';
+    if (docItem && typeof docItem.isFullTime === 'boolean') return docItem.isFullTime;
+    const entries = docEntriesOpt || [];
+    return entries.length > 0 && entries.every(e => e.wageDetail === '常勤追加応募');
+  }
+
+  function resolveOperatorStaffName(docItem) {
+    const raw = String(data.selectedStaff || (docItem && docItem.staffName) || '').trim();
+    return (raw && raw !== '事務局担当') ? raw : '';
+  }
+
+  function getMailSubject() {
+    const baseSubj = AdminCore.getFixedSubject();
+    return baseSubj.indexOf('【送信専用】') === 0 ? baseSubj : `【送信専用】${baseSubj}`;
+  }
+
+  function getPeriodLeadTitle() {
+    const fyLabel = (data.period && data.period.fiscalYear)
+      ? `${data.period.fiscalYear}年度`
+      : AdminCore.getFiscalYearLabel().replace(/先行応募.*$/, '');
+    const termPart = (data.period && data.period.term) ? `（${data.period.term}）` : '';
+    return `${fyLabel}先行応募${termPart}`;
+  }
+
+  function formatWageSuffix(entry) {
+    if (!entry) return '日給：別途ご案内';
+    const raw = entry.dailyWage !== undefined && entry.dailyWage !== null && entry.dailyWage !== ''
+      ? entry.dailyWage
+      : (entry.wage !== undefined && entry.wage !== null && entry.wage !== '' ? entry.wage : '');
+    const num = Number(String(raw).replace(/[,円\s]/g, ''));
+    if (raw === '' || isNaN(num) || num <= 0) return '日給：別途ご案内';
+    const fmt = num.toLocaleString('ja-JP');
+    if (entry.isProvisional) {
+      const refRaw = entry.prevYearHourlyWage || entry.refHourlyWage || '';
+      const refNum = Number(String(refRaw).replace(/[,円\s]/g, ''));
+      if (!isNaN(refNum) && refNum > 0) {
+        return `仮日給：${fmt}円（※昨年度実績：時給${refNum.toLocaleString('ja-JP')}円／確定後に正式案内）`;
+      }
+      return `仮日給：${fmt}円（※確定後に正式案内）`;
+    }
+    return `日給：${fmt}円`;
+  }
+
+  function buildDefaultMailBody(docItem, manualUnlock) {
+    const docEntries = (data.entries || []).filter(e =>
+      e && e.status !== '取り下げ' &&
+      String(e.licenseNo || e.name || '').trim() === String(docItem.licenseNo || docItem.name || '').trim()
+    );
+    const fullTime = isDoctorFullTime(docItem, docEntries);
+    const staffName = resolveOperatorStaffName(docItem);
+
+    const hasSentHistory = docEntries.some(e => e.mailStatus === '送信済');
+    const currentEntries = (hasSentHistory && !manualUnlock)
+      ? docEntries.filter(e => e.mailStatus !== '送信済')
+      : docEntries;
+    const pastSentEntries = (hasSentHistory && !manualUnlock)
+      ? docEntries.filter(e => e.mailStatus === '送信済').slice().sort((a, b) => (a.ymd < b.ymd ? -1 : 1))
+      : [];
+
+    const confirmedEntries = currentEntries.filter(e => e.status === '確定').slice()
+      .sort((a, b) => (a.ymd < b.ymd ? -1 : (a.ymd > b.ymd ? 1 : Number(a.startHour || 0) - Number(a.startHour || 0))));
+    const rejectedEntries = currentEntries.filter(e => e.status === '見送り').slice()
+      .sort((a, b) => (a.ymd < b.ymd ? -1 : (a.ymd > b.ymd ? 1 : Number(a.startHour || 0) - Number(a.startHour || 0))));
+
+    const usedEntryIds = new Set();
+    const weeklyLines = [];
+    const spotLines = [];
+
+    confirmedEntries.forEach(ce => {
+      if (usedEntryIds.has(String(ce.entryId))) return;
+      const wagePart = fullTime ? '' : ` ／ ${formatWageSuffix(ce)}`;
+      const wGroup = getWeeklyGroupEntries(ce).filter(g => g.status === '確定' && (manualUnlock || g.mailStatus !== '送信済'));
+      if (wGroup.length >= 2) {
+        wGroup.forEach(g => usedEntryIds.add(String(g.entryId)));
+        weeklyLines.push(`${formatWeeklyMailBlock(wGroup)}${wagePart}`);
+      } else {
+        usedEntryIds.add(String(ce.entryId));
+        const ymdSlash = String(ce.ymd || '').replace(/-/g, '/');
+        const sH = `${String(Number(ce.startHour || 0)).padStart(2, '0')}:00`;
+        const eH = `${String(Number(ce.endHour || 0)).padStart(2, '0')}:00`;
+        spotLines.push(`${ymdSlash}（${ce.dowJa || ''}） 【${ce.base}】 ${sH}～${eH}${wagePart}`);
+      }
+    });
+
+    const periodTitle = getPeriodLeadTitle();
+    const leadDesc = (hasSentHistory && !manualUnlock)
+      ? `${periodTitle}につきまして、追加でご応募いただいた枠の確認結果をご案内いたします。`
+      : `${periodTitle}につきまして、確認結果をご案内いたします。`;
+
+    const allConfirmedLines = weeklyLines.concat(spotLines);
+    const confirmedHeading = `■ ${(hasSentHistory && !manualUnlock) ? '今回の' : ''}ご勤務確定のシフト`;
+
+    const greetingLines = fullTime
+      ? (staffName
+          ? ['お疲れ様です。ドクターサポート部シフト管理チーム', `${staffName}です。`]
+          : ['お疲れ様です。ドクターサポート部シフト管理チームです。'])
+      : [
+          '平素より格別のご高配を賜り、厚く御礼申し上げます。',
+          staffName
+            ? `キャップスクリニック ドクターサポート事務局の${staffName}です。`
+            : 'キャップスクリニック ドクターサポート事務局です。'
+        ];
+
+    const signatureOrgLine = fullTime
+      ? '医療法人社団ナイズ キャップスクリニック  ドクターサポート部'
+      : '医療法人社団ナイズ キャップスクリニック  ドクターサポート事務局';
+
+    const lines = [
+      `${docItem.name} 先生`,
+      '',
+      ...greetingLines,
+      '',
+      leadDesc,
+      '',
+      confirmedHeading,
+      allConfirmedLines.length > 0 ? allConfirmedLines.join('\n') : '・今回ご勤務確定となった枠はございません。'
+    ];
+
+    if (rejectedEntries.length > 0) {
+      lines.push('', '■ 見送り枠');
+      rejectedEntries.forEach(re => {
+        const ymdSlash = String(re.ymd || '').replace(/-/g, '/');
+        lines.push(`${ymdSlash}（${re.dowJa || ''}） 【${re.base}】 ${String(Number(re.startHour || 0)).padStart(2, '0')}:00～${String(Number(re.endHour || 0)).padStart(2, '0')}:00`);
+      });
+    }
+
+    if (pastSentEntries.length > 0) {
+      lines.push('', '----------------------------------------', '■ 過去の応募（メール送信済・ご参考）');
+      pastSentEntries.forEach(pe => {
+        const ymdSlash = String(pe.ymd || '').replace(/-/g, '/');
+        lines.push(`${ymdSlash}（${pe.dowJa || ''}） 【${pe.base}】 ${String(Number(pe.startHour || 0)).padStart(2, '0')}:00～${String(Number(pe.endHour || 0)).padStart(2, '0')}:00（${pe.status}）`);
+      });
+    }
+
+    lines.push(
+      '',
+      '※本メールでのご勤務確定のご案内とドクターサイト上のシフト反映は即時連動しておりません。',
+      'ドクターサイトにて順次確定作業を行い、自動送信メールに添付の労働条件通知書発行をもって最終確定となります。',
+      ' 最終確定後は、ドクターサイト「キャンセル申請」よりお願いいたします。',
+      '',
+      '※本メールは送信専用のため、ご質問等はドクターサイト「お問い合わせ」よりご連絡をお願いいたします。',
+      '',
+      '－－－－－－－－－－－－－－－－－－－－－－－－CAPS－■',
+      signatureOrgLine,
+      'TEL：050-3187-6647',
+      'Email：doctor-support@caps365.jp',
+      '',
+      '◇CAPS株式会社：https://caps365.jp/',
+      '◇医療社団法人ナイズ：https://www.mnys.jp/?caps365-top-bnr',
+      '住所：東京都港区六本木7-18-18住友不動産六本木通ビル 2F',
+      'TEL：03-6804-5006 FAX：03-6404-5900',
+      '■－CAPS－－－－－－－－－－－－－－－－－－－－－－－■'
+    );
+    return lines.join('\n');
+  }
+
+  function isStaleCachedBody(txt, docItem) {
+    if (typeof txt !== 'string') return false;
+    if (txt.indexOf('審査結果をご案内いたします') !== -1 || txt.indexOf('キャップスクリニック事務局です。') !== -1) return true;
+    const fullTime = isDoctorFullTime(docItem);
+    const staffName = resolveOperatorStaffName(docItem);
+    if (fullTime && (txt.indexOf('ドクターサポート事務局') !== -1 || txt.indexOf('日給：別途ご案内') !== -1)) return true;
+    if (!fullTime && txt.indexOf('ドクターサポート部シフト管理チーム') !== -1) return true;
+    if (!fullTime && staffName && txt.indexOf('キャップスクリニック ドクターサポート事務局です。') !== -1) return true;
+    return false;
+  }
+
+  return {
+    isDoctorFullTime,
+    resolveOperatorStaffName,
+    getMailSubject,
+    buildDefaultMailBody,
+    isStaleCachedBody
+  };
+})();
+</script>

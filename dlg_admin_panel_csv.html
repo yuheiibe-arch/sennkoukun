@@ -1,0 +1,87 @@
+<section id="panel-csv" style="display:none;">
+  <div class="card" style="border-left:5px solid #059669;">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+      <div>
+        <strong class="card-title" style="font-size:14.5px;">確定シフトCSV出力（最大950件／ファイル自動分割）</strong>
+        <span id="csvWageSheetBadge" style="margin-left:8px;font-size:11.5px;font-weight:800;background:#ECFDF5;color:#065F46;border:1px solid #6EE7B7;padding:3px 10px;border-radius:999px;">集計中...</span>
+      </div>
+      <button type="button" class="btn btn-xs" onclick="AdminConfirmedCsv.loadPreview()">↻ 最新データを再取得</button>
+    </div>
+
+    <div id="csvKpiGrid" class="dash-kpi-grid" style="margin-bottom:12px;"></div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 14px;background:#F8FAFC;border:1.5px solid #CBD5E1;border-radius:8px;">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span class="lbl-bold">出力対象：</span>
+        <div class="btn-group">
+          <button type="button" id="csvModeBtn-all" class="btn btn-confirm" onclick="AdminConfirmedCsv.setTargetMode('all')">
+            👥 全員分
+          </button>
+          <button type="button" id="csvModeBtn-individual" class="btn" onclick="AdminConfirmedCsv.setTargetMode('individual')">
+            👤 個別（医師を選択）
+          </button>
+        </div>
+        <label id="csvUnexportedOnlyWrap" style="display:none;align-items:center;gap:5px;margin-left:6px;font-size:12px;font-weight:700;color:#334155;cursor:pointer;">
+          <input type="checkbox" id="csvUnexportedOnlyChk" onchange="AdminConfirmedCsv.renderCurrentSelection()">
+          <span id="csvUnexportedOnlyLabel">未出力分のみ</span>
+        </label>
+      </div>
+
+      <div id="csvDownloadActionArea" class="btn-group"></div>
+    </div>
+
+    <div id="csvIndividualPickerBox" style="display:none;margin-top:10px;padding:10px 12px;background:#FFFFFF;border:1.5px solid #93C5FD;border-radius:8px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+        <strong style="font-size:12px;color:#1E3A8A;">出力する医師にチェックを入れてください：</strong>
+        <div class="btn-group">
+          <button type="button" class="btn btn-xs" onclick="AdminConfirmedCsv.toggleAllDoctors(true)">全選択</button>
+          <button type="button" class="btn btn-xs" onclick="AdminConfirmedCsv.toggleAllDoctors(false)">クリア</button>
+        </div>
+      </div>
+      <div id="csvDoctorCheckList" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
+    </div>
+
+    <div id="csvInlineStatusBox" style="display:none;margin-top:10px;padding:9px 12px;border-radius:7px;font-size:12px;font-weight:700;"></div>
+  </div>
+
+  <div id="csvErrorsCard" class="card" style="display:none;border-left:5px solid #DC2626;background:#FFF8F9;">
+    <strong class="card-title" style="color:#991B1B;font-size:13.5px;">⚠️ CSVから除外された要確認データ（診療科コード・メアド・時給未登録）</strong>
+    <div class="grid-scroll" style="margin-top:8px;max-height:220px;overflow-y:auto;">
+      <table class="shift-grid-tbl">
+        <thead>
+          <tr><th>日付</th><th>医師名</th><th>拠点・診療科</th><th>時間帯</th><th>不足・エラー理由</th></tr>
+        </thead>
+        <tbody id="csvErrorsTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="toolbar" style="margin-bottom:8px;">
+      <div>
+        <strong class="card-title" style="font-size:13.5px;">CSV出力明細プレビュー</strong>
+        <span style="margin-left:8px;font-size:11.5px;color:#475569;">※「雇用形態」カラムを変更すると招待医師シートへ保存され、時給（常勤＝0円 ／ 定非・スポット＝マスタ時給）が即時再計算されます。</span>
+      </div>
+      <span id="csvPreviewCountNote" style="font-size:12px;font-weight:800;color:#0F766E;"></span>
+    </div>
+    <div class="grid-scroll" style="max-height:500px;overflow-y:auto;">
+      <table class="shift-grid-tbl">
+        <thead style="position:sticky;top:0;z-index:5;">
+          <tr>
+            <th>パート</th>
+            <th>診療科コード</th>
+            <th>勤務日</th>
+            <th>拠点（科）</th>
+            <th>医師名 ／ email</th>
+            <th>所属</th>
+            <th>雇用形態</th>
+            <th>区間分割・時給・休憩展開（startTime 〜 endTime）</th>
+            <th>comment</th>
+            <th>履歴</th>
+          </tr>
+        </thead>
+        <tbody id="csvPreviewTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>

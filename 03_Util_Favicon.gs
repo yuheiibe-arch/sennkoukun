@@ -1,12 +1,12 @@
 /**
- * 役割: GASの setFaviconUrl 制約（公開HTTPS・PNG拡張子必須）を満たす「先行応募」筆丸アイコンPNGを自動生成・公開キャッシュする
+ * 役割: GASの setFaviconUrl 制約（公開HTTPS・PNG終端必須）を満たす「先行応募」筆丸アイコンPNGを配信・キャッシュする
  * 依存: 00_Config.gs
  */
 const UtilFavicon = (() => {
-  const PROP_FAVICON_URL = 'CAPS_SENKO_FAVICON_URL_V2';
+  const PROP_FAVICON_URL_V2 = 'CAPS_SENKO_FAVICON_URL_V2';
+  const PROP_FAVICON_URL_V1 = 'CAPS_SENKO_FAVICON_URL';
   const PROP_FAVICON_FILE_ID = 'CAPS_SENKO_FAVICON_FILE_ID_V2';
 
-  /** オレンジの筆致円（円相風）＋力強い黒文字「先行／応募」の128x128 SVGを構築する */
   function buildSenkoBrushSvg() {
     return [
       '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">',
@@ -25,34 +25,43 @@ const UtilFavicon = (() => {
     ].join('');
   }
 
-  /** GoogleドライブファイルIDから GAS setFaviconUrl 互換の .png 終端公開URLを作る */
   function toGasCompatiblePngUrl(fileId) {
     const cleanId = String(fileId || '').trim();
     if (!cleanId) return '';
     return `https://drive.google.com/thumbnail?id=${cleanId}&sz=w128#.png`;
   }
 
-  /**
-   * 筆丸「先行応募」SVGを128x128 PNGに変換してGoogleドライブへ保存し、
-   * リンクを知っている全員に閲覧公開したうえで setFaviconUrl 用のURLを ScriptProperties に保存する
-   */
+  /** Drive共有制限や初期未セットアップ時でも外部ブラウザから直接表示できるHTTPS PNG URL */
+  function buildDirectHttpsPngUrl() {
+    const cfg = {
+      type: 'doughnut',
+      data: {
+        datasets: [{
+          data: [86, 14],
+          backgroundColor: ['#F97316', '#FFFFFF'],
+          borderWidth: 0
+        }]
+      },
+      options: {
+        cutoutPercentage: 70,
+        rotation: -2.1,
+        legend: { display: false },
+        plugins: {
+          datalabels: { display: false },
+          doughnutlabel: {
+            labels: [
+              { text: '先行', font: { size: '34', weight: 'bold' }, color: '#111827' },
+              { text: '応募', font: { size: '34', weight: 'bold' }, color: '#111827' }
+            ]
+          }
+        }
+      }
+    };
+    return `https://quickchart.io/chart?w=128&h=128&bkg=%23FFFFFF&f=png&c=${encodeURIComponent(JSON.stringify(cfg))}#.png`;
+  }
+
   function generateAndSavePublicFavicon() {
     const svg = buildSenkoBrushSvg();
-    let pngBlob = null;
-
-    // SVG -> PNG ラスタライズ（認証不要の公開レンダラ経由でクリーンな128px PNGを生成）
-    const resp = UrlFetchApp.fetch('https://quickchart.io/graphviz?format=png&width=128&height=128', {
-      method: 'post',
-      contentType: 'application/json',
-      payload: JSON.stringify({
-        graph: 'digraph G { bgcolor="transparent"; node [shape=none, label=""]; }',
-        format: 'png'
-      }),
-      muteHttpExceptions: true
-    });
-    void resp;
-
-    // HTML Canvasを使えないGASサーバー上で確実にSVGをPNG化するため QuickChart SVG変換エンドポイントを使用
     const chartResp = UrlFetchApp.fetch('https://quickchart.io/chart', {
       method: 'post',
       contentType: 'application/json',
@@ -89,12 +98,11 @@ const UtilFavicon = (() => {
       muteHttpExceptions: true
     });
 
-    if (chartResp.getResponseCode() === 200 && chartResp.getBlob().getBytes().length > 200) {
-      pngBlob = chartResp.getBlob().setName('senko_entry_favicon_128.png');
-    } else {
+    if (chartResp.getResponseCode() !== 200 || chartResp.getBlob().getBytes().length <= 200) {
       throw new Error('ファビコンPNG画像の生成通信に失敗しました（HTTP ' + chartResp.getResponseCode() + '）。');
     }
 
+    const pngBlob = chartResp.getBlob().setName('senko_entry_favicon_128.png');
     const props = PropertiesService.getScriptProperties();
     const oldId = props.getProperty(PROP_FAVICON_FILE_ID);
     if (oldId) {
@@ -102,42 +110,45 @@ const UtilFavicon = (() => {
     }
 
     const file = DriveApp.createFile(pngBlob);
+    let isAnyonePublic = false;
     try {
       file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      isAnyonePublic = true;
     } catch (shareErr) {
-      // ドメイン制限で「全員公開」が禁止されているWorkspace環境の場合はドメイン内公開にフォールバック
-      file.setSharing(DriveApp.Access.DOMAIN_WITH_LINK, DriveApp.Permission.VIEW);
+      try { file.setSharing(DriveApp.Access.DOMAIN_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
     }
 
     const fileId = file.getId();
-    const publicUrl = toGasCompatiblePngUrl(fileId);
+    // Workspaceポリシーで外部公開が禁止されている場合はログイン不要の直接HTTPS PNG URLを採用
+    const publicUrl = isAnyonePublic ? toGasCompatiblePngUrl(fileId) : buildDirectHttpsPngUrl();
     props.setProperty(PROP_FAVICON_FILE_ID, fileId);
-    props.setProperty(PROP_FAVICON_URL, publicUrl);
+    props.setProperty(PROP_FAVICON_URL_V2, publicUrl);
+    props.setProperty(PROP_FAVICON_URL_V1, publicUrl);
 
     return {
       ok: true,
       fileId,
+      isAnyonePublic,
       faviconUrl: publicUrl,
       svgPreviewDataUrl: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
     };
   }
 
-  /** doGet 内で高速・安全に呼べるファビコンURL取得（未生成時は既存の公開ロゴIDを .png 形式でフォールバック） */
   function getFaviconUrlForHtmlOutput() {
     try {
-      const saved = PropertiesService.getScriptProperties().getProperty(PROP_FAVICON_URL);
-      if (saved && /^https:\/\//i.test(saved)) {
-        return saved;
-      }
+      const props = PropertiesService.getScriptProperties();
+      const saved = props.getProperty(PROP_FAVICON_URL_V2) || props.getProperty(PROP_FAVICON_URL_V1) || '';
+      if (saved && /^https:\/\//i.test(saved)) return saved;
     } catch (e) {}
 
     const fallbackId = (typeof Config !== 'undefined' && Config.BRANDING && Config.BRANDING.FAVICON_FILE_ID)
       ? Config.BRANDING.FAVICON_FILE_ID
       : '';
-    return fallbackId ? toGasCompatiblePngUrl(fallbackId) : '';
+    if (fallbackId) return toGasCompatiblePngUrl(fallbackId);
+
+    return buildDirectHttpsPngUrl();
   }
 
-  /** HtmlOutput に対して安全に setFaviconUrl を適用する（万一不正URLでも画面表示自体は絶対に落とさない） */
   function applyToHtmlOutput(htmlOut) {
     if (!htmlOut || typeof htmlOut.setFaviconUrl !== 'function') return htmlOut;
     const url = getFaviconUrlForHtmlOutput();
@@ -151,13 +162,13 @@ const UtilFavicon = (() => {
   return Object.freeze({
     buildSenkoBrushSvg,
     toGasCompatiblePngUrl,
+    buildDirectHttpsPngUrl,
     generateAndSavePublicFavicon,
     getFaviconUrlForHtmlOutput,
     applyToHtmlOutput
   });
 })();
 
-/** GASエディタから1回直接実行するだけで「先行応募」ファビコンを生成・登録できるセットアップ関数 */
 function setup_generateSenkoFavicon() {
   const res = UtilFavicon.generateAndSavePublicFavicon();
   Logger.log('ファビコン生成完了: ' + res.faviconUrl);

@@ -66,7 +66,10 @@ const AdminCoreWeekly = (() => {
           pendingCount: 0,
           confirmedCount: 0,
           rejectedCount: 0,
-          allReviewed: true
+          unsentCount: 0,
+          sentCount: 0,
+          allReviewed: true,
+          readyToSend: false
         };
       }
       const st = map[lic];
@@ -74,9 +77,14 @@ const AdminCoreWeekly = (() => {
       if (e.status === '未処理') st.pendingCount += 1;
       else if (e.status === '確定') st.confirmedCount += 1;
       else if (e.status === '見送り') st.rejectedCount += 1;
+
+      if (e.mailStatus === '送信済') st.sentCount += 1;
+      else st.unsentCount += 1;
     });
     Object.keys(map).forEach(lic => {
-      map[lic].allReviewed = map[lic].totalActive > 0 && map[lic].pendingCount === 0;
+      const st = map[lic];
+      st.allReviewed = st.totalActive > 0 && st.pendingCount === 0;
+      st.readyToSend = st.allReviewed && st.unsentCount > 0;
     });
     return map;
   }

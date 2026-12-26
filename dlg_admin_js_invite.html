@@ -1,11 +1,11 @@
 <!-- dlg_admin_js_invite.html -->
 <script>
 const AdminInviteMail = (() => {
-  const { data, CC_ADDRESS, esc, runServer } = AdminCore;
+  const { data, CC_ADDRESS, runServer } = AdminCore;
   let areaFilter = '';
   let activeLic = '';
   const selectedLics = new Set();
-  const customEdits = {}; // lic -> { subject, body }
+  const customEdits = {};
   let customApplicantUrl = '';
 
   function getApplicantUrl() {
@@ -18,75 +18,6 @@ const AdminInviteMail = (() => {
   function onApplicantUrlEdited(val) {
     customApplicantUrl = String(val || '').trim();
     render();
-  }
-
-  function getFiscalYearNum() {
-    if (data.period && data.period.fiscalYear) return Number(data.period.fiscalYear);
-    return new Date().getFullYear() + 1;
-  }
-
-  function getDefaultSubject() {
-    return `${getFiscalYearNum()}年度先行ご応募の案内について`;
-  }
-
-  function resolvePeriodRangeText() {
-    const p = data.period;
-    if (p && p.startYmd && p.endYmd) {
-      return `${String(p.startYmd).replace(/-/g, '/')}〜${String(p.endYmd).replace(/-/g, '/')}`;
-    }
-    const fy = getFiscalYearNum();
-    return `${fy}/04/01〜${fy}/09/30`;
-  }
-
-  function resolveDeadlineTextForArea(areaRaw) {
-    const ar = String(areaRaw || '').trim();
-    const st = (data.areaStates && ar && data.areaStates[ar]) ? data.areaStates[ar] : null;
-    const dl = (st && st.deadline && st.deadline.hasDeadline)
-      ? st.deadline
-      : (data.deadline && data.deadline.hasDeadline ? data.deadline : null);
-    if (dl) {
-      return dl.displayLabel || dl.ymdHm;
-    }
-    return '別途ご案内（決まり次第システム右上に表示されます）';
-  }
-
-  function buildDefaultBody(doc) {
-    const fy = getFiscalYearNum();
-    const periodRange = resolvePeriodRangeText();
-    const deadlineText = resolveDeadlineTextForArea(doc && doc.area);
-    const appUrl = getApplicantUrl() || '（応募画面URLを設定してください）';
-    const docNameLine = (doc && doc.name) ? `${doc.name} 先生\n\n` : '';
-
-    return [
-      `${docNameLine}平素より大変お世話になっております。`,
-      '医療法人社団ナイズ キャップスクリニックのシフト管理チームです。',
-      '',
-      `この度は、日頃より当法人の運営にご尽力いただいている先生へ、${fy}年度先行応募のご案内を特別にお送りいたしました。`,
-      '',
-      `■ 今回の対象期間：${periodRange}`,
-      `■ ご応募締め切り：${deadlineText}`,
-      '',
-      'ご応募は下記の専用URLよりアクセスいただき、ご自身の医籍登録番号（6桁）をご入力のうえログインをお願いいたします。',
-      appUrl,
-      '',
-      '※ご不明な点や個別のご相談につきましては、ドクターサイトよりお問い合わせください。',
-      '※本メールは送信専用となっております。',
-      '',
-      'なお、本ご案内は対象となる先生方へ個別にお送りしておりますため、URLや内容の転用・転送など他の先生方への周知は厳にお控えくださいますようお願い申し上げます。',
-      '何卒ご理解・ご協力のほどよろしくお願い申し上げます。',
-      '',
-      '－－－－－－－－－－－－－－－－－－－－－－－－CAPS－■',
-      'キャップスクリニック ドクターサポート事務局',
-      'シフト管理チーム',
-      'TEL：050-3187-6647',
-      'Email：doctor-support@caps365.jp',
-      '',
-      '◇CAPS株式会社：https://caps365.jp/',
-      '◇医療法人社団ナイズ：https://www.mnys.jp/?caps365-top-bnr',
-      '住所：東京都港区六本木7-18-18 住友不動産六本木通ビル 2F',
-      'TEL：03-6804-5006 FAX：03-6404-5900',
-      '■－CAPS－－－－－－－－－－－－－－－－－－－－－－－■'
-    ].join('\n');
   }
 
   function getActiveInvitedList() {
@@ -106,7 +37,7 @@ const AdminInviteMail = (() => {
       if (stMode === 'unsent' && d.inviteSentLocked) return false;
       if (stMode === 'sent' && !d.inviteSentLocked) return false;
       if (kw) {
-        const hay = `${d.name || ''} ${d.licenseNo || ''} ${d.email || ''} ${d.area || ''} ${d.agency || ''}`.toLowerCase();
+        const hay = `${d.name || ''} ${d.licenseNo || ''} ${d.email || ''} ${d.area || ''} ${d.agency || ''} ${d.empType || ''}`.toLowerCase();
         if (hay.indexOf(kw) === -1) return false;
       }
       return true;
@@ -137,10 +68,7 @@ const AdminInviteMail = (() => {
     const subjEl = document.getElementById('inviteSubjectInput');
     const bodyEl = document.getElementById('inviteBodyInput');
     if (!subjEl || !bodyEl) return;
-    customEdits[activeLic] = {
-      subject: subjEl.value,
-      body: bodyEl.value
-    };
+    customEdits[activeLic] = { subject: subjEl.value, body: bodyEl.value };
   }
 
   function resetCurrentBodyToDefault() {
@@ -183,105 +111,42 @@ const AdminInviteMail = (() => {
 
   function selectUnsentInCurrentArea() {
     getFilteredList().forEach(d => {
-      if (isDocInviteSendable(d)) {
-        selectedLics.add(String(d.licenseNo));
-      }
+      if (isDocInviteSendable(d)) selectedLics.add(String(d.licenseNo));
     });
     render();
   }
 
+  async function onChangeEmpType(lic, nextEmp) {
+    if (!lic || !nextEmp) return;
+    try {
+      await runServer('admin_updateInvitedDoctorEmpType', [lic, nextEmp], false);
+      (data.invitedDoctors || []).forEach(d => {
+        if (String(d.licenseNo) === String(lic)) {
+          d.empTypeRaw = nextEmp;
+          d.empType = nextEmp;
+          d.isFullTime = nextEmp === '常勤';
+          d.isPartTime = nextEmp === '定非';
+          d.isSpot = nextEmp === 'スポット';
+        }
+      });
+      render();
+      AdminCore.showNotice(`✅ 雇用形態を「${nextEmp}」に更新しました。`);
+    } catch (e) {}
+  }
+
   function render() {
     updateTabBadge();
-    const tbody = document.getElementById('inviteDoctorTableBody');
-    if (!tbody) return;
-
-    const urlInp = document.getElementById('inviteAppUrlInput');
-    if (urlInp && document.activeElement !== urlInp) {
-      urlInp.value = getApplicantUrl();
-    }
-    const subjPrev = document.getElementById('inviteFixedSubjectPreview');
-    if (subjPrev) subjPrev.textContent = getDefaultSubject();
-
-    // ロック済みは選択解除
     getActiveInvitedList().forEach(d => {
       if (d.inviteSentLocked) selectedLics.delete(String(d.licenseNo));
     });
-
-    const list = getFilteredList();
-    const summaryEl = document.getElementById('inviteCountSummary');
-    if (summaryEl) {
-      const sentCnt = list.filter(d => d.inviteSentLocked).length;
-      const unsentCnt = list.length - sentCnt;
-      summaryEl.textContent = `表示 ${list.length}名（未送信 ${unsentCnt}名 ／ 送信済ロック ${sentCnt}名 ／ 選択中 ${selectedLics.size}名）`;
-    }
-
-    if (list.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="6" style="padding:16px;text-align:center;color:#64748B;font-weight:700;">該当する招待医師がいません。「招待医師」シートをご確認ください。</td></tr>';
-      document.getElementById('inviteToInput').value = '';
-      document.getElementById('inviteSubjectInput').value = getDefaultSubject();
-      document.getElementById('inviteBodyInput').value = '';
-      const lbl = document.getElementById('invitePreviewDocLabel');
-      if (lbl) lbl.textContent = '';
-      return;
-    }
-
-    if (!activeLic || !list.some(d => String(d.licenseNo) === activeLic)) {
-      activeLic = String(list[0].licenseNo);
-    }
-
-    tbody.innerHTML = list.map(d => {
-      const lic = String(d.licenseNo);
-      const isAct = lic === activeLic;
-      const sendable = isDocInviteSendable(d);
-      const checked = !d.inviteSentLocked && selectedLics.has(lic) ? 'checked' : '';
-      const areaBadgeCls = d.area === '関西' ? 'region-kansai' : 'region-kanto';
-      const agencyHtml = d.isM3
-        ? '<span class="st-pill" style="background:#EEF2FF;color:#3730A3;border:1px solid #A5B4FC;">エムスリー</span>'
-        : '<span style="color:#94A3B8;font-size:11px;">—</span>';
-      const invDateText = d.invitedDateSlash || '—';
-
-      let statusHtml = '';
-      if (d.inviteSentLocked) {
-        const lockLabel = d.inviteMailStatus && d.inviteMailStatus.includes('送信済')
-          ? d.inviteMailStatus
-          : `${invDateText} 送信済`;
-        statusHtml = `
-          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <span style="color:#DC2626;font-weight:800;font-size:11.5px;">🔒 ${esc(lockLabel)}</span>
-            <button type="button" class="btn btn-xs" onclick="event.stopPropagation();AdminMailActions.openUnlockPopup('${esc(lic)}', '${esc(d.name || lic)}', 'invite')">ロック解除</button>
-          </div>`;
-      } else if (!d.email) {
-        statusHtml = '<span class="st-pill st-未処理">⚠️メアド未登録</span>';
-      } else if (d.inviteMailStatus === '再送許可') {
-        statusHtml = '<span class="st-pill" style="background:#FEF3C7;color:#92400E;border:1px solid #F59E0B;">🔓 再送可</span>';
-      } else {
-        statusHtml = '<span class="st-pill" style="background:#CCFBF1;color:#115E59;border:1px solid #5EEAD4;">未送信</span>';
-      }
-
-      return `<tr style="${isAct ? 'background:#EFF6FF;' : ''};cursor:pointer;" onclick="AdminInviteMail.selectDoctorRow('${esc(lic)}')">
-        <td onclick="event.stopPropagation()">
-          <input type="checkbox" ${checked} ${sendable ? '' : 'disabled'} onchange="AdminInviteMail.toggleCheck('${esc(lic)}', this.checked)">
-        </td>
-        <td>
-          <strong>${esc(d.name || '(氏名未補完)')} 先生</strong> <span style="font-size:11px;color:#64748B;">(${esc(lic)})</span><br>
-          <span style="font-size:11px;color:#64748B;">${esc(d.email || 'メールアドレス未入力')}</span>
-        </td>
-        <td><span class="region-badge ${areaBadgeCls}">${esc(d.area || '—')}</span> ${esc(d.dept || '')}</td>
-        <td>${agencyHtml}</td>
-        <td style="font-weight:700;color:#334155;">${esc(invDateText)}</td>
-        <td>${statusHtml}</td>
-      </tr>`;
-    }).join('');
-
-    const curDoc = list.find(d => String(d.licenseNo) === activeLic) || list[0];
-    if (curDoc) {
-      const saved = customEdits[String(curDoc.licenseNo)];
-      document.getElementById('inviteToInput').value = curDoc.email || '';
-      document.getElementById('inviteSubjectInput').value = (saved && saved.subject !== undefined) ? saved.subject : getDefaultSubject();
-      document.getElementById('inviteBodyInput').value = (saved && saved.body !== undefined) ? saved.body : buildDefaultBody(curDoc);
-      const lbl = document.getElementById('invitePreviewDocLabel');
-      if (lbl) lbl.textContent = `表示中：${curDoc.name || curDoc.licenseNo} 先生（${curDoc.area || ''}）`;
-    }
+    activeLic = AdminInviteMailView.renderTableAndEditor({
+      list: getFilteredList(),
+      activeLic,
+      selectedLics,
+      customEdits,
+      appUrl: getApplicantUrl(),
+      isDocInviteSendable
+    });
   }
 
   async function unlockInviteDoctor(lic) {
@@ -318,19 +183,24 @@ const AdminInviteMail = (() => {
       .filter(Boolean)
       .join('・');
 
-    const previewNames = targets.slice(0, 5).map(d => `${d.name} 先生`).join('、') + (targets.length > 5 ? ` ほか計${targets.length}名` : '');
-    if (!window.confirm(`以下の招待医師（${areaBreakdown || `計${targets.length}名`}）へ先行応募の案内メールを送信し、招待日を記録してロックします。\n\n対象：${previewNames}\nCC：${CC_ADDRESS}\n\n送信してよろしいですか？`)) {
-      return;
-    }
+    const ok = await AdminCore.confirmDialog({
+      title: '✉️ 招待案内メールの送信確認',
+      message: `選択された招待医師（${areaBreakdown || `計${targets.length}名`}）へ先行応募の案内メールを送信し、招待日を記録してロックします。`,
+      detail: `CC：${CC_ADDRESS}\n\n【送信対象】\n` + targets.map(d => `・${d.name} 先生（${d.area || ''} ／ ${d.empType || 'スポット'} ／ ${d.email}）`).join('\n'),
+      confirmLabel: `${targets.length}名へ案内メールを送信する`,
+      confirmClass: 'btn btn-success'
+    });
+    if (!ok) return;
 
+    const appUrl = getApplicantUrl();
     const payload = targets.map(d => {
       const saved = customEdits[String(d.licenseNo)];
       return {
         licenseNo: d.licenseNo,
         name: d.name,
         to: d.email,
-        subject: (saved && saved.subject) ? saved.subject : getDefaultSubject(),
-        body: (saved && saved.body) ? saved.body : buildDefaultBody(d),
+        subject: (saved && saved.subject) ? saved.subject : AdminInviteMailView.getDefaultSubject(),
+        body: (saved && saved.body) ? saved.body : AdminInviteMailView.buildDefaultBody(d, appUrl),
         forceResend: d.inviteMailStatus === '再送許可'
       };
     });
@@ -339,9 +209,7 @@ const AdminInviteMail = (() => {
     try {
       const res = await runServer('admin_sendInviteMails', [payload], false);
       if (res && res.ok) {
-        if (Array.isArray(res.invitedDoctors)) {
-          data.invitedDoctors = res.invitedDoctors;
-        }
+        if (Array.isArray(res.invitedDoctors)) data.invitedDoctors = res.invitedDoctors;
         (res.sentLicenseNos || []).forEach(lic => selectedLics.delete(String(lic)));
         const selAll = document.getElementById('inviteSelectAllChk');
         if (selAll) selAll.checked = false;
@@ -368,6 +236,7 @@ const AdminInviteMail = (() => {
     toggleCheck,
     toggleSelectAll,
     selectUnsentInCurrentArea,
+    onChangeEmpType,
     unlockInviteDoctor,
     sendSelectedInvites,
     render

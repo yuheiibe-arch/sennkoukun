@@ -20,7 +20,7 @@
           <option value="unsent">未送信（送信可能）のみ</option>
           <option value="sent">送信済（ロック中）のみ</option>
         </select>
-        <input id="inviteSearchInput" type="text" placeholder="氏名・医籍番号・所属元で検索..." oninput="AdminInviteMail.render()" style="min-width:190px;">
+        <input id="inviteSearchInput" type="text" placeholder="氏名・医籍番号・所属・雇用形態で検索..." oninput="AdminInviteMail.render()" style="min-width:210px;">
         <button type="button" class="btn btn-xs" onclick="AdminInviteMail.selectUnsentInCurrentArea()">表示中の未送信を全選択</button>
         <button type="button" class="btn btn-success" onclick="AdminInviteMail.sendSelectedInvites()">✉️ 選択した招待医師へ案内メールを送信</button>
       </div>
@@ -40,7 +40,8 @@
               <th style="width:36px;"><input type="checkbox" id="inviteSelectAllChk" onchange="AdminInviteMail.toggleSelectAll(this.checked)"></th>
               <th>医師名（医籍番号）</th>
               <th>エリア・科</th>
-              <th>所属元</th>
+              <th>所属</th>
+              <th>雇用形態</th>
               <th>招待日</th>
               <th>送信状態・ロック</th>
             </tr>

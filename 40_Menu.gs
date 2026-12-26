@@ -5,14 +5,11 @@
 function onOpen() {
   const ui = SpreadsheetApp.getUi();
 
-  const syncMenu = ui.createMenu('📥 医師情報・マスタ同期（ナイズ同期ミラー連携）')
-    .addItem('① 関西エリアの最新データをmnysへ請求（関西先行・他エリア保護）', 'menu_requestDoctorInfoKansai')
-    .addItem('② 関東エリアの最新データをmnysへ請求（関西データを上書きせず追加）', 'menu_requestDoctorInfoKanto')
-    .addItem('③ 全国（関西＋関東）一括で最新データを請求', 'menu_requestDoctorInfoAll')
+  const syncMenu = ui.createMenu('📥 最新データ同期（医師情報・時給・休館日）')
+    .addItem('① mnysへ最新データを同期請求（時期自動判定・自動反映）', 'menu_requestDoctorInfoAuto')
+    .addItem('② 受信確認・ミラー反映 ＆ 募集枠一覧を即時更新', 'menu_pullAndApplyDoctorInfo')
     .addSeparator()
-    .addItem('🔄 届いた暗号化メールをミラーへ取込 ＆ アーカイブ ＆ 最新募集枠作成', 'menu_pullAndApplyDoctorInfo')
-    .addSeparator()
-    .addItem('⚡ 返信の自動取込トリガー（5分間隔）を有効化', 'menu_enableAutoPullDoctorInfo');
+    .addItem('⚡ 自動取込トリガーを有効化（初回のみ）', 'menu_enableAutoPullDoctorInfo');
 
   const maintMenu = ui.createMenu('⚙️ 保守・初期設定（通常操作不要）')
     .addItem('初期セットアップ（不足シートの自動生成）', 'menu_setupSheets')
@@ -40,66 +37,43 @@ function admin_saveCustomExecUrl(rawUrl) {
   return AdminWeb.saveCustomExecUrl(rawUrl);
 }
 
-function _menuRequestDocInfoByScope(scopeArea) {
-  const ui = SpreadsheetApp.getUi();
-  const ctx = SvcSlots.getCurrentContext();
-  const confirm = ui.alert(
-    `最新データの更新請求（${scopeArea}）`,
-    `mnys側へ「${ctx.period.periodLabel}（${scopeArea}）」の医師情報・拠点・時給・休館日を暗号化メールで請求します。\n※関西と関東はミラー内で独立タブ（_関西／_関東）に分離保存され、上書きされません。\n\n送信しますか？`,
-    ui.ButtonSet.OK_CANCEL
-  );
-  if (confirm !== ui.Button.OK) return;
-  const res = SvcDoctorInfoSync.sendUpdateRequest({ scopeArea, sourceType: 'production' });
-  ui.alert('更新請求を送信しました', `${res.message}\n\n約1分後に「🔄 届いた暗号化メールをミラーへ取込...」を実行してください。`, ui.ButtonSet.OK);
+function menu_requestDoctorInfoAuto() {
+  const res = SvcDoctorInfoSync.sendUpdateRequest({ scopeArea: 'すべて', sourceType: '' });
+  SpreadsheetApp.getActiveSpreadsheet().toast(res.message, '同期リクエスト送信完了', 8);
 }
 
-function menu_requestDoctorInfoKansai() { _menuRequestDocInfoByScope('関西'); }
-function menu_requestDoctorInfoKanto()  { _menuRequestDocInfoByScope('関東'); }
-function menu_requestDoctorInfoAll()    { _menuRequestDocInfoByScope('すべて'); }
+function menu_requestDoctorInfoKansai() { menu_requestDoctorInfoAuto(); }
+function menu_requestDoctorInfoKanto()  { menu_requestDoctorInfoAuto(); }
+function menu_requestDoctorInfoAll()    { menu_requestDoctorInfoAuto(); }
 
 function menu_pullAndApplyDoctorInfo() {
-  const ui = SpreadsheetApp.getUi();
   const res = SvcDoctorInfoSync.pullAndApplyLatestResponses();
-  ui.alert(res.appliedCount > 0 ? '✅ ミラー取込・募集枠更新完了' : '確認結果', res.message, ui.ButtonSet.OK);
+  try { RepoDoctorEmpType.syncInvitedEmpTypes(SpreadsheetApp.getActiveSpreadsheet(), undefined, false); } catch (e) {}
+  SpreadsheetApp.getActiveSpreadsheet().toast(res.message, res.appliedCount > 0 ? '✅ ミラー反映完了' : '同期状況', 10);
 }
 
 function menu_enableAutoPullDoctorInfo() {
   SvcDoctorInfoSync.setupAutoPullTrigger();
-  SpreadsheetApp.getUi().alert('設定完了', '返信メールが届き次第5分以内に自動でミラー反映＆募集枠更新まで行うトリガーを有効にしました。', SpreadsheetApp.getUi().ButtonSet.OK);
+  SpreadsheetApp.getActiveSpreadsheet().toast('返信到着時に自動でミラー反映＆募集枠更新を行うトリガーを有効にしました。', '設定完了', 8);
 }
 
 function menu_resyncAfterManualSheetEdit() {
-  const ui = SpreadsheetApp.getUi();
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-
-  const newEpoch = String(Date.now());
-  PropertiesService.getScriptProperties().setProperty('CAPS_AUTH_SESSION_EPOCH_V1', newEpoch);
+  PropertiesService.getScriptProperties().setProperty('CAPS_AUTH_SESSION_EPOCH_V1', String(Date.now()));
+  try { RepoDoctorEmpType.syncInvitedEmpTypes(ss, undefined, false); } catch (e) {}
 
   const res = SvcTransfer.recalculateAndOptionallySort(false);
   if (typeof RepoRecruitmentBoard !== 'undefined') {
     RepoRecruitmentBoard.syncBoardFromEntries(ss);
   }
   const cacheRes = SvcSlots.rebuildSlotsCache({ refreshHolidays: false, refreshCoords: false });
-  ui.alert(
-    '再同期・ログイン状態リセット完了',
-    [
-      `現在の希望集約データ: ${res.entryCount} 件`,
-      `配信空き枠キャッシュ再計算: ${cacheRes.totalCards} 件（集計時刻: ${cacheRes.builtAt}）`,
-      '・月間集計シート／募集枠一覧シート／Web空き枠キャッシュを最新化しました。',
-      '・医師画面をリロードすると初回ログイン画面（医籍番号入力）から始まります。'
-    ].join('\n'),
-    ui.ButtonSet.OK
-  );
+  ss.toast(`希望集約:${res.entryCount}件 / 空き枠カード:${cacheRes.totalCards}件 を再同期しました。`, '再同期完了', 8);
 }
 
 function menu_refreshHolidaysOnly() {
-  const ui = SpreadsheetApp.getUi();
-  const res = RepoCalendar.refreshHolidaysFromCabinetOffice(SpreadsheetApp.getActiveSpreadsheet());
-  ui.alert(
-    '祝日データ更新',
-    `取得件数: ${res.count} 件${res.warning ? '\n注意: ' + res.warning : '\n最新の祝日データを反映しました。'}`,
-    ui.ButtonSet.OK
-  );
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const res = RepoCalendar.refreshHolidaysFromCabinetOffice(ss);
+  ss.toast(`祝日データ取得: ${res.count}件 ${res.warning || ''}`, '祝日更新', 8);
 }
 
 function menu_archiveEntriesOnly() {
@@ -115,7 +89,7 @@ function menu_archiveEntriesOnly() {
   const targetName = String(resp.getResponseText() || '').trim() || defaultName;
   const res = SvcNewYearPrep.archiveCurrentEntriesToPeriodSheet(SpreadsheetApp.getActiveSpreadsheet(), targetName);
   PropertiesService.getScriptProperties().setProperty('CAPS_AUTH_SESSION_EPOCH_V1', String(Date.now()));
-  ui.alert('退避完了', `シート「${res.sheetName}」へ ${res.movedCount} 件退避し、希望集約シートおよび医師ログインセッションをリセットしました。`, ui.ButtonSet.OK);
+  SpreadsheetApp.getActiveSpreadsheet().toast(`シート「${res.sheetName}」へ ${res.movedCount} 件退避しました。`, '退避完了', 8);
 }
 
 function onEdit(e) {
@@ -146,26 +120,17 @@ function installed_onEdit(e) {
 }
 
 function menu_setupSheets() {
-  const ui = SpreadsheetApp.getUi();
   const { period, syncRes } = RepoSheetInit.setupAllSheets();
-  const syncMsg = syncRes.ok
-    ? `拠点アクセス同期: 全${syncRes.total}拠点（新規 ${syncRes.addedCount}件 / 登録反映 ${syncRes.urlUpdatedCount}件）`
-    : `拠点アクセス同期: ${syncRes.message}`;
-  ui.alert('初期セットアップ完了', `全シートおよび確認表(${period.matrixSheetName})を準備しました。\n対象期間: ${period.periodLabel}\n${syncMsg}`, ui.ButtonSet.OK);
+  const syncMsg = syncRes.ok ? `拠点アクセス同期:${syncRes.total}拠点` : syncRes.message;
+  SpreadsheetApp.getActiveSpreadsheet().toast(`確認表(${period.matrixSheetName})準備完了 / ${syncMsg}`, '初期セットアップ完了', 8);
 }
 
 function menu_syncAccessWithDiag() {
-  const ui = SpreadsheetApp.getUi();
-  const diag = RepoSheetInit.diagnoseExternalMasters();
   const res = RepoSheetInit.syncAccessSheetFromMasters();
-  if (!res.ok) {
-    ui.alert('同期エラー', `${res.message}\n\n${diag.lines.join('\n')}`, ui.ButtonSet.OK);
-    return;
-  }
-  ui.alert(
-    '拠点アクセス同期完了',
-    `全 ${res.total} 拠点を同期しました（新規 ${res.addedCount}件 / 登録反映 ${res.urlUpdatedCount}件）\n\n【接続診断】\n${diag.lines.join('\n')}`,
-    ui.ButtonSet.OK
+  SpreadsheetApp.getActiveSpreadsheet().toast(
+    res.ok ? `全${res.total}拠点を同期しました（新規${res.addedCount}件）` : res.message,
+    '拠点アクセス同期',
+    8
   );
 }
 
@@ -220,6 +185,10 @@ function admin_sendInviteMails(items, adminKey) {
 function admin_resetInviteLock(licenseNo, adminKey) {
   AdminWeb.assertAdminAccess(adminKey);
   return SvcInviteMail.resetInviteSentLock(licenseNo);
+}
+function admin_updateInvitedDoctorEmpType(licenseNo, empType, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return RepoDoctorEmpType.updateInvitedDoctorEmpType(licenseNo, empType);
 }
 function admin_sendAgencyMails(items, adminKey) {
   AdminWeb.assertAdminAccess(adminKey);
@@ -278,6 +247,19 @@ function admin_bindMirrorUrlToSettings(mirrorUrl, adminKey) {
 function admin_getDoctorInfoSyncStatus(adminKey) {
   AdminWeb.assertAdminAccess(adminKey);
   return SvcDoctorInfoSync.getSyncStatus();
+}
+
+function admin_getConfirmedCsvPreview(opts, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcConfirmedCsv.getPreview(opts || {});
+}
+function admin_markConfirmedCsvExported(entryIds, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcConfirmedCsv.markExported(entryIds || []);
+}
+function admin_resetConfirmedCsvMark(entryIds, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcConfirmedCsv.resetCsvExportedMarks(entryIds || []);
 }
 
 function trigger_dailyRefresh() {

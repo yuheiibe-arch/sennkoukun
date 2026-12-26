@@ -6,6 +6,7 @@ const AdminCore = (() => {
   const AREA_PRIORITY = ['東京', '神奈川', '千葉', '埼玉', '大阪'];
   const CC_ADDRESS = 'doctor-support@caps365.jp';
   const SESSION_CACHE_KEY = 'CAPS_ADMIN_WB_CACHE_V1';
+  let staffConfirmed = false;
 
   const data = {
     period: null,
@@ -96,14 +97,15 @@ const AdminCore = (() => {
       ? data.staffList
       : ((data.mailTargets && data.mailTargets.staffList) || ['事務局担当']);
     data.staffList = list;
-    if (!data.selectedStaff && list.length > 0) {
-      data.selectedStaff = (data.mailTargets && data.mailTargets.selectedStaff) || list[0];
-    }
+
+    const placeholderOpt = !data.selectedStaff
+      ? '<option value="" disabled selected>担当を選択...</option>'
+      : '';
 
     ['globalStaffSelect', 'adminStaffSelect', 'm3StaffSelect'].forEach(id => {
       const sel = document.getElementById(id);
       if (!sel) return;
-      sel.innerHTML = list.map(s =>
+      sel.innerHTML = placeholderOpt + list.map(s =>
         `<option value="${esc(s)}" ${s === data.selectedStaff ? 'selected' : ''}>${esc(s)}</option>`
       ).join('');
     });
@@ -112,11 +114,47 @@ const AdminCore = (() => {
     if (senderDisp) senderDisp.textContent = data.selectedStaff || '未選択';
   }
 
+  /** ワークベンチ入場時に操作担当者が未確定なら選択ゲートモーダルを表示する */
+  function ensureStaffGate() {
+    const modal = document.getElementById('staffEntryGateModal');
+    const btnHost = document.getElementById('staffEntryGateButtons');
+    if (!modal || !btnHost) return;
+
+    if (staffConfirmed && data.selectedStaff) {
+      modal.classList.remove('open');
+      return;
+    }
+
+    const list = (data.staffList && data.staffList.length > 0) ? data.staffList : ['事務局担当'];
+    btnHost.innerHTML = list.map(name => `
+      <button type="button" class="btn"
+        style="justify-content:center;padding:12px 14px;font-size:13.5px;font-weight:800;border:1.5px solid #93C5FD;background:#EFF6FF;color:#1E3A8A;border-radius:8px;"
+        onclick="AdminCore.confirmEntryStaff('${esc(name)}')">
+        👤 ${esc(name)}
+      </button>
+    `).join('');
+    modal.classList.add('open');
+  }
+
+  function confirmEntryStaff(staffName) {
+    if (!staffName) return;
+    staffConfirmed = true;
+    const modal = document.getElementById('staffEntryGateModal');
+    if (modal) modal.classList.remove('open');
+    onStaffChanged(staffName);
+    AdminCoreActions.showNotice(`👤 操作担当者を「${staffName}」に設定しました。`);
+  }
+
   function onStaffChanged(newStaff) {
-    data.selectedStaff = newStaff || '';
-    syncStaffSelectors();
+    if (newStaff) staffConfirmed = true;
+    if (typeof AdminMailComposer !== 'undefined' && typeof AdminMailComposer.onMailStaffChanged === 'function') {
+      AdminMailComposer.onMailStaffChanged(newStaff || '');
+    } else {
+      data.selectedStaff = newStaff || '';
+      syncStaffSelectors();
+      AdminMailStats.renderMail();
+    }
     AdminTimetable.render();
-    AdminMailStats.renderMail();
     if (typeof AdminAgencyMail !== 'undefined') AdminAgencyMail.render();
   }
 
@@ -146,6 +184,7 @@ const AdminCore = (() => {
     data.monthlyLimit = res.monthlyLimit || 80;
     if (res.applicantUrl) data.applicantUrl = res.applicantUrl;
     if (Array.isArray(res.invitedDoctors)) data.invitedDoctors = res.invitedDoctors;
+    if (Array.isArray(res.staffList) && res.staffList.length > 0) data.staffList = res.staffList;
     data.selectedYmd = res.selectedYmd;
     data.entries = res.entries || [];
     data.timetable = res.timetable || [];
@@ -159,14 +198,17 @@ const AdminCore = (() => {
       data.selectedLicenses = new Set(res.savedDraft.selectedLicenses || []);
     }
 
-    syncStaffSelectors();
-    if (typeof AdminCoreDeadline !== 'undefined') {
-      AdminCoreDeadline.syncTopDeadlineButton();
+    if (!staffConfirmed) {
+      data.selectedStaff = '';
     }
+
+    syncStaffSelectors();
+    ensureStaffGate();
+
+    if (typeof AdminCoreDeadline !== 'undefined') AdminCoreDeadline.syncTopDeadlineButton();
     if (res.period && res.period.periodLabel) {
-      const scopeInfo = `公開：${data.publishScope}`;
       document.getElementById('wbPeriodLabel').textContent =
-        `対象期間：${res.period.periodLabel} ／ ${scopeInfo} ／ 月間上限：${data.monthlyLimit}時間 ／ CC: ${CC_ADDRESS}`;
+        `対象期間：${res.period.periodLabel} ／ 公開：${data.publishScope} ／ 月間上限：${data.monthlyLimit}時間 ／ CC: ${CC_ADDRESS}`;
     }
 
     const banner = document.getElementById('overLimitBanner');
@@ -205,7 +247,7 @@ const AdminCore = (() => {
   return {
     data, CC_ADDRESS, esc, getFixedSubject,
     resolveAreaLabel, getAreaOrderIndex, compareRowsByAreaAndAccess,
-    syncStaffSelectors, onStaffChanged,
+    syncStaffSelectors, ensureStaffGate, confirmEntryStaff, onStaffChanged,
     openDeadlineModal: () => AdminCoreDeadline.openDeadlineModal(),
     closeDeadlineModal: () => AdminCoreDeadline.closeDeadlineModal(),
     setDeadlineTime2359: id => AdminCoreDeadline.setDeadlineTime2359(id),
@@ -220,6 +262,8 @@ const AdminCore = (() => {
     getDoctorReviewStatusMap: () => AdminCoreWeekly.getDoctorReviewStatusMap(),
     setLoading: (f, m) => AdminCoreActions.setLoading(f, m),
     showNotice: m => AdminCoreActions.showNotice(m),
+    confirmDialog: opts => AdminCoreActions.confirmDialog(opts),
+    resolveConfirmDialog: ok => AdminCoreActions.resolveConfirmDialog(ok),
     updateEntryKpis: () => AdminCoreActions.updateEntryKpis(),
     syncTopButtonsAndBadges: () => AdminCoreActions.syncTopButtonsAndBadges(),
     load: (y, s) => AdminCoreActions.load(y, s),
