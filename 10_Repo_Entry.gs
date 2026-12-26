@@ -41,7 +41,6 @@ const RepoEntry = (() => {
     return RepoDoctorEmpType.normalizeAgency(rawVal);
   }
 
-  /** 招待医師シートの全一覧を読み込む（「所属」＝紹介会社、「雇用形態」＝常勤／定非／スポットを厳格分離） */
   function getInvitedDoctors(ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
     const sh = ss.getSheetByName(Config.SHEETS.INVITED);
@@ -98,6 +97,7 @@ const RepoEntry = (() => {
     return list;
   }
 
+  /** 50名以上の一括送信でも高速に完了するよう、列一括 setValues で招待日と送信状態を記録する */
   function markInvitedDoctorsSent(licenseNos, sentDateSlash, statusLabel, ssOpt) {
     const targetSet = new Set((licenseNos || []).map(x => UtilText.cleanText(x)).filter(Boolean));
     if (targetSet.size === 0) return 0;
@@ -107,20 +107,30 @@ const RepoEntry = (() => {
     if (!sh || sh.getLastRow() < 2) return 0;
 
     const col = RepoDoctorEmpType.ensureInvitedSheetColumns(sh);
-    const licCol = col['医籍番号'];
-    const dateCol1 = col['招待日'] + 1;
-    const stCol1 = col['案内送信状態'] + 1;
+    const numRows = sh.getLastRow() - 1;
+    const licColIdx = col['医籍番号'];
+    const dateColIdx = col['招待日'];
+    const stColIdx = col['案内送信状態'];
 
-    const vals = sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
+    const vals = sh.getRange(2, 1, numRows, sh.getLastColumn()).getValues();
+    const nextDates = vals.map(r => [r[dateColIdx]]);
+    const nextStates = vals.map(r => [r[stColIdx]]);
     let updated = 0;
+
     vals.forEach((row, idx) => {
-      const lic = UtilText.cleanText(row[licCol]);
+      const lic = UtilText.cleanText(row[licColIdx]);
       if (!targetSet.has(lic)) return;
-      const r1 = idx + 2;
-      if (sentDateSlash) sh.getRange(r1, dateCol1).setValue(sentDateSlash);
-      sh.getRange(r1, stCol1).setValue(statusLabel);
+      if (sentDateSlash) nextDates[idx][0] = sentDateSlash;
+      nextStates[idx][0] = statusLabel;
       updated++;
     });
+
+    if (updated > 0) {
+      if (sentDateSlash) {
+        sh.getRange(2, dateColIdx + 1, numRows, 1).setValues(nextDates);
+      }
+      sh.getRange(2, stColIdx + 1, numRows, 1).setValues(nextStates);
+    }
     return updated;
   }
 
@@ -234,22 +244,29 @@ const RepoEntry = (() => {
     const idSet = new Set((entryIds || []).map(x => UtilText.cleanText(x)).filter(Boolean));
     const applyAllExported = idSet.size === 0 && !statusLabel;
 
+    const numRows = sh.getLastRow() - 1;
     const idCol = col['明細ID'];
-    const stCol1 = col['CSV出力状態'] + 1;
-    const atCol1 = col['CSV出力日時'] + 1;
-    const vals = sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
+    const stColIdx = col['CSV出力状態'];
+    const atColIdx = col['CSV出力日時'];
+    const vals = sh.getRange(2, 1, numRows, sh.getLastColumn()).getValues();
+    const nextSt = vals.map(r => [r[stColIdx]]);
+    const nextAt = vals.map(r => [r[atColIdx]]);
     let changed = 0;
 
     vals.forEach((row, idx) => {
       const eid = UtilText.cleanText(row[idCol]) || `ROW-${idx + 2}`;
-      const curSt = UtilText.cleanText(row[col['CSV出力状態']]);
+      const curSt = UtilText.cleanText(row[stColIdx]);
       if (applyAllExported ? Boolean(curSt) : idSet.has(eid)) {
-        const r1 = idx + 2;
-        sh.getRange(r1, stCol1).setValue(statusLabel);
-        sh.getRange(r1, atCol1).setValue(exportedAt);
+        nextSt[idx][0] = statusLabel;
+        nextAt[idx][0] = exportedAt;
         changed++;
       }
     });
+
+    if (changed > 0) {
+      sh.getRange(2, stColIdx + 1, numRows, 1).setValues(nextSt);
+      sh.getRange(2, atColIdx + 1, numRows, 1).setValues(nextAt);
+    }
     return changed;
   }
 

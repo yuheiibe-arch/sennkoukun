@@ -1,0 +1,128 @@
+<!-- dlg_admin_js_batch_runner.html -->
+<script>
+const AdminBatchRunner = (() => {
+  const DEFAULT_CHUNK_SIZE = 10;
+  const DEFAULT_PAUSE_MS = 250;
+
+  function sleepMs(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  function ensureProgressDom() {
+    const ov = document.getElementById('adminLoadingOverlay');
+    if (!ov) return null;
+    let wrap = document.getElementById('adminBatchProgressWrap');
+    if (!wrap) {
+      wrap = document.createElement('div');
+      wrap.id = 'adminBatchProgressWrap';
+      wrap.style.cssText = 'display:none;width:min(440px,88vw);background:rgba(15,23,42,0.88);border:1.5px solid rgba(148,163,184,0.45);border-radius:10px;padding:12px 16px;color:#FFFFFF;box-shadow:0 10px 25px rgba(0,0,0,0.35);';
+      wrap.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px;font-weight:800;margin-bottom:7px;">
+          <span id="adminBatchStepLabel">処理中...</span>
+          <span id="adminBatchPctLabel">0%</span>
+        </div>
+        <div style="height:9px;background:rgba(255,255,255,0.18);border-radius:999px;overflow:hidden;">
+          <div id="adminBatchBarFill" style="height:100%;width:4%;background:linear-gradient(90deg,#38BDF8,#10B981);border-radius:999px;transition:width 0.25s ease;"></div>
+        </div>
+        <div id="adminBatchSubNote" style="margin-top:6px;font-size:11px;color:#CBD5E1;text-align:center;">
+          タイムアウト・ロック競合を防ぐため小バッチに分割して安全に処理しています
+        </div>
+      `;
+      ov.appendChild(wrap);
+    }
+    return wrap;
+  }
+
+  function updateProgressDom(visible, titleMsg, stepLabel, pct) {
+    AdminCore.setLoading(visible, titleMsg || '');
+    const wrap = ensureProgressDom();
+    if (!wrap) return;
+    if (!visible) {
+      wrap.style.display = 'none';
+      return;
+    }
+    wrap.style.display = 'block';
+    const stepEl = document.getElementById('adminBatchStepLabel');
+    const pctEl = document.getElementById('adminBatchPctLabel');
+    const barEl = document.getElementById('adminBatchBarFill');
+    const safePct = Math.max(0, Math.min(100, Math.round(pct || 0)));
+    if (stepEl) stepEl.textContent = stepLabel || '';
+    if (pctEl) pctEl.textContent = `${safePct}%`;
+    if (barEl) barEl.style.width = `${Math.max(4, safePct)}%`;
+  }
+
+  /**
+   * 配列を小バッチ（既定10件）に分割して順次サーバー実行し、進捗バーを更新する。
+   * 途中でエラーが発生した場合も、完了済みバッチの結果を呼び出し元へ返却して二重送信を防ぐ。
+   */
+  async function runChunked(opts) {
+    const items = Array.isArray(opts && opts.items) ? opts.items : [];
+    const chunkSize = Math.max(1, Number((opts && opts.chunkSize) || DEFAULT_CHUNK_SIZE));
+    const pauseMs = Number((opts && opts.pauseMs) !== undefined ? opts.pauseMs : DEFAULT_PAUSE_MS);
+    const unit = (opts && opts.unitLabel) || '件';
+    const actionTitle = (opts && opts.title) || '一括処理を実行しています...';
+    const onChunk = opts && opts.onChunk;
+
+    const total = items.length;
+    if (total === 0 || typeof onChunk !== 'function') {
+      return { totalCount: 0, completedCount: 0, chunkResults: [], abortedError: null };
+    }
+
+    const totalChunks = Math.ceil(total / chunkSize);
+    const chunkResults = [];
+    let completedCount = 0;
+    let abortedError = null;
+
+    try {
+      for (let i = 0; i < totalChunks; i++) {
+        const startIdx = i * chunkSize;
+        const slice = items.slice(startIdx, startIdx + chunkSize);
+        const endNum = startIdx + slice.length;
+        const beforePct = Math.round((completedCount / total) * 100);
+
+        updateProgressDom(
+          true,
+          actionTitle,
+          `${startIdx + 1}〜${endNum} ${unit}目を処理中（完了 ${completedCount} / ${total} ${unit} ・ バッチ ${i + 1}/${totalChunks}）`,
+          beforePct
+        );
+
+        try {
+          const res = await onChunk(slice, i, totalChunks);
+          chunkResults.push({ chunk: slice, res });
+          completedCount += slice.length;
+        } catch (err) {
+          abortedError = err;
+          break;
+        }
+
+        const afterPct = Math.round((completedCount / total) * 100);
+        updateProgressDom(
+          true,
+          actionTitle,
+          `${completedCount} / ${total} ${unit} 完了（バッチ ${i + 1}/${totalChunks}）`,
+          afterPct
+        );
+
+        if (i < totalChunks - 1 && pauseMs > 0) {
+          await sleepMs(pauseMs);
+        }
+      }
+    } finally {
+      updateProgressDom(false, '', '', 0);
+    }
+
+    return {
+      totalCount: total,
+      completedCount,
+      chunkResults,
+      abortedError
+    };
+  }
+
+  return {
+    DEFAULT_CHUNK_SIZE,
+    runChunked
+  };
+})();
+</script>

@@ -1,10 +1,29 @@
 /**
- * 役割: 応募送信・審査中枠取り下げのトランザクション制御（エリア別準備中・回答期限・受付停止の厳密ブロック、80h/86h未満検証、集計同期）
+ * 役割: 応募送信・審査中枠取り下げのトランザクション制御（ロック外事前読込によるロック時間短縮・同時送信ジッター付き自動リトライ）
  * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_Entry.gs, 20_Domain_Overlap.gs, 25_Svc_EntryRules.gs, 30_Svc_Auth.gs, 30_Svc_Slots.gs
  */
 const SvcEntry = (() => {
   function buildMyPageData(doctor, ssOpt, workdayProfileOpt) {
     return SvcEntryRules.buildMyPageData(doctor, ssOpt, workdayProfileOpt);
+  }
+
+  /** 複数医師の同時送信集中時にランダム待機（ジッター）を挟んで最大30秒間ロック取得を自動リトライする */
+  function acquireEntryLockWithRetry(maxWaitMsOpt) {
+    const maxWaitMs = Number(maxWaitMsOpt) || 30000;
+    const lock = LockService.getScriptLock();
+    const startMs = Date.now();
+
+    while (Date.now() - startMs < maxWaitMs) {
+      const remain = maxWaitMs - (Date.now() - startMs);
+      const sliceMs = Math.min(4500, Math.max(1000, remain));
+      if (lock.tryLock(sliceMs)) {
+        return lock;
+      }
+      if (Date.now() - startMs >= maxWaitMs) break;
+      Utilities.sleep(180 + Math.floor(Math.random() * 280));
+    }
+
+    throw new Error('現在アクセスが集中しております。選択した枠はそのまま保持されていますので、数秒待ってからもう一度送信ボタンを押してください。');
   }
 
   function syncEvaluatedEntriesAndCache(ctx, entriesToEvaluate) {
@@ -24,8 +43,12 @@ const SvcEntry = (() => {
       throw new Error('選択中の応募枠がありません。');
     }
 
-    const lock = LockService.getScriptLock();
-    lock.waitLock(25000);
+    // 外部ミラー読込を伴う医師プロファイル解決は排他ロックの外で事前に温めておく（ロック保持時間を約1秒前後に短縮）
+    const preCtx = SvcSlots.getCurrentContext();
+    if (!preCtx.period.isOpen) throw new Error('現在は先行応募の公開期間外です。');
+    const preWarmedProfile = SvcEntryRules.resolveWorkdayProfileSafe(doctor.licenseNo, preCtx.period);
+
+    const lock = acquireEntryLockWithRetry(30000);
     try {
       const ctx = SvcSlots.getCurrentContext();
       if (!ctx.period.isOpen) throw new Error('現在は先行応募の公開期間外です。');
@@ -48,7 +71,7 @@ const SvcEntry = (() => {
 
       const existingEntries = RepoEntry.getAllEntries(ctx.ss);
       const slotData = SvcSlots.getSlotsForDoctor(doctor.area, doctor.dept);
-      const profile = SvcEntryRules.resolveWorkdayProfileSafe(doctor.licenseNo, slotData.period, slotData.holidayMap);
+      const profile = preWarmedProfile || SvcEntryRules.resolveWorkdayProfileSafe(doctor.licenseNo, slotData.period, slotData.holidayMap);
       const isFullTime = Boolean(profile && profile.isFullTime);
       const showWage = profile ? Boolean(profile.showWage) : !isFullTime;
 
@@ -142,7 +165,7 @@ const SvcEntry = (() => {
         myPage: buildMyPageData(doctor, ctx.ss, profile)
       };
     } finally {
-      lock.releaseLock();
+      try { lock.releaseLock(); } catch (e) {}
     }
   }
 
@@ -156,8 +179,10 @@ const SvcEntry = (() => {
       throw new Error('取り下げ対象の枠が選択されていません。');
     }
 
-    const lock = LockService.getScriptLock();
-    lock.waitLock(20000);
+    const preCtx = SvcSlots.getCurrentContext();
+    const preProfile = SvcEntryRules.resolveWorkdayProfileSafe(doctor.licenseNo, preCtx.period);
+
+    const lock = acquireEntryLockWithRetry(25000);
     try {
       const ctx = SvcSlots.getCurrentContext();
       const entries = RepoEntry.getAllEntries(ctx.ss);
@@ -192,17 +217,16 @@ const SvcEntry = (() => {
         `${withdrawnItems.join(', ')}${commentPart}`, ctx.ss
       );
 
-      const profile = SvcEntryRules.resolveWorkdayProfileSafe(doctor.licenseNo, ctx.period);
       return {
         ok: true,
         withdrawnCount: withdrawnItems.length,
         withdrawnItems,
         comment,
         message: `${withdrawnItems.length} 件の審査中枠を取り下げました。`,
-        myPage: buildMyPageData(doctor, ctx.ss, profile)
+        myPage: buildMyPageData(doctor, ctx.ss, preProfile)
       };
     } finally {
-      lock.releaseLock();
+      try { lock.releaseLock(); } catch (e) {}
     }
   }
 

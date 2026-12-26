@@ -2,10 +2,10 @@
 <script>
 const AdminAgencyMail = (() => {
   const { data, esc, runServer } = AdminCore;
-  let agencyFilter = ''; // '' | 'エムスリー' | '民間医局'
+  let agencyFilter = '';
   let activeItemKey = '';
   const selectedKeys = new Set();
-  const customEdits = {}; // itemKey -> { subject, body }
+  const customEdits = {};
 
   function getFilteredPackages() {
     return AdminAgencyMailData.getAllAgencyPackages().filter(p => !agencyFilter || p.agency === agencyFilter);
@@ -33,7 +33,6 @@ const AdminAgencyMail = (() => {
     render();
   }
 
-  /** 審査完了通知バーから該当医師の紹介会社レビュー画面へ直接ジャンプする */
   function jumpToDoctorAgencyReview(docName) {
     cacheCurrentEdit();
     agencyFilter = '';
@@ -114,7 +113,8 @@ const AdminAgencyMail = (() => {
     updateM3CountBadge();
     const staffSel = document.getElementById('m3StaffSelect');
     if (staffSel && Array.isArray(data.staffList)) {
-      staffSel.innerHTML = data.staffList.map(s =>
+      const ph = !data.selectedStaff ? '<option value="" disabled selected>担当を選択...</option>' : '';
+      staffSel.innerHTML = ph + data.staffList.map(s =>
         `<option value="${esc(s)}" ${s === data.selectedStaff ? 'selected' : ''}>${esc(s)}</option>`
       ).join('');
     }
@@ -130,12 +130,10 @@ const AdminAgencyMail = (() => {
     const list = getFilteredPackages();
     if (list.length === 0) {
       tbody.innerHTML = '<tr><td colspan="5" style="padding:16px;text-align:center;color:#64748B;font-weight:700;">該当する紹介会社（エムスリー／民間医局）所属の応募医師はまだいません。</td></tr>';
-      const toInp = document.getElementById('agencyToInput');
-      const sInp = document.getElementById('m3SubjectInput');
-      const bInp = document.getElementById('m3BodyInput');
-      if (toInp) toInp.value = '';
-      if (sInp) sInp.value = '';
-      if (bInp) bInp.value = '';
+      ['agencyToInput', 'm3SubjectInput', 'm3BodyInput'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
       const lbl = document.getElementById('m3PreviewDocLabel');
       if (lbl) lbl.textContent = '';
       return;
@@ -241,9 +239,18 @@ const AdminAgencyMail = (() => {
 
     const fromCc = AdminAgencyMailData.AGENCY_FROM_CC;
     const summaryLines = targets.map(t => `・[${t.agency}] ${t.name} 先生（採用${t.confirmedCount}枠） → ${t.toEmail}`).join('\n');
-    if (!window.confirm(`レビュー済みの以下の紹介会社転送メール（${targets.length}件）を送信し、二重送信防止ロックをかけます。\n\n${summaryLines}\n\n発信元/CC：${fromCc}\n担当署名：${data.selectedStaff || '事務局担当'}\n\n送信してよろしいですか？`)) {
-      return;
-    }
+    const batchInfo = targets.length > 10
+      ? `\n※タイムアウト防止のため10件ずつ自動分割して安全に送信します（計${Math.ceil(targets.length / 10)}バッチ）。`
+      : '';
+
+    const ok = await AdminCore.confirmDialog({
+      title: '🏢 紹介会社転送メールの送信確認',
+      message: `レビュー済みの紹介会社転送メール（${targets.length}件）を送信し、二重送信防止ロックをかけます。${batchInfo}`,
+      detail: `発信元/CC：${fromCc}\n担当署名：${data.selectedStaff || '事務局担当'}\n\n【送信対象】\n${summaryLines}`,
+      confirmLabel: `${targets.length}件の紹介会社メールを送信する`,
+      confirmClass: 'btn btn-confirm'
+    });
+    if (!ok) return;
 
     const payload = targets.map(t => {
       const saved = customEdits[t.itemKey];
@@ -259,35 +266,53 @@ const AdminAgencyMail = (() => {
       };
     });
 
-    AdminCore.setLoading(true, '紹介会社へ転送メールを送信しています...');
-    try {
-      const res = await runServer('admin_sendAgencyMails', [payload], false);
-      if (res && res.ok) {
-        const sentKeySet = new Set(res.sentItemKeys || []);
-        targets.forEach(t => {
-          if (!sentKeySet.has(t.itemKey)) return;
-          const inv = (data.invitedDoctors || []).find(d => String(d.licenseNo) === t.licenseNo);
-          (data.entries || []).forEach(e => {
-            if (String(e.licenseNo) !== t.licenseNo || e.status === '取り下げ') return;
-            if (t.agency === '民間医局' && t.targetArea) {
-              if (AdminAgencyMailData.resolveEntryRegion(e, inv && inv.area) !== t.targetArea) return;
-            }
-            e.agencyMailStatus = '送信済';
-            e.agencyMailAt = res.sentAt || '';
+    let totalSent = 0;
+    let usedAliasAny = false;
+
+    const batchRes = await AdminBatchRunner.runChunked({
+      items: payload,
+      chunkSize: 10,
+      unitLabel: '件',
+      title: `紹介会社転送メールを安全に分割送信しています（全${payload.length}件）...`,
+      onChunk: async slice => {
+        const res = await runServer('admin_sendAgencyMails', [slice], true);
+        if (res && res.ok) {
+          totalSent += Number(res.sentCount || 0);
+          if (res.usedAliasDirectly) usedAliasAny = true;
+          const sentKeySet = new Set(res.sentItemKeys || []);
+          targets.forEach(t => {
+            if (!sentKeySet.has(t.itemKey)) return;
+            const inv = (data.invitedDoctors || []).find(d => String(d.licenseNo) === t.licenseNo);
+            (data.entries || []).forEach(e => {
+              if (String(e.licenseNo) !== t.licenseNo || e.status === '取り下げ') return;
+              if (t.agency === '民間医局' && t.targetArea) {
+                if (AdminAgencyMailData.resolveEntryRegion(e, inv && inv.area) !== t.targetArea) return;
+              }
+              e.agencyMailStatus = '送信済';
+              e.agencyMailAt = res.sentAt || '';
+            });
+            selectedKeys.delete(t.itemKey);
           });
-          selectedKeys.delete(t.itemKey);
-        });
-
-        const allChk = document.getElementById('m3SelectAllChk');
-        if (allChk) allChk.checked = false;
-        render();
-
-        const fromNote = res.usedAliasDirectly ? `From/CC: ${fromCc}` : `Reply-To/CC: ${fromCc}`;
-        AdminCore.showNotice(`✅ 紹介会社へ ${res.sentCount} 件の転送メールを送信しロックしました（${fromNote}）。`);
+        }
+        return res;
       }
-    } finally {
-      AdminCore.setLoading(false);
+    });
+
+    const allChk = document.getElementById('m3SelectAllChk');
+    if (allChk) allChk.checked = false;
+    render();
+
+    if (batchRes.abortedError) {
+      const errMsg = batchRes.abortedError.message || String(batchRes.abortedError);
+      await AdminCore.load(data.selectedYmd, true);
+      AdminCore.showNotice(
+        `⚠️ 途中エラーにより中断しました（送信完了・ロック済: ${totalSent}件 ／ 未送信残: ${payload.length - totalSent}件 ／ 原因: ${errMsg}）。完了分はロック済みのため残りを再送できます。`
+      );
+      return;
     }
+
+    const fromNote = usedAliasAny ? `From/CC: ${fromCc}` : `Reply-To/CC: ${fromCc}`;
+    AdminCore.showNotice(`✅ 紹介会社へ ${totalSent} 件の転送メールを送信しロックしました（${fromNote}）。`);
   }
 
   return {

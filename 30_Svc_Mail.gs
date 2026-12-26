@@ -1,5 +1,5 @@
 /**
- * 役割: 結果メール送信対象の抽出、中継API通信、下書き一括作成、一括送信・ステータス更新
+ * 役割: 結果メール送信対象の抽出、中継API通信（下書き有無混在バッチ対応）、下書き一括作成、一括送信・ステータス更新
  * 依存: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_Entry.gs, 12_Repo_DoctorEmpType.gs, 30_Svc_Slots.gs, 30a_Svc_Mail_Compose.gs
  */
 const SvcMail = (() => {
@@ -212,25 +212,30 @@ const SvcMail = (() => {
         (targetLicSet.size === 0 || targetLicSet.has(String(e.licenseNo)))
       );
 
-      let sentLicSet = new Set();
-      let sentDraftSet = new Set();
-      let failedList = [];
+      const sentLicSet = new Set();
+      const sentDraftSet = new Set();
+      const failedList = [];
 
       if (hasRelayConfig(relayUrl)) {
+        const draftedLics = new Set(draftEntries.map(e => String(e.licenseNo)));
         if (draftEntries.length > 0) {
           const uniqueDraftIds = [...new Set(draftEntries.map(e => e.draftId))];
           const apiRes = callCapsRelayApi('SEND_DRAFTS', { draftIds: uniqueDraftIds }, relayUrl);
-          sentDraftSet = new Set(apiRes.sentDraftIds || []);
-          failedList = apiRes.failed || [];
-        } else {
+          (apiRes.sentDraftIds || []).forEach(id => sentDraftSet.add(id));
+          (apiRes.failed || []).forEach(f => failedList.push(f));
+        }
+        const undraftedItems = targetItems.filter(p => !draftedLics.has(String(p.licenseNo)));
+        if (undraftedItems.length > 0) {
           const apiRes = callCapsRelayApi('SEND_DIRECT', {
-            items: targetItems.map(p => ({ licenseNo: p.licenseNo, to: p.to, subject: p.subject, body: p.body }))
+            items: undraftedItems.map(p => ({ licenseNo: p.licenseNo, to: p.to, subject: p.subject, body: p.body }))
           }, relayUrl);
-          sentLicSet = new Set((apiRes.sentLicenseNos || []).map(String));
-          failedList = apiRes.failed || [];
-          if (sentLicSet.size === 0 && failedList.length === 0) {
-            targetItems.forEach(p => sentLicSet.add(String(p.licenseNo)));
+          const apiLics = (apiRes.sentLicenseNos || []).map(String);
+          if (apiLics.length === 0 && (!apiRes.failed || apiRes.failed.length === 0)) {
+            undraftedItems.forEach(p => sentLicSet.add(String(p.licenseNo)));
+          } else {
+            apiLics.forEach(l => sentLicSet.add(l));
           }
+          (apiRes.failed || []).forEach(f => failedList.push(f));
         }
       } else {
         targetItems.forEach(p => {
@@ -250,7 +255,7 @@ const SvcMail = (() => {
       let updatedRows = 0;
       allEntries.forEach(e => {
         const matchDraft = sentDraftSet.size > 0 && e.mailStatus === '下書き作成済' && sentDraftSet.has(e.draftId);
-        const matchDirect = sentLicSet.size > 0 && targetLicSet.has(String(e.licenseNo)) && (e.status === '確定' || e.status === '見送り') && e.mailStatus !== '送信済';
+        const matchDirect = sentLicSet.size > 0 && sentLicSet.has(String(e.licenseNo)) && (e.status === '確定' || e.status === '見送り');
         if (matchDraft || matchDirect) {
           e.mailStatus = '送信済';
           e.mailAt = nowStr;
@@ -260,7 +265,12 @@ const SvcMail = (() => {
         }
       });
       RepoEntry.writeEntriesAll(allEntries, ctx.ss);
-      return { ok: true, sentMailCount: Math.max(sentDraftSet.size, sentLicSet.size), updatedEntryCount: updatedRows, failed: failedList };
+      return {
+        ok: true,
+        sentMailCount: sentDraftSet.size + sentLicSet.size,
+        updatedEntryCount: updatedRows,
+        failed: failedList
+      };
     } finally { lock.releaseLock(); }
   }
 

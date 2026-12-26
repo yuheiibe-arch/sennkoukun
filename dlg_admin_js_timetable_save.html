@@ -29,6 +29,14 @@ const AdminTimetableSave = (() => {
     btnEl.textContent = doneText;
   }
 
+  function formatConflictWarning(conflicts) {
+    const sample = (conflicts || []).slice(0, 3).map(c =>
+      `${c.ymd}【${c.base}】${c.loserName}先生（確定済:${c.winnerName}先生）`
+    ).join('・');
+    const more = conflicts.length > 3 ? ` ほか${conflicts.length - 3}件` : '';
+    return `⚠️ 他の担当者が先に確定した枠（または重複選択枠）があったため二重確定を防止し、最新状態へ同期しました：${sample}${more}`;
+  }
+
   function enqueueServerSave(updatesArr) {
     (updatesArr || []).forEach(u => {
       if (!u || !u.entryId) return;
@@ -53,7 +61,12 @@ const AdminTimetableSave = (() => {
     Object.keys(pendingServerUpdates).forEach(k => delete pendingServerUpdates[k]);
     flushingNow = true;
     try {
-      await runServer('admin_batchUpdateStatuses', [batch, false], true);
+      const res = await runServer('admin_batchUpdateStatuses', [batch, false], true);
+      if (res && Array.isArray(res.protectedConflicts) && res.protectedConflicts.length > 0) {
+        Object.keys(AdminTimetable.timetableCacheByYmd).forEach(k => delete AdminTimetable.timetableCacheByYmd[k]);
+        await load(data.selectedYmd, true);
+        showNotice(formatConflictWarning(res.protectedConflicts));
+      }
     } catch (err) {
       batch.forEach(b => {
         if (!pendingServerUpdates[b.entryId]) pendingServerUpdates[b.entryId] = b;
@@ -65,7 +78,6 @@ const AdminTimetableSave = (() => {
     }
   }
 
-  /** 確定された枠に重なる他医師の競合枠を自動で「見送り」にし、更新バッチと対象医師名を返す */
   function applyAutoRejectForWinners(winningEntries, swapConfirmed, updatesOut) {
     if (typeof AdminCoreConflict === 'undefined') return { count: 0, names: [] };
     const { targets, doctorNames } = AdminCoreConflict.collectAutoRejectTargets(winningEntries, swapConfirmed);
@@ -145,7 +157,6 @@ const AdminTimetableSave = (() => {
     const group = getWeeklyGroupEntries(baseEntry);
     const rawTargets = group.length > 0 ? group : [baseEntry];
 
-    // すでに一部の日が見送り/確定に分かれている状態で「確定」を押した場合は、他医師が確定済の日を壊さないよう未処理日（全件処理済からの変更時は全件）を対象にする
     const pendingInGroup = rawTargets.filter(g => g.status === '未処理');
     const targets = (newStatus === '確定' && pendingInGroup.length > 0 && pendingInGroup.length < rawTargets.length)
       ? pendingInGroup
@@ -226,9 +237,14 @@ const AdminTimetableSave = (() => {
       const res = await runServer('admin_batchUpdateStatuses', [updates, false], true);
       Object.keys(AdminTimetable.timetableCacheByYmd).forEach(k => delete AdminTimetable.timetableCacheByYmd[k]);
       AdminTimetable.clearCheckedEntries();
-      const autoNote = res.autoRejectedCount > 0 ? `（競合 ${res.autoRejectedCount} 件を自動見送り）` : '';
-      showNotice(`✅ ${res.changedCount} 件を更新しました${autoNote}。`);
       await load(data.selectedYmd, false);
+
+      if (res && Array.isArray(res.protectedConflicts) && res.protectedConflicts.length > 0) {
+        showNotice(formatConflictWarning(res.protectedConflicts));
+      } else {
+        const autoNote = res.autoRejectedCount > 0 ? `（競合 ${res.autoRejectedCount} 件を自動見送り）` : '';
+        showNotice(`✅ ${res.changedCount} 件を更新しました${autoNote}。`);
+      }
     } finally {
       setLoading(false);
     }

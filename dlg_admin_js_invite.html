@@ -183,9 +183,13 @@ const AdminInviteMail = (() => {
       .filter(Boolean)
       .join('・');
 
+    const batchInfo = targets.length > 10
+      ? `\n※タイムアウト防止のため10名ずつ自動分割して安全に送信します（計${Math.ceil(targets.length / 10)}バッチ）。`
+      : '';
+
     const ok = await AdminCore.confirmDialog({
       title: '✉️ 招待案内メールの送信確認',
-      message: `選択された招待医師（${areaBreakdown || `計${targets.length}名`}）へ先行応募の案内メールを送信し、招待日を記録してロックします。`,
+      message: `選択された招待医師（${areaBreakdown || `計${targets.length}名`}）へ先行応募の案内メールを送信し、招待日を記録してロックします。${batchInfo}`,
       detail: `CC：${CC_ADDRESS}\n\n【送信対象】\n` + targets.map(d => `・${d.name} 先生（${d.area || ''} ／ ${d.empType || 'スポット'} ／ ${d.email}）`).join('\n'),
       confirmLabel: `${targets.length}名へ案内メールを送信する`,
       confirmClass: 'btn btn-success'
@@ -205,25 +209,45 @@ const AdminInviteMail = (() => {
       };
     });
 
-    AdminCore.setLoading(true, `${targets.length} 名へ招待案内メールを送信しています...`);
-    try {
-      const res = await runServer('admin_sendInviteMails', [payload], false);
-      if (res && res.ok) {
-        if (Array.isArray(res.invitedDoctors)) data.invitedDoctors = res.invitedDoctors;
-        (res.sentLicenseNos || []).forEach(lic => selectedLics.delete(String(lic)));
-        const selAll = document.getElementById('inviteSelectAllChk');
-        if (selAll) selAll.checked = false;
-        render();
-        const failCnt = (res.failed && res.failed.length) || 0;
-        AdminCore.showNotice(
-          failCnt > 0
-            ? `招待案内メール送信完了（成功:${res.sentCount}名 ／ 失敗:${failCnt}名）`
-            : `✅ ${res.sentCount} 名へ招待案内メールを送信し、招待日（${res.invitedDateSlash}）を記録してロックしました。`
-        );
-      }
-    } finally {
-      AdminCore.setLoading(false);
+    const batchRes = await AdminBatchRunner.runChunked({
+      items: payload,
+      chunkSize: 10,
+      unitLabel: '名',
+      title: `招待案内メールを安全に分割送信しています（全${payload.length}名）...`,
+      onChunk: slice => runServer('admin_sendInviteMails', [slice], true)
+    });
+
+    let totalSent = 0;
+    let totalFailed = 0;
+    let lastDateSlash = '';
+
+    batchRes.chunkResults.forEach(({ res }) => {
+      if (!res || !res.ok) return;
+      totalSent += Number(res.sentCount || 0);
+      totalFailed += (res.failed && res.failed.length) || 0;
+      if (res.invitedDateSlash) lastDateSlash = res.invitedDateSlash;
+      if (Array.isArray(res.invitedDoctors)) data.invitedDoctors = res.invitedDoctors;
+      (res.sentLicenseNos || []).forEach(lic => selectedLics.delete(String(lic)));
+    });
+
+    const selAll = document.getElementById('inviteSelectAllChk');
+    if (selAll) selAll.checked = false;
+    render();
+
+    if (batchRes.abortedError) {
+      const errMsg = batchRes.abortedError.message || String(batchRes.abortedError);
+      await AdminCore.load(data.selectedYmd, true);
+      AdminCore.showNotice(
+        `⚠️ 途中エラーにより中断しました（送信完了・ロック済: ${totalSent}名 ／ 未送信残: ${payload.length - totalSent}名 ／ 原因: ${errMsg}）。完了分は保護されているため、残りをそのまま再送できます。`
+      );
+      return;
     }
+
+    AdminCore.showNotice(
+      totalFailed > 0
+        ? `招待案内メール送信完了（成功:${totalSent}名 ／ 失敗:${totalFailed}名）`
+        : `✅ ${totalSent} 名へ招待案内メールを送信し、招待日（${lastDateSlash}）を記録してロックしました。`
+    );
   }
 
   return {

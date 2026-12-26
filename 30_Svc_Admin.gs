@@ -1,9 +1,10 @@
 /**
- * 役割: 管理者ワークベンチの統括（担当者連動、招待医師の所属・雇用形態同期、応募URL配信、エリア別回答期限配信、採否一括反映、アーカイブ実行）
+ * 役割: 管理者ワークベンチの統括（担当者連動、招待医師の所属・雇用形態同期、複数担当者の二重確定防止ガード、確定時の空き枠キャッシュ即時破棄）
  * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_*.gs, 12_Repo_DoctorEmpType.gs, 20_Domain_*.gs, 30_Svc_Slots.gs, 30_Svc_Transfer.gs, 30_Svc_Mail.gs, 30_Svc_Admin_Board.gs, 32_Svc_InviteMail.gs, 41_AdminWeb.gs
  */
 const SvcAdmin = (() => {
   const PROP_ADMIN_DRAFT = 'ADMIN_WORKBENCH_DRAFT_V1';
+  const SLOTS_CACHE_META_KEY = 'SLOTS_CACHE_META_V1';
 
   function loadStaffList(ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
@@ -34,7 +35,6 @@ const SvcAdmin = (() => {
     }
     const ctx = SvcSlots.getCurrentContext(ss);
 
-    // 招待医師シートの「所属」「雇用形態」列を整備し、未入力の雇用形態をミラー（常勤／定期非常勤）から自動セット
     try {
       RepoDoctorEmpType.syncInvitedEmpTypes(ctx.ss, ctx.period, false);
     } catch (e) {}
@@ -117,12 +117,12 @@ const SvcAdmin = (() => {
     }
     const lock = LockService.getScriptLock();
     let acquired = false;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (lock.tryLock(8000)) {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (lock.tryLock(7000)) {
         acquired = true;
         break;
       }
-      Utilities.sleep(250 * (attempt + 1));
+      Utilities.sleep(200 + Math.floor(Math.random() * 250));
     }
     if (!acquired) lock.waitLock(12000);
 
@@ -139,22 +139,67 @@ const SvcAdmin = (() => {
       });
 
       const currentEntries = RepoEntry.getAllEntries(ctx.ss);
+
+      const confirmedPool = currentEntries.filter(e => {
+        if (!e || e.status !== '確定') return false;
+        const planned = updateById[e.entryId];
+        return !(planned && planned.status && planned.status !== '確定');
+      });
+
       const newlyConfirmed = [];
+      const protectedConflicts = [];
       let changedCount = 0;
+      let confirmedChanged = false;
 
       currentEntries.forEach(e => {
         const upd = updateById[e.entryId];
         if (!upd || e.status === '取り下げ') return;
 
+        if (upd.status === '確定') {
+          const myDocKey = String(e.licenseNo || e.name || '').trim();
+          const hitExisting = confirmedPool.find(other => {
+            if (other.entryId === e.entryId) return false;
+            const otherDocKey = String(other.licenseNo || other.name || '').trim();
+            if (otherDocKey === myDocKey) return false;
+            if (other.ymd !== e.ymd || other.baseKey !== e.baseKey) return false;
+            return UtilDate.hasHourOverlap(other.startHour, other.endHour, e.startHour, e.endHour);
+          });
+
+          if (hitExisting) {
+            protectedConflicts.push({
+              entryId: e.entryId,
+              ymd: e.ymd,
+              base: e.base,
+              loserName: e.name,
+              winnerName: hitExisting.name
+            });
+            if (e.status !== '見送り') {
+              if (e.status === '確定') confirmedChanged = true;
+              e.status = '見送り';
+              if (e.mailStatus !== '送信済') e.mailStatus = '未送信';
+              changedCount++;
+            }
+            return;
+          }
+        }
+
         let rowChanged = false;
         if (upd.status && e.status !== upd.status) {
+          if (e.status === '確定' || upd.status === '確定') {
+            confirmedChanged = true;
+          }
           e.status = upd.status;
           if ((e.status === '確定' || e.status === '見送り') && e.mailStatus !== '送信済') {
             e.mailStatus = '未送信';
           }
           rowChanged = true;
         }
-        if (upd.status === '確定') newlyConfirmed.push(e);
+        if (upd.status === '確定') {
+          newlyConfirmed.push(e);
+          if (!confirmedPool.some(x => x.entryId === e.entryId)) {
+            confirmedPool.push(e);
+          }
+        }
         if (upd.staffName && e.staffName !== upd.staffName) {
           e.staffName = upd.staffName;
           rowChanged = true;
@@ -191,6 +236,13 @@ const SvcAdmin = (() => {
       RepoEntry.writeEntriesAll(evaluated.entries, ctx.ss);
       RepoEntry.replaceMonthlySummary(evaluated.monthlySummaryRows, ctx.ss);
 
+      // 「確定」枠の増減（または被り表示ON時のステータス変更）があれば医師向け空き枠キャッシュを即座に破棄し、他医師画面から確定枠を即時非表示にする
+      if (confirmedChanged || (ctx.showOverlap && changedCount > 0)) {
+        try {
+          CacheService.getScriptCache().remove(SLOTS_CACHE_META_KEY);
+        } catch (e) {}
+      }
+
       if (typeof RepoRecruitmentBoard !== 'undefined') RepoRecruitmentBoard.syncBoardFromEntries(ctx.ss);
       if (transferMatrixAfter) SvcTransfer.transferToConfirmationMatrix();
 
@@ -198,6 +250,7 @@ const SvcAdmin = (() => {
         ok: true,
         changedCount,
         autoRejectedCount,
+        protectedConflicts,
         overLimitAlerts: evaluated.overLimitAlerts
       };
     } finally {
