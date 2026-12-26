@@ -1,10 +1,9 @@
 /**
- * 役割: 医師個人の契約データ解決（当該年度の医師情報シート優先 → なければ移行シート）と、
- *       医師画面表示用の契約シフト構造化データの生成
- * 依存: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 10_Repo_Doctor.gs
+ * 役割: 医師個人の契約データ解決（ナイズ同期ミラーのエリア別タブ優先）と契約シフト表示データの生成
+ * 依存: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 02_SheetResolver.gs, 10_Repo_Doctor.gs
  */
 const SvcContractSummary = (() => {
-  const SRC_CACHE_PREFIX = 'DOC_CONTRACT_SRC_V3_';
+  const SRC_CACHE_PREFIX = 'DOC_CONTRACT_SRC_V4_';
   const CACHE_TTL_SEC = 900;
 
   function normalizeMedId(val) {
@@ -15,11 +14,20 @@ const SvcContractSummary = (() => {
       .replace(/^0+/, '');
   }
 
-  function loadRecordsForUrlCached(url, period) {
+  function getUrlCacheSig(url) {
     const ssId = UtilText.parseSpreadsheetUrl(url).spreadsheetId;
-    if (!ssId) return [];
+    if (!ssId) return '';
+    const tag = (typeof SheetResolver !== 'undefined' && typeof SheetResolver.extractAreaTagFromUrl === 'function')
+      ? SheetResolver.extractAreaTagFromUrl(url)
+      : '';
+    return `${ssId.slice(0, 12)}_${tag || 'ALL'}`;
+  }
+
+  function loadRecordsForUrlCached(url, period) {
+    const sig = getUrlCacheSig(url);
+    if (!sig) return [];
     const cache = CacheService.getScriptCache();
-    const key = `${SRC_CACHE_PREFIX}${period.fiscalYear}_${period.term}_${ssId.slice(0, 12)}`;
+    const key = `${SRC_CACHE_PREFIX}${period.fiscalYear}_${period.term}_${sig}`;
     try {
       const hit = cache.get(key);
       if (hit) {
@@ -28,8 +36,13 @@ const SvcContractSummary = (() => {
       }
     } catch (e) {}
 
-    const res = RepoDoctor.loadDoctorShiftRecords(period, undefined, { overrideUrl: url });
-    const records = res.records || [];
+    let records = [];
+    try {
+      const res = RepoDoctor.loadDoctorShiftRecords(period, undefined, { overrideUrl: url });
+      records = res.records || [];
+    } catch (e) {
+      return [];
+    }
     try {
       const json = JSON.stringify(records);
       if (json.length < 95000) cache.put(key, json, CACHE_TTL_SEC);
@@ -48,23 +61,19 @@ const SvcContractSummary = (() => {
 
   function resolveMatchedDoctorRecords(normLic, period, ssOpt) {
     if (!normLic || !period) return [];
-    const primaryUrl = Config.DEFAULT_URLS.DOCTOR_INFO;
-    const primaryId = UtilText.parseSpreadsheetUrl(primaryUrl).spreadsheetId;
-
-    const primaryHits = filterValidForDoctor(loadRecordsForUrlCached(primaryUrl, period), normLic, period);
-    if (primaryHits.length > 0) {
-      return primaryHits;
-    }
-
     const urls = RepoDoctor.getDoctorInfoUrlsByArea(ssOpt);
-    const fallbackUrls = [urls.kantoUrl, urls.kansaiUrl, Config.DEFAULT_URLS.MIGRATION_2027];
-    const visitedIds = new Set([primaryId]);
+    const candidateUrls = [
+      urls.kansaiUrl,
+      urls.kantoUrl,
+      urls.defaultUrl
+    ];
+    const visitedSigs = new Set();
 
-    for (let i = 0; i < fallbackUrls.length; i++) {
-      const u = fallbackUrls[i];
-      const id = UtilText.parseSpreadsheetUrl(u).spreadsheetId;
-      if (!id || visitedIds.has(id)) continue;
-      visitedIds.add(id);
+    for (let i = 0; i < candidateUrls.length; i++) {
+      const u = candidateUrls[i];
+      const sig = getUrlCacheSig(u);
+      if (!sig || visitedSigs.has(sig)) continue;
+      visitedSigs.add(sig);
 
       const hits = filterValidForDoctor(loadRecordsForUrlCached(u, period), normLic, period);
       if (hits.length > 0) return hits;

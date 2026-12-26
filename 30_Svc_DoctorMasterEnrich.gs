@@ -1,6 +1,6 @@
 /**
- * 役割: 外部医師マスタからの医籍番号照合による招待医師シートの自動補完
- * 依存するファイル: 00_Config.gs
+ * 役割: 設定シートの医師マスタからの医籍番号照合による招待医師シートの自動補完
+ * 依存するファイル: 00_Config.gs, 01_Util_Text.gs, 10_Repo_SheetInit.gs
  */
 function _normHeaderForEnrich(h) {
   return String(h || '').normalize('NFKC').replace(/[\r\n\s]+/g, '').trim();
@@ -24,12 +24,24 @@ function _toFixedRegionArea(rawAreaOrPref) {
   return '関東';
 }
 
-function _buildDoctorMasterLookupMap(testEmail) {
-  const fallbackMail = String(testEmail || ADMIN_TEST_MAIL).trim();
-  const map = new Map();
-  if (!DOCTOR_MASTER_SPREADSHEET_ID) return map;
+function _resolveDoctorMasterSpreadsheetId() {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const cfg = RepoSheetInit.readSettingsMap(ss);
+    const urlOrId = cfg[Config.SETTING_KEYS.URL_DOCTOR_MASTER] || '';
+    const parsed = UtilText.parseSpreadsheetUrl(urlOrId);
+    if (parsed && parsed.spreadsheetId) return parsed.spreadsheetId;
+  } catch (e) {}
+  return '';
+}
 
-  const masterSs = SpreadsheetApp.openById(DOCTOR_MASTER_SPREADSHEET_ID);
+function _buildDoctorMasterLookupMap(fallbackEmailOpt) {
+  const fallbackMail = String(fallbackEmailOpt || '').trim();
+  const map = new Map();
+  const masterId = _resolveDoctorMasterSpreadsheetId();
+  if (!masterId) return map;
+
+  const masterSs = SpreadsheetApp.openById(masterId);
   masterSs.getSheets().forEach(mSh => {
     const lastRow = mSh.getLastRow();
     const lastCol = mSh.getLastColumn();
@@ -121,7 +133,7 @@ function _enrichInvitedSheetOnEdit(e) {
   const areaColIdx = headers.findIndex(h => h === 'エリア' || h === '都道府県' || h.indexOf('エリア') !== -1);
   const deptColIdx = headers.findIndex(h => h === '診療科' || h.indexOf('診療科') !== -1);
 
-  const masterMap = _buildDoctorMasterLookupMap(ADMIN_TEST_MAIL);
+  const masterMap = _buildDoctorMasterLookupMap('');
   if (masterMap.size === 0) return;
 
   for (let r = startRow; r < startRow + numRows; r++) {

@@ -1,5 +1,5 @@
 /**
- * 役割: 医師情報（常勤・定期非常勤）の動的取得（関東・関西の別スプレッドシート併用対応）、医師マスタ照合、招待医師補完、メールアドレス双方更新
+ * 役割: 医師情報（常勤・定期非常勤）の動的取得（単一ミラー内の関西・関東タブ分離＆別ブック両対応）、医師マスタ照合、招待医師補完、メアド双方更新
  * 依存するファイル: 00_Config.gs, 01_Util_Date.gs, 01_Util_Text.gs, 02_SheetResolver.gs, 10_Repo_SheetInit.gs
  */
 const RepoDoctor = (() => {
@@ -7,7 +7,14 @@ const RepoDoctor = (() => {
     return String(h || '').normalize('NFKC').replace(/[\r\n\s]+/g, '').trim();
   }
 
-  /** 設定シートから関東用・関西用の医師情報スプレッドシートURLを解決する */
+  function buildSourceKey(url) {
+    const id = UtilText.parseSpreadsheetUrl(url).spreadsheetId || '';
+    const areaTag = (typeof SheetResolver !== 'undefined' && typeof SheetResolver.extractAreaTagFromUrl === 'function')
+      ? SheetResolver.extractAreaTagFromUrl(url)
+      : '';
+    return `${id}__${areaTag}`;
+  }
+
   function getDoctorInfoUrlsByArea(ssOpt) {
     const ss = ssOpt || SpreadsheetApp.getActiveSpreadsheet();
     const cfg = RepoSheetInit.readSettingsMap(ss);
@@ -15,7 +22,7 @@ const RepoDoctor = (() => {
     const fallbackUrl = UtilText.cleanText(cfg[K.URL_DOCTOR_INFO]) || Config.DEFAULT_URLS.DOCTOR_INFO;
     const kantoUrl = UtilText.cleanText(cfg[K.URL_DOCTOR_INFO_KANTO]) || fallbackUrl;
     const kansaiUrl = UtilText.cleanText(cfg[K.URL_DOCTOR_INFO_KANSAI]) || fallbackUrl;
-    const sameSource = UtilText.parseSpreadsheetUrl(kantoUrl).spreadsheetId === UtilText.parseSpreadsheetUrl(kansaiUrl).spreadsheetId;
+    const sameSource = buildSourceKey(kantoUrl) === buildSourceKey(kansaiUrl);
 
     return {
       defaultUrl: fallbackUrl,
@@ -234,13 +241,15 @@ const RepoDoctor = (() => {
       }
     }
 
-    const { map, sheet: masterSheet, colMap } = loadDoctorMasterMap(ss);
-    const target = map[cleanLic];
-    if (target && colMap.email !== undefined) {
-      if (!oldEmail) oldEmail = target.email;
-      masterSheet.getRange(target.rowNumber, colMap.email + 1).setValue(cleanMail);
-      updatedMaster = true;
-    }
+    try {
+      const { map, sheet: masterSheet, colMap } = loadDoctorMasterMap(ss);
+      const target = map[cleanLic];
+      if (target && colMap.email !== undefined) {
+        if (!oldEmail) oldEmail = target.email;
+        masterSheet.getRange(target.rowNumber, colMap.email + 1).setValue(cleanMail);
+        updatedMaster = true;
+      }
+    } catch (e) {}
 
     return { oldEmail, newEmail: cleanMail, updatedInvited, updatedMaster };
   }

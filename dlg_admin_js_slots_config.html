@@ -2,43 +2,141 @@
 const AdminSlotsConfig = (() => {
   const { runServer, setLoading, showNotice } = AdminCore;
   const { state, updateTabBadge, hydrate, collectRulesPayload } = AdminSlotsState;
+  const DEFAULT_MIRROR_URL = 'https://docs.google.com/spreadsheets/d/1fljRCDNXgZQyV69QdhMcu3q6fBb5AuDA808JHJo7HB0/edit';
+
+  function getMirrorInputUrl() {
+    const el = document.getElementById('slotsMirrorUrlInp');
+    return (el && el.value ? el.value.trim() : '') || DEFAULT_MIRROR_URL;
+  }
+
+  function syncReadonlyRefUrl(scopeVal, cfgOpt) {
+    const cfg = cfgOpt || state.initConfig || state.previewData || {};
+    const inp = document.getElementById('slotsDoctorUrlInp');
+    if (!inp) return;
+    const mirrorBase = getMirrorInputUrl();
+    if (scopeVal === '関西') {
+      inp.value = (cfg.kansaiDoctorUrl && cfg.kansaiDoctorUrl.indexOf('1aEjphEv') === -1) ? cfg.kansaiDoctorUrl : `${mirrorBase}#area=関西`;
+    } else if (scopeVal === '関東') {
+      inp.value = (cfg.kantoDoctorUrl && cfg.kantoDoctorUrl.indexOf('1aEjphEv') === -1) ? cfg.kantoDoctorUrl : `${mirrorBase}#area=関東`;
+    } else {
+      inp.value = `${mirrorBase}（関西タブ＋関東タブ自動統合）`;
+    }
+  }
 
   async function onTabOpened() {
     if (state.initLoaded) return;
     try {
-      const cfg = await runServer('admin_getSlotPublishInitConfig', [], true);
+      const [cfg, syncSt] = await Promise.all([
+        runServer('admin_getSlotPublishInitConfig', [], true),
+        runServer('admin_getDoctorInfoSyncStatus', [], true).catch(() => null)
+      ]);
       state.initConfig = cfg;
       state.initLoaded = true;
+
+      const mirrorInp = document.getElementById('slotsMirrorUrlInp');
+      if (mirrorInp && syncSt && syncSt.mirrorUrl) {
+        mirrorInp.value = syncSt.mirrorUrl;
+      }
+
       AdminSlotsRender.applyInitControls(cfg);
+      const calcSel = document.getElementById('slotsCalcScopeSel');
+      syncReadonlyRefUrl(calcSel ? calcSel.value : 'すべて', cfg);
       updateTabBadge(cfg.publishScope);
+
+      const stEl = document.getElementById('slotsSyncStatusText');
+      if (stEl && syncSt && syncSt.lastStatus && syncSt.lastStatus.message) {
+        stEl.textContent = syncSt.lastStatus.message;
+      }
     } catch (e) {}
   }
 
   function onCalcScopeChanged(scopeVal) {
-    AdminSlotsRender.syncSourceInputsForScope(scopeVal);
+    syncReadonlyRefUrl(scopeVal);
   }
 
-  function onSourceModeChanged(mode) {
-    const cfg = state.initConfig || state.previewData || {};
-    const urlInp = document.getElementById('slotsDoctorUrlInp');
-    if (!urlInp) return;
+  function onSourceModeChanged() {}
 
-    if (mode === 'production') {
-      urlInp.value = cfg.productionUrl || 'https://docs.google.com/spreadsheets/d/1aEjphEv_63SeWQmwiOy9sx7IrMfawU01sHbKd_Ki4iA/edit';
-      urlInp.readOnly = true;
-      urlInp.style.background = '#F1F5F9';
-    } else if (mode === 'migration') {
-      urlInp.value = cfg.migrationUrl || 'https://docs.google.com/spreadsheets/d/13PlAElj8SODdBNME28TIDpifxG0oxS3wAnKIsFTa53k/edit';
-      urlInp.readOnly = true;
-      urlInp.style.background = '#F1F5F9';
-      const yrSel = document.getElementById('slotsTargetYearSel');
-      const tmSel = document.getElementById('slotsTargetTermSel');
-      if (yrSel && yrSel.value === '2026') yrSel.value = '';
-      if (tmSel && tmSel.value === '下期') tmSel.value = '自動';
-    } else {
-      urlInp.readOnly = false;
-      urlInp.style.background = '#FFFFFF';
-      urlInp.focus();
+  async function bindMirrorUrlNow() {
+    const mirrorUrl = getMirrorInputUrl();
+    setLoading(true, '設定シートの参照URLをナイズ同期ミラーへ一括切り替えしています...');
+    try {
+      const res = await runServer('admin_bindMirrorUrlToSettings', [mirrorUrl], false);
+      if (res && res.mirrorUrl) {
+        const mirrorInp = document.getElementById('slotsMirrorUrlInp');
+        if (mirrorInp) mirrorInp.value = res.mirrorUrl;
+      }
+      state.initLoaded = false;
+      await onTabOpened();
+      const note = res && res.autoCreated
+        ? `指定ミラーに書込権限が無かったため、CAPS側に「${res.mirrorTitle}」を自動作成して設定シートへ適用しました。`
+        : `設定シートのURLを「${(res && res.mirrorTitle) || 'ナイズ同期ミラー'}」へ一括適用しました。`;
+      showNotice(`✅ ${note}`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function requestDoctorInfoFromMnys() {
+    const scopeArea = document.getElementById('slotsCalcScopeSel').value || 'すべて';
+    const srcMode = document.getElementById('slotsSourceModeSel').value || 'auto';
+    const targetYear = document.getElementById('slotsTargetYearSel').value || '';
+    const targetTerm = document.getElementById('slotsTargetTermSel').value || '';
+    const sourceType = (srcMode === 'migration' || srcMode === 'production') ? srcMode : '';
+    const mirrorUrl = getMirrorInputUrl();
+
+    const srcLabel = sourceType === 'migration'
+      ? '移行シート優先'
+      : (sourceType === 'production' ? '医師情報本番優先' : '時期・存在有無で自動判定');
+
+    if (!window.confirm(`mnys側へ「${scopeArea}」の最新データ（医師情報[${srcLabel}] ＋ 対象期時給 ＋ 休館日）を暗号化メールで請求します。\n※ミラーの「拠点名」シート・他エリアのデータ・確定枠は上書きされません。\n※返信が届き次第、自動でミラー反映・募集枠再計算まで行われます。\n\n送信してよろしいですか？`)) {
+      return;
+    }
+
+    setLoading(true, `${scopeArea}の同期リクエストをmnysへ暗号化送信しています...`);
+    try {
+      const res = await runServer('admin_requestDoctorInfoSync', [{
+        scopeArea,
+        sourceType,
+        fiscalYear: targetYear,
+        term: targetTerm === '自動' ? '' : targetTerm,
+        mirrorUrl
+      }], false);
+      const stEl = document.getElementById('slotsSyncStatusText');
+      if (stEl && res && res.message) stEl.textContent = res.message;
+      showNotice(`✅ ${res.message}`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function pullAndApplyDoctorInfo() {
+    const mirrorUrl = getMirrorInputUrl();
+    setLoading(true, '届いた暗号化メールを復号し、ナイズ同期ミラーへの保存・アーカイブ退避・募集枠計算を行っています...');
+    try {
+      const res = await runServer('admin_pullAndApplyDoctorInfoSync', [mirrorUrl], false);
+      const stEl = document.getElementById('slotsSyncStatusText');
+      if (stEl && res && res.message) stEl.textContent = res.message;
+
+      if (res && res.mirrorUrl) {
+        const mirrorInp = document.getElementById('slotsMirrorUrlInp');
+        if (mirrorInp) mirrorInp.value = res.mirrorUrl;
+      }
+
+      if (res && res.appliedCount > 0) {
+        state.initLoaded = false;
+        await onTabOpened();
+        if (res.latest && res.latest.scopeArea) {
+          const calcSel = document.getElementById('slotsCalcScopeSel');
+          if (calcSel) calcSel.value = res.latest.scopeArea;
+          syncReadonlyRefUrl(res.latest.scopeArea);
+        }
+        await runPreviewCalculation();
+        showNotice(`✅ ${res.message}`);
+      } else {
+        showNotice(res ? res.message : 'まだ新しい返信メールが届いていません。');
+      }
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -46,29 +144,24 @@ const AdminSlotsConfig = (() => {
     const targetYear = document.getElementById('slotsTargetYearSel').value;
     const targetTerm = document.getElementById('slotsTargetTermSel').value;
     const calcScope = document.getElementById('slotsCalcScopeSel').value || 'すべて';
-    const srcMode = document.getElementById('slotsSourceModeSel').value;
-    const doctorInfoUrl = (document.getElementById('slotsDoctorUrlInp').value || '').trim();
-
-    if (!doctorInfoUrl) {
-      showNotice('参照先スプレッドシートのURLを入力してください。');
-      return;
-    }
+    const mirrorUrl = getMirrorInputUrl();
 
     state.currentPreviewScope = calcScope;
-    const srcLabel = srcMode === 'migration' ? '移行シート' : (srcMode === 'production' ? '医師情報シート' : '指定シート');
     const scopeLabel = calcScope === 'すべて' ? '全エリア' : `${calcScope}エリア`;
 
-    setLoading(true, `${scopeLabel}の空き枠を${srcLabel}から計算しています...`);
+    setLoading(true, `ナイズ同期ミラーから${scopeLabel}の空き枠を計算しています...`);
     try {
+      await runServer('admin_bindMirrorUrlToSettings', [mirrorUrl], true);
+
       const res = await runServer('admin_updatePeriodAndSourceSettings', [{
         targetYear,
         targetTerm,
-        doctorInfoUrl,
         previewScope: calcScope
       }], false);
 
       hydrate(res);
       AdminSlotsRender.syncAfterPreview();
+      syncReadonlyRefUrl(calcScope, res);
       updateTabBadge(res.publishScope);
       AdminSlotsRender.renderTable();
 
@@ -238,6 +331,9 @@ const AdminSlotsConfig = (() => {
     onTabOpened,
     onCalcScopeChanged,
     onSourceModeChanged,
+    bindMirrorUrlNow,
+    requestDoctorInfoFromMnys,
+    pullAndApplyDoctorInfo,
     runPreviewCalculation,
     onPublishScopeSelectChanged,
     togglePatternExclusion,

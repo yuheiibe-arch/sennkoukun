@@ -1,32 +1,32 @@
 /**
  * 役割: スプレッドシートのカスタムメニュー・トリガー・管理画面API窓口
- * 依存するファイル: 00_Config.gs, 10_Repo_*.gs, 15_Repo_SlotExclusions.gs, 30_Svc_Slots.gs,
- *                 30_Svc_Transfer.gs, 30_Svc_Mail.gs, 30_Svc_Admin.gs, 30_Svc_Admin_Board.gs,
- *                 30_Svc_NewYearPrep.gs, 31_Svc_SlotPublish.gs, 32_Svc_InviteMail.gs, 33_Svc_AgencyMail.gs, 41_AdminWeb.gs
  */
-
-const ADMIN_TEST_MAIL = 'yuhei.ibe@mnys.jp';
-const DOCTOR_MASTER_SPREADSHEET_ID = '1-Ss0Zo1TZkl01d208_zVpG9DSLWOwLh7DntsvvK81Fc';
-
-function includeHtml(filename) {
-  return HtmlService.createHtmlOutputFromFile(filename).getContent();
-}
 
 function onOpen() {
   const ui = SpreadsheetApp.getUi();
 
-  const maintMenu = ui.createMenu('⚙️ 保守・初期設定（通常操作不要）')
-    .addItem('🔄 スプシ手動編集後の集計・キャッシュ・ログイン状態リセット', 'menu_resyncAfterManualSheetEdit')
+  const syncMenu = ui.createMenu('📥 医師情報・マスタ同期（ナイズ同期ミラー連携）')
+    .addItem('① 関西エリアの最新データをmnysへ請求（関西先行・他エリア保護）', 'menu_requestDoctorInfoKansai')
+    .addItem('② 関東エリアの最新データをmnysへ請求（関西データを上書きせず追加）', 'menu_requestDoctorInfoKanto')
+    .addItem('③ 全国（関西＋関東）一括で最新データを請求', 'menu_requestDoctorInfoAll')
     .addSeparator()
+    .addItem('🔄 届いた暗号化メールをミラーへ取込 ＆ アーカイブ ＆ 最新募集枠作成', 'menu_pullAndApplyDoctorInfo')
+    .addSeparator()
+    .addItem('⚡ 返信の自動取込トリガー（5分間隔）を有効化', 'menu_enableAutoPullDoctorInfo');
+
+  const maintMenu = ui.createMenu('⚙️ 保守・初期設定（通常操作不要）')
+    .addItem('初期セットアップ（不足シートの自動生成）', 'menu_setupSheets')
+    .addSeparator()
+    .addItem('🔄 スプシ手動編集後の集計・キャッシュ・ログイン状態リセット', 'menu_resyncAfterManualSheetEdit')
     .addItem('祝日データを内閣府CSVから最新化', 'menu_refreshHolidaysOnly')
     .addItem('拠点アクセス同期・外部マスタ接続テスト', 'menu_syncAccessWithDiag')
-    .addItem('初期セットアップ（不足シートの自動生成）', 'menu_setupSheets')
     .addSeparator()
     .addItem('⚠️ 期替わり一括リセット（旧応募データをアーカイブ退避して空にする）', 'menu_archiveEntriesOnly');
 
   ui.createMenu('先行応募管理')
     .addItem('🌐 管理者ワークベンチを開く（Web全画面）', 'menu_openAdminWebUrl')
     .addSeparator()
+    .addSubMenu(syncMenu)
     .addSubMenu(maintMenu)
     .addToUi();
 }
@@ -38,6 +38,34 @@ function menu_openAdminWebUrl() {
 function admin_saveCustomExecUrl(rawUrl) {
   AdminWeb.assertAdminAccess('');
   return AdminWeb.saveCustomExecUrl(rawUrl);
+}
+
+function _menuRequestDocInfoByScope(scopeArea) {
+  const ui = SpreadsheetApp.getUi();
+  const ctx = SvcSlots.getCurrentContext();
+  const confirm = ui.alert(
+    `最新データの更新請求（${scopeArea}）`,
+    `mnys側へ「${ctx.period.periodLabel}（${scopeArea}）」の医師情報・拠点・時給・休館日を暗号化メールで請求します。\n※関西と関東はミラー内で独立タブ（_関西／_関東）に分離保存され、上書きされません。\n\n送信しますか？`,
+    ui.ButtonSet.OK_CANCEL
+  );
+  if (confirm !== ui.Button.OK) return;
+  const res = SvcDoctorInfoSync.sendUpdateRequest({ scopeArea, sourceType: 'production' });
+  ui.alert('更新請求を送信しました', `${res.message}\n\n約1分後に「🔄 届いた暗号化メールをミラーへ取込...」を実行してください。`, ui.ButtonSet.OK);
+}
+
+function menu_requestDoctorInfoKansai() { _menuRequestDocInfoByScope('関西'); }
+function menu_requestDoctorInfoKanto()  { _menuRequestDocInfoByScope('関東'); }
+function menu_requestDoctorInfoAll()    { _menuRequestDocInfoByScope('すべて'); }
+
+function menu_pullAndApplyDoctorInfo() {
+  const ui = SpreadsheetApp.getUi();
+  const res = SvcDoctorInfoSync.pullAndApplyLatestResponses();
+  ui.alert(res.appliedCount > 0 ? '✅ ミラー取込・募集枠更新完了' : '確認結果', res.message, ui.ButtonSet.OK);
+}
+
+function menu_enableAutoPullDoctorInfo() {
+  SvcDoctorInfoSync.setupAutoPullTrigger();
+  SpreadsheetApp.getUi().alert('設定完了', '返信メールが届き次第5分以内に自動でミラー反映＆募集枠更新まで行うトリガーを有効にしました。', SpreadsheetApp.getUi().ButtonSet.OK);
 }
 
 function menu_resyncAfterManualSheetEdit() {
@@ -233,6 +261,23 @@ function admin_updatePeriodAndSourceSettings(payload, adminKey) {
 function admin_saveSlotExclusionsAndPublish(payload, adminKey) {
   AdminWeb.assertAdminAccess(adminKey);
   return SvcSlotPublish.saveExclusionsAndPublish(payload);
+}
+
+function admin_requestDoctorInfoSync(payload, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcDoctorInfoSync.sendUpdateRequest(payload || {});
+}
+function admin_pullAndApplyDoctorInfoSync(mirrorUrl, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcDoctorInfoSync.pullAndApplyLatestResponses(mirrorUrl);
+}
+function admin_bindMirrorUrlToSettings(mirrorUrl, adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcDoctorInfoSync.applyMirrorUrlToSettingsOnly(mirrorUrl);
+}
+function admin_getDoctorInfoSyncStatus(adminKey) {
+  AdminWeb.assertAdminAccess(adminKey);
+  return SvcDoctorInfoSync.getSyncStatus();
 }
 
 function trigger_dailyRefresh() {

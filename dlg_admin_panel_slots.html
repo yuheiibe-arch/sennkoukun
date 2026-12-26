@@ -2,15 +2,15 @@
   <div class="card" style="border-left:5px solid #0284C7;">
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
       <div>
-        <strong class="card-title" style="font-size:14.5px;">STEP 1. 空き枠の算出元データ・対象期・エリアを選択</strong>
-        <div style="font-size:11.5px;color:#475569;margin-top:2px;">エリアごとに参照シート（例：関西＝移行シート、関東＝本番医師情報）を独立して保持できます。</div>
+        <strong class="card-title" style="font-size:14.5px;">STEP 1. ナイズ同期ミラー連携・対象期・エリアを選択</strong>
+        <div style="font-size:11.5px;color:#475569;margin-top:2px;">エリアごとに参照シート（_関西／_関東）を独立保持するため、片方のエリアを取り込んでも他方のエリアは上書きされません。ミラーの「拠点名」シートも保護されます。</div>
       </div>
       <span id="slotsCurrentConfigBadge" style="font-size:11.5px;font-weight:800;background:#E0F2FE;color:#0369A1;padding:4px 10px;border-radius:999px;">設定読込中...</span>
     </div>
 
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;padding:12px;">
       <div>
-        <label class="lbl-bold" for="slotsCalcScopeSel" style="display:block;margin-bottom:4px;">① 算出・編集するエリア</label>
+        <label class="lbl-bold" for="slotsCalcScopeSel" style="display:block;margin-bottom:4px;">① 算出・同期するエリア</label>
         <select id="slotsCalcScopeSel" style="width:100%;font-weight:700;" onchange="AdminSlotsConfig.onCalcScopeChanged(this.value)">
           <option value="すべて">すべて（関東 ＋ 関西）</option>
           <option value="関東">関東エリアのみ</option>
@@ -19,11 +19,11 @@
       </div>
 
       <div>
-        <label class="lbl-bold" for="slotsSourceModeSel" style="display:block;margin-bottom:4px;">② このエリアの参照データソース</label>
-        <select id="slotsSourceModeSel" style="width:100%;font-weight:700;" onchange="AdminSlotsConfig.onSourceModeChanged(this.value)">
-          <option value="production">本番：医師情報スプレッドシート</option>
-          <option value="migration">移行用：調整・移行スプレッドシート</option>
-          <option value="custom">その他（URLを直接指定）</option>
+        <label class="lbl-bold" for="slotsSourceModeSel" style="display:block;margin-bottom:4px;">② mnysへ請求する医師情報ソース</label>
+        <select id="slotsSourceModeSel" style="width:100%;font-weight:700;">
+          <option value="auto">自動判定（本番にあれば本番／無ければ移行シート）</option>
+          <option value="production">医師情報本番を優先</option>
+          <option value="migration">移行シート（(調整)シート）を優先</option>
         </select>
       </div>
 
@@ -46,13 +46,37 @@
 
       <div style="display:flex;align-items:flex-end;">
         <button type="button" class="btn btn-confirm" style="width:100%;justify-content:center;padding:8px 14px;font-size:13px;" onclick="AdminSlotsConfig.runPreviewCalculation()">
-          🔍 この条件で空き枠を計算・表示
+          🔍 ミラーから空き枠を計算・表示
         </button>
       </div>
     </div>
 
+    <div style="margin-top:10px;padding:10px 12px;background:#EFF6FF;border:1.5px solid #93C5FD;border-radius:8px;display:flex;flex-direction:column;gap:8px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <div style="font-size:12px;color:#1E3A8A;line-height:1.45;">
+          <strong>📥 mnys暗号化メール自動同期（医師情報 ＋ 対象期時給 ＋ 休館日 ／ ミラー「拠点名」保護）：</strong><br>
+          <span id="slotsSyncStatusText" style="font-weight:700;color:#0F172A;">①で請求すると約1〜2分で自動取込・退避アーカイブ・募集枠反映まで完了します（即時反映したい場合のみ②を押してください）。</span>
+        </div>
+        <div class="btn-group">
+          <button type="button" class="btn btn-shift btn-xs" style="padding:6px 11px;font-size:12px;" onclick="AdminSlotsConfig.requestDoctorInfoFromMnys()">
+            ① 選択エリアの最新データをmnysへ請求（自動反映）
+          </button>
+          <button type="button" class="btn btn-success btn-xs" style="padding:6px 11px;font-size:12px;" onclick="AdminSlotsConfig.pullAndApplyDoctorInfo()">
+            ② 今すぐ受信確認・反映
+          </button>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px dashed #BFDBFE;">
+        <span style="font-size:11.5px;font-weight:800;color:#1E3A8A;">🔗 CAPS側 ナイズ同期ミラーURL：</span>
+        <input id="slotsMirrorUrlInp" type="text" style="flex:1;min-width:280px;font-size:11.5px;background:#FFFFFF;"
+          value="https://docs.google.com/spreadsheets/d/1fljRCDNXgZQyV69QdhMcu3q6fBb5AuDA808JHJo7HB0/edit">
+        <button type="button" class="btn btn-xs" onclick="AdminSlotsConfig.bindMirrorUrlNow()">設定シートへURL一括適用</button>
+      </div>
+    </div>
+
     <div id="slotsSourceUrlRow" style="display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap;">
-      <span style="font-size:11.5px;font-weight:700;color:#475569;">選択エリアの参照URL：</span>
+      <span style="font-size:11.5px;font-weight:700;color:#475569;">現在の参照先：</span>
       <input id="slotsDoctorUrlInp" type="text" style="flex:1;min-width:260px;font-size:11.5px;background:#F1F5F9;" readonly>
       <span id="slotsResolvedSheetsLabel" style="font-size:11.5px;color:#0369A1;font-weight:700;"></span>
     </div>
@@ -139,7 +163,7 @@
           <strong class="card-title" style="font-size:14.5px;color:#881337;">STEP 3. 医師応募画面への公開範囲を指定して反映</strong>
           <select id="slotsPublishScopeSel" style="font-weight:800;font-size:13px;padding:7px 12px;border:2px solid #BE123C;color:#881337;background:#FFFFFF;" onchange="AdminSlotsConfig.onPublishScopeSelectChanged(this.value)">
             <option value="すべて">全国公開（関東 ＋ 関西）</option>
-            <option value="関西">関西エリアのみ先行公開（プレリリース）</option>
+            <option value="関西">関西エリアのみ公開</option>
             <option value="関東">関東エリアのみ公開</option>
           </select>
         </div>
@@ -149,7 +173,7 @@
         </button>
       </div>
       <div style="font-size:11.5px;color:#475569;margin-top:6px;">
-        ※関東と関西で異なる参照シートを指定した場合もそれぞれのソースが独立保護され、後から別エリアを公開すると<strong>既存の確定枠・応募枠・他エリア設定を壊さず純粋に公開枠へ追加</strong>されます。
+        ※対象エリアを指定して反映した際、他エリアの既存データ・確定枠・除外設定は上書きされません。
       </div>
     </div>
   </div>

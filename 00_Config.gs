@@ -1,5 +1,5 @@
 /**
- * 役割: システム全体の共通ルール・定数・初期URL・ブランド設定・動的列検索辞書の定義
+ * 役割: システム全体の共通ルール・定数・初期URL・ブランド設定・動的列検索辞書の定義（CAPS移管クリーン版）
  * 依存するファイル: なし
  */
 const Config = Object.freeze({
@@ -10,9 +10,9 @@ const Config = Object.freeze({
     PRIMARY_DARK: '#A80038',
     PRIMARY_SOFT: '#FDE8F0',
     ACCENT_BAR: '#D9044B',
-    FAVICON_FILE_ID: '1nbCfWbK5GAZuBSUtYBLnAxhdzJrqYAqG',
-    FAVICON_URL: 'https://drive.google.com/uc?export=view&id=1nbCfWbK5GAZuBSUtYBLnAxhdzJrqYAqG',
-    LOGO_SRC: 'https://drive.google.com/uc?export=view&id=1nbCfWbK5GAZuBSUtYBLnAxhdzJrqYAqG',
+    FAVICON_FILE_ID: '',
+    FAVICON_URL: '',
+    LOGO_SRC: '',
     LOGO_ALT: 'CAPS キャップスクリニック ロゴ'
   }),
 
@@ -67,16 +67,16 @@ const Config = Object.freeze({
   }),
 
   DEFAULT_URLS: Object.freeze({
-    BASE_MASTER:   'https://docs.google.com/spreadsheets/d/14RbsDcv0nXfEwweki8-9cK3lQUg1XUuhozLNF9u2qAs/edit',
-    WAGE_MASTER:   'https://docs.google.com/spreadsheets/d/14RbsDcv0nXfEwweki8-9cK3lQUg1XUuhozLNF9u2qAs/edit',
-    DOCTOR_INFO:   'https://docs.google.com/spreadsheets/d/1aEjphEv_63SeWQmwiOy9sx7IrMfawU01sHbKd_Ki4iA/edit',
-    MIGRATION_2027:'https://docs.google.com/spreadsheets/d/13PlAElj8SODdBNME28TIDpifxG0oxS3wAnKIsFTa53k/edit',
-    DOCTOR_MASTER: 'https://docs.google.com/spreadsheets/d/1-Ss0Zo1TZkl01d208_zVpG9DSLWOwLh7DntsvvK81Fc/edit',
-    CLOSED_DAYS:   'https://docs.google.com/spreadsheets/d/1cbeXWojsxNMhQUo1c6VflF5hLUJUyfuOXCFbGP5jJEA/edit?gid=1223503167#gid=1223503167',
-    ACCESS_MASTER: 'https://docs.google.com/spreadsheets/d/1sKAo07c9xwk6oR2rb-Z_uCi8cindAtpQPYACxlnVwtU/edit#gid=634605849',
-    HOLIDAY_CSV:   'https://www8.cao.go.jp/chosei/shukujitsu/syukujitsu.csv',
-    ACCESS_FALLBACK: 'https://sites.google.com/view/caps365doctors/access',
-    CAPS_MAIL_API: ''
+    BASE_MASTER:    'https://docs.google.com/spreadsheets/d/1JVNVCqkiavUwVj7fgcuypu1LfCGP0K3uLw2FflsR5zQ/edit',
+    WAGE_MASTER:    'https://docs.google.com/spreadsheets/d/1JVNVCqkiavUwVj7fgcuypu1LfCGP0K3uLw2FflsR5zQ/edit',
+    DOCTOR_INFO:    '',
+    MIGRATION_2027: '',
+    DOCTOR_MASTER:  '',
+    CLOSED_DAYS:    '',
+    ACCESS_MASTER:  '',
+    HOLIDAY_CSV:    'https://www8.cao.go.jp/chosei/shukujitsu/syukujitsu.csv',
+    ACCESS_FALLBACK:'https://sites.google.com/view/caps365doctors/access',
+    CAPS_MAIL_API:  ''
   }),
 
   SHEETS: Object.freeze({
